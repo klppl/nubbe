@@ -70,13 +70,17 @@ listen https+admin://0.0.0.0:8443
 
 # Plaintext HTTP on a Unix socket, for a TLS-terminating reverse proxy:
 listen http+admin+unix:///run/nubbe/webadmin.sock
+
+# Plaintext HTTP on any address, for a TLS-terminating proxy on another
+# host or container (e.g. Cloudflare Tunnel, see contrib/cloudflare-tunnel.md):
+listen http+admin+insecure://0.0.0.0:8080
 ```
 
 Unless one of these listeners is configured, the web admin UI is completely
 disabled. `http+admin://` refuses non-loopback hosts so credentials and
 session cookies are not sent unencrypted over the network; remote exposure
 should use `https+admin://` or a reverse proxy in front of a loopback or Unix
-socket listener. `SecureCookies` is enabled for `https+admin://` and
+socket listener. `SecureCookies` is enabled for `https+admin://`, `http+admin+insecure://` and
 `http+admin+unix://` (the proxy must serve HTTPS and preserve the `Host`
 header, which the Origin check compares against). When the proxy's address is
 listed in `accept-proxy-ip` (or `accept-proxy-unix` is enabled), the client IP

@@ -396,7 +396,7 @@ func main() {
 				logger.Warn("failed to chmod Unix HTTP socket", "err", err)
 			}
 			httpServers = append(httpServers, httpSrv)
-		case "http+admin", "https+admin", "http+admin+unix":
+		case "http+admin", "http+admin+insecure", "https+admin", "http+admin+unix":
 			httpServers = append(httpServers, listenAndServeWebAdmin(srv, listen, u, tlsCfg))
 		case "unix+adminapi":
 			httpServers = append(httpServers, listenAndServeAdminAPI(srv, listen, u))

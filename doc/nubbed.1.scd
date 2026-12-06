@@ -129,8 +129,12 @@ The following directives are supported:
 	  path: /run/nubbe/adminapi). There is no authentication layer: anyone who
 	  can open the socket is a full administrator. TCP schemes are refused.
 	- _http+admin://<loopback>[:port]_ serves the web administration UI over
-	  plain-text HTTP (default port: 8080, host must be loopback; there is no
-	  _+insecure_ variant)
+	  plain-text HTTP (default port: 8080, host must be loopback)
+	- _http+admin+insecure://[host][:port]_ serves the web administration UI
+	  over plain-text HTTP on any address (default port: 8080), for a
+	  TLS-terminating reverse proxy that reaches nubbed over a network, such
+	  as Cloudflare Tunnel running in another container. Session cookies are
+	  marked Secure, so browsers must reach the proxy over HTTPS.
 	- _https+admin://[host][:port]_ serves the web administration UI over
 	  HTTPS using the certificate from the *tls* directive (default port:
 	  8443, requires *tls*)
