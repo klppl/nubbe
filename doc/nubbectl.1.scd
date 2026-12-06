@@ -6,15 +6,21 @@ nubbectl - Manage a running instance of the Nubbe IRC bouncer
 
 # SYNOPSIS
 
-*nubbectl* [options...] <command...>
+*nubbectl* [options...] <command...>++
+*nubbectl* [options...] *api* <subcommand> [args...]
 
 # DESCRIPTION
 
-nubbectl sends a _BouncerServ_ command to a running nubbed instance. See the
-_IRC SERVICE_ section in *nubbed*(1) for more information.
+nubbectl manages a running *nubbed*(1) instance in two ways:
 
-nubbectl requires a _listen unix+admin://_ directive in the Nubbe configuration
-file. nubbectl needs to be run with write permissions on the Nubbe admin socket.
+- By default, nubbectl sends a _BouncerServ_ command over the _unix+admin://_
+  socket. See the _IRC SERVICE_ section in *nubbed*(1) for available commands.
+- Under the *api* subcommand, nubbectl talks to the JSON administration API
+  over the _unix+adminapi://_ socket (default path: _/run/nubbe/adminapi_).
+
+Both modes require the corresponding _listen_ directive in the Nubbe
+configuration file (unless *-socket* is specified for *api*) and read/write
+permissions on the Unix domain socket.
 
 # OPTIONS
 
@@ -24,6 +30,125 @@ file. nubbectl needs to be run with write permissions on the Nubbe admin socket.
 *-config* <path>
 	Path to the config file. If unset, the default config file path is used,
 	if any.
+
+*-socket* <path>
+	Path to the _unix+adminapi://_ socket. Overrides socket discovery from the
+	config file (used by *api* subcommands).
+
+*-o* text|json
+	Output format for *api* subcommands. _text_ (default) prints aligned
+	human-readable tables and summaries; _json_ prints indented JSON suitable
+	for scripting.
+
+# API SUBCOMMANDS
+
+The *api* subcommand requires a _listen unix+adminapi://_ directive in the
+Nubbe configuration file (or an explicit *-socket* path). Passwords for user
+accounts are never accepted as command-line flag values; they are read either
+from standard input with *-password-stdin* or via an interactive no-echo prompt.
+
+*api status*
+	Show server identity, uptime and connection totals.
+
+*api users*
+	List all users and their live connection counts.
+
+*api user show* <name>
+	Show details and networks for a single user.
+
+*api user create* <name> [options...]
+	Create a new user account. Prompts interactively for a password when
+	standard input is a terminal, unless *-password-stdin* is given.
+
+	Options:
+
+	*-password-stdin*
+		Read the user password from the first line of standard input.
+
+	*-admin* [true|false]
+		Grant administrator privileges.
+
+	*-enabled* true|false
+		Enable or disable the user (default: true).
+
+	*-nick* <nick>
+		Default nickname for the user.
+
+	*-realname* <realname>
+		Default realname for the user.
+
+	*-max-networks* <limit>
+		Maximum number of enabled networks (-1 for the server default).
+
+*api user update* <name> [options...]
+	Update an existing user account. Accepts the same flags as *api user
+	create*, plus *-password-prompt* to prompt interactively for a new
+	password.
+
+*api user delete* <name>
+	Delete a user account.
+
+*api networks* <user>
+	List all upstream IRC networks configured for _user_.
+
+*api network show* <user> <id>
+	Show details and live status for network _id_ belonging to _user_.
+
+*api network create* <user> *-addr* <url> [options...]
+	Create a new upstream IRC network for _user_.
+
+	Options:
+
+	*-addr* <url>
+		Upstream server address (required).
+
+	*-name* <name>
+		Short network name.
+
+	*-nick* <nick>
+		Nickname for this network.
+
+	*-username* <username>
+		IRC username for this network.
+
+	*-realname* <realname>
+		IRC realname for this network.
+
+	*-pass* <pass>
+		Upstream IRC server password.
+
+	*-connect-command* <command>
+		Raw IRC command to send after connecting. May be specified multiple
+		times. Pass an empty string on update to clear all commands.
+
+	*-certfp* <fingerprint>
+		Pinned SHA-512 TLS certificate fingerprint.
+
+	*-tls-insecure-skip-verify* [true|false]
+		Disable TLS certificate verification (insecure; prefer *-certfp*).
+
+	*-auto-away* [true|false]
+		Automatically mark away when all clients disconnect.
+
+	*-enabled* [true|false]
+		Enable or disable the network.
+
+*api network update* <user> <id> [options...]
+	Update an existing network. Accepts the same flags as *api network create*.
+
+*api network delete* <user> <id>
+	Disconnect and delete network _id_ belonging to _user_.
+
+*api logs* [options...]
+	Show recent daemon log entries, newest first.
+
+	Options:
+
+	*-n* <count>
+		Maximum number of entries to return (default: 100; 0 for all retained).
+
+	*-level* <level>
+		Minimum log level: _debug_, _info_ (default), _warn_ or _error_.
 
 # AUTHORS
 

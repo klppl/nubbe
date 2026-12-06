@@ -124,6 +124,10 @@ The following directives are supported:
 	  more information, see: <https://pkg.go.dev/net/http/pprof>.
 	- _unix+admin://[path]_ listens on a Unix domain socket for administrative
 	  connections, such as nubbectl (default path: /run/nubbe/admin)
+	- _unix+adminapi://[path]_ listens on a Unix domain socket (mode 0600) and
+	  serves the JSON administration REST API used by _nubbectl api_ (default
+	  path: /run/nubbe/adminapi). There is no authentication layer: anyone who
+	  can open the socket is a full administrator. TCP schemes are refused.
 	- _http+admin://<loopback>[:port]_ serves the web administration UI over
 	  plain-text HTTP (default port: 8080, host must be loopback; there is no
 	  _+insecure_ variant)
