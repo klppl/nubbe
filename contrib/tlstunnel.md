@@ -1,6 +1,6 @@
-# Setting up tlstunnel with soju
+# Setting up tlstunnel with Nubbe
 
-[tlstunnel] can be used in front of soju to take care of TLS.
+[tlstunnel] can be used in front of Nubbe to take care of TLS.
 
 ## tlstunnel configuration
 
@@ -12,7 +12,7 @@ frontend {
 }
 ```
 
-## soju configuration
+## Nubbe configuration
 
 ```
 listen irc+insecure://localhost

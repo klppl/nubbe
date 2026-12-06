@@ -21,8 +21,5 @@ intact. Modifications made in Nubbe are likewise licensed under the
 AGPL-3.0. If you run a modified version of Nubbe as a network service,
 the AGPL requires you to offer its source code to the service's users.
 
-Upstream tracking
------------------
-
-The `upstream` git remote points at the soju repository and is merged
-into the `nubbe-main` branch periodically.
+Nubbe is developed as a separate project and does not track soju
+upstream. See RENAMED.md for what was renamed from soju.

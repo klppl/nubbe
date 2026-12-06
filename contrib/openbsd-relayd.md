@@ -1,6 +1,6 @@
-# Setting up OpenBSD relayd(8) with soju
+# Setting up OpenBSD relayd(8) with Nubbe
 
-[relayd(8)] can be used in front of soju to take care of TLS.
+[relayd(8)] can be used in front of Nubbe to take care of TLS.
 
 ## relayd configuration
 
@@ -33,19 +33,19 @@ look for TLS files:
 - /etc/ssl/private/name.key
 
 Theses files may be handled by [acme-client(1)] and does not required more
-permissions for soju.
+permissions for Nubbe.
 
 The rest of the configuration file set up two relays to listen on all addresses
 from both inet4 and inet6 interfaces to do TLS termination and forward traffic
-to soju.
+to Nubbe.
 
-## soju configuration
+## Nubbe configuration
 
-```soju-config
+```nubbe-config
 listen irc+insecure://127.0.0.1:6667
 ```
 
-The important part is to make soju listen only on local address using non-secure
+The important part is to make Nubbe listen only on local address using non-secure
 irc port as the secure connection is already looked after by relayd.
 
 [relayd(8)]: https://man.openbsd.org/relayd.8

@@ -9,7 +9,7 @@ proxy:
 
     listen http://localhost:8080
 
-Configure your HTTP reverse proxy to forward requests to soju. In particular,
+Configure your HTTP reverse proxy to forward requests to Nubbe. In particular,
 `/socket`, `/uploads` and `/uploads/*` need to be forwarded.
 
 Ensure your hostname is correctly configured. If the `hostname` directive

@@ -1,20 +1,20 @@
-sojuctl(1)
+nubbectl(1)
 
 # NAME
 
-sojuctl - Manage a running instance of the soju IRC bouncer
+nubbectl - Manage a running instance of the Nubbe IRC bouncer
 
 # SYNOPSIS
 
-*sojuctl* [options...] <command...>
+*nubbectl* [options...] <command...>
 
 # DESCRIPTION
 
-sojuctl sends a _BouncerServ_ command to a running soju instance. See the
-_IRC SERVICE_ section in *soju*(1) for more information.
+nubbectl sends a _BouncerServ_ command to a running nubbed instance. See the
+_IRC SERVICE_ section in *nubbed*(1) for more information.
 
-sojuctl requires a _listen unix+admin://_ directive in the soju configuration
-file. sojuctl needs to be run with write permissions on the soju admin socket.
+nubbectl requires a _listen unix+admin://_ directive in the Nubbe configuration
+file. nubbectl needs to be run with write permissions on the Nubbe admin socket.
 
 # OPTIONS
 
@@ -27,10 +27,10 @@ file. sojuctl needs to be run with write permissions on the soju admin socket.
 
 # AUTHORS
 
-Maintained by Simon Ser <contact@emersion.fr>, who is assisted by other
-open-source contributors. For more information about soju development, see
-<https://soju.im>.
+Nubbe is an independent fork of soju, originally written by Simon Ser and the
+soju contributors. For more information about Nubbe development, see
+<https://github.com/klppl/nubbe>.
 
 # SEE ALSO
 
-*soju*(1)
+*nubbed*(1)

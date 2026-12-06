@@ -1,6 +1,6 @@
 # User-contributed resources
 
-This directory contains resources contributed by soju users, but not officially
+This directory contains resources contributed by Nubbe users, but not officially
 supported.
 
 - [Clients](clients.md)
@@ -14,7 +14,7 @@ supported.
   - `migrate-db`
   - `migrate-logs`
   - `znc-import`
-- [systemd service file](soju.service)
+- [systemd service file](nubbed.service)
 - Third-party tools
   - [chathistorysync]: A synchronization tool for IRC chat history
   - [Convoyeur]: IRCv3 FILEHOST extension adapter to external file upload services

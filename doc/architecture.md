@@ -1,17 +1,17 @@
-# soju architecture
+# Nubbe architecture
 
-soju manages two types of connections:
+Nubbe manages two types of connections:
 
-- Upstream connections: soju maintains persistent connections to
+- Upstream connections: Nubbe maintains persistent connections to
   user-configured IRC servers
-- Downstream connections: soju accepts connections from IRC clients
+- Downstream connections: Nubbe accepts connections from IRC clients
 
-On startup, soju will iterate over the list of networks stored in the database
+On startup, Nubbe will iterate over the list of networks stored in the database
 and try to open an upstream connection for each network.
 
 ## Ring buffer
 
-In order to correctly send history to each downstream client, soju maintains
+In order to correctly send history to each downstream client, Nubbe maintains
 for each upstream channel a single-producer multiple-consumer ring buffer. The
 network's upstream connection produces messages and multiple downstream
 connections consume these messages. Each downstream client may have a different

@@ -1,6 +1,6 @@
-# Setting up Certbot for soju
+# Setting up Certbot for Nubbe
 
-If you are using [Certbot] to obtain HTTPS certificates, you can set up soju
+If you are using [Certbot] to obtain HTTPS certificates, you can set up Nubbe
 like so:
 
 - Obtain the certificate:
@@ -12,24 +12,24 @@ like so:
 
       chmod 0755 /etc/letsencrypt/{live,archive}
 
-- Allow the soju user to read the private key:
+- Allow the nubbe user to read the private key:
 
       chmod 0640 /etc/letsencrypt/live/<domain>/privkey.pem
-      chgrp soju /etc/letsencrypt/live/<domain>/privkey.pem
+      chgrp nubbe /etc/letsencrypt/live/<domain>/privkey.pem
 
-- Set the `tls` directive in the soju configuration file:
+- Set the `tls` directive in the Nubbe configuration file:
 
       tls /etc/letsencrypt/live/<domain>/fullchain.pem /etc/letsencrypt/live/<domain>/privkey.pem
 
-- Configure Certbot to reload soju. Edit
-  `/etc/letsencrypt/renewal-hooks/post/soju.sh` and add a command to reload
-  soju, for instance:
+- Configure Certbot to reload Nubbe. Edit
+  `/etc/letsencrypt/renewal-hooks/post/nubbe.sh` and add a command to reload
+  Nubbe, for instance:
 
       #!/bin/sh -eu
-      systemctl reload soju
+      systemctl reload nubbed
 
   Then mark the script as executable:
 
-      chmod 755 /etc/letsencrypt/renewal-hooks/post/soju.sh
+      chmod 755 /etc/letsencrypt/renewal-hooks/post/nubbe.sh
 
 [Certbot]: https://certbot.eff.org/

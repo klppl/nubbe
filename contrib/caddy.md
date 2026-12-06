@@ -1,6 +1,6 @@
-# Setting up Caddy as a proxy to soju
+# Setting up Caddy as a proxy to Nubbe
 
-[Caddy] can be used in front of soju to take care of TLS. Note that this
+[Caddy] can be used in front of Nubbe to take care of TLS. Note that this
 requires [caddy-l4].
 
 ## Caddyfile
@@ -25,12 +25,12 @@ requires [caddy-l4].
 }
 
 example.com {
-    @soju {
+    @nubbe {
         path /socket
         path /uploads
         path /uploads/*
     }
-    reverse_proxy @soju localhost:3030
+    reverse_proxy @nubbe localhost:3030
 
     # Serve gamja files
     root * /var/www/gamja
@@ -38,7 +38,7 @@ example.com {
 }
 ```
 
-## soju configuration
+## Nubbe configuration
 
 ```scfg
 listen irc://localhost:6667

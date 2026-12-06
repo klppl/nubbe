@@ -24,7 +24,7 @@ import (
 
 const usage = `usage: quassel-import [options...] <quassel DB URL>
 
-Create Soju users and channels for a Quassel database.
+Create Nubbe users and channels for a Quassel database.
 
 Options:
 

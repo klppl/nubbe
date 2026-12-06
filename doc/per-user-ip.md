@@ -13,7 +13,7 @@ Assuming you're running Linux and want to use the IPv6 prefix `2001:db8::/32`:
    `ip route add local 2001:db8::/32 dev lo`
 4. Check network connectivity:
    `curl -6 --interface 2001:db8::42 https://emersion.fr`
-5. Configure soju to use this IP range: `upstream-user-ip 2001:db8::/32`
+5. Configure Nubbe to use this IP range: `upstream-user-ip 2001:db8::/32`
 
 The address `2001:db8::1` will be left unused. Users will be assigned IP
 addresses starting from `2001:db8::2`.

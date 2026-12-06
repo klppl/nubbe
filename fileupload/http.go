@@ -33,7 +33,7 @@ func (fs *fileuploadHTTP) store(ctx context.Context, r io.Reader, username, mime
 	if mimeType != "" {
 		req.Header.Set("Content-Type", mimeType)
 	}
-	req.Header.Set("Soju-Username", username)
+	req.Header.Set("Nubbe-Username", username)
 
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -1,16 +1,16 @@
-soju(1)
+nubbed(1)
 
 # NAME
 
-soju - IRC bouncer
+nubbed - Nubbe IRC bouncer daemon
 
 # SYNOPSIS
 
-*soju* [options...]
+*nubbed* [options...]
 
 # DESCRIPTION
 
-soju is a user-friendly IRC bouncer. It connects to upstream IRC servers on
+nubbed is the Nubbe IRC bouncer. It connects to upstream IRC servers on
 behalf of the user to provide extra features.
 
 - Multiple separate users sharing the same bouncer, each with their own
@@ -20,7 +20,7 @@ behalf of the user to provide extra features.
 
 To connect to the bouncer, use the bouncer username and password. To use a
 client which doesn't support the _soju.im/bouncer-networks_ IRC extension,
-setup one connection per server configured in soju, and indicate the network
+setup one connection per server configured in Nubbe, and indicate the network
 name in the username: "<username>/<network>". Then channels can be joined and
 parted as if you were directly connected to the upstream server.
 
@@ -40,7 +40,7 @@ valid hostname, the network will be automatically added.
 When all clients are disconnected from the bouncer, the user is automatically
 marked as away by default.
 
-soju will reload the configuration file, the TLS certificate/key and the MOTD
+nubbed will reload the configuration file, the TLS certificate/key and the MOTD
 file when it receives the HUP signal. The configuration options _listen_, _db_
 and _log_ cannot be reloaded.
 
@@ -121,10 +121,10 @@ The following directives are supported:
 	  and serves pprof runtime profiling data (host must be "localhost"). For
 	  more information, see: <https://pkg.go.dev/net/http/pprof>.
 	- _unix+admin://[path]_ listens on a Unix domain socket for administrative
-	  connections, such as sojuctl (default path: /run/soju/admin)
+	  connections, such as nubbectl (default path: /run/nubbe/admin)
 
 	If the scheme is omitted, "ircs" is assumed. If multiple *listen*
-	directives are specified, soju will listen on each of them.
+	directives are specified, nubbed will listen on each of them.
 
 *hostname* <name>
 	Server hostname (default: system hostname).
@@ -145,13 +145,13 @@ The following directives are supported:
 
 *db* <driver> <source>
 	Set the database location for user, network and channel storage. By default,
-	a _sqlite3_ database is opened in "./soju.db".
+	a _sqlite3_ database is opened in "./nubbe.db".
 
 	Supported drivers:
 
 	- _sqlite3_ expects _source_ to be a path to the SQLite file
 	- _postgres_ expects _source_ to be a space-separated list of _key=value_
-	  parameters, e.g. _db postgres "host=/run/postgresql dbname=soju"_. Note
+	  parameters, e.g. _db postgres "host=/run/postgresql dbname=nubbe"_. Note
 	  that _sslmode_ defaults to _require_. For more information on connection
 	  strings, see:
 	  <https://pkg.go.dev/github.com/lib/pq#hdr-Connection_String_Parameters>.
@@ -184,10 +184,10 @@ The following directives are supported:
 
 	- _fs_ stores uploaded files on disk. _source_ is required.
 	- _http_ stores uploaded files through an external HTTP service. _source_ is
-	  required and must be an HTTP URL. When receiving a file, soju will send an
+	  required and must be an HTTP URL. When receiving a file, nubbed will send an
 	  HTTP POST request to that URL, sending the file as is in the HTTP request
-	  body; additionally sending the uploader soju username in the
-	  _Soju-Username_ header. The HTTP server must respond with an HTTP 201 on
+	  body; additionally sending the uploader Nubbe username in the
+	  _Nubbe-Username_ header. The HTTP server must respond with an HTTP 201 on
 	  success, with the _Location_ header being set to the URL of the uploaded
 	  file.
 
@@ -214,9 +214,9 @@ The following directives are supported:
 
 *accept-proxy-unix* true|false
 	Allow proxy connections over Unix domain sockets. This is useful when
-	running soju behind a reverse proxy such as Nginx and using Unix domain
+	running nubbed behind a reverse proxy such as Nginx and using Unix domain
 	sockets for the upstream connections. Note that any local user with
-	write permissions on the soju socket will be able to forge their
+	write permissions on the nubbed socket will be able to forge their
 	connection origin when this option is enabled.
 
 	By default, proxy headers received over Unix domain sockets are untrusted.
@@ -306,7 +306,7 @@ The following directives are supported:
 
 # IRC SERVICE
 
-soju exposes an IRC service called *BouncerServ* to manage the bouncer.
+Nubbe exposes an IRC service called *BouncerServ* to manage the bouncer.
 Commands can be sent via regular private messages
 (_/msg BouncerServ <command> [args...]_). Commands may be written in full or
 abbreviated form, for instance *network* can be abbreviated as *net* or just
@@ -401,7 +401,7 @@ character.
 	Update an existing network. The options are the same as the
 	_network create_ command.
 
-	When this command is executed, soju will disconnect and re-connect to the
+	When this command is executed, nubbed will disconnect and re-connect to the
 	network.
 
 	If _name_ is not specified, the current network is updated.
@@ -595,7 +595,7 @@ character.
 	If _username_ is specified, statistics are only displayed for this user.
 
 *user create* -username <username> -password <password> [options...]
-	Create a new soju user. Only admin users can create new accounts.
+	Create a new Nubbe user. Only admin users can create new accounts.
 	The _-username_ and _-password_ flags are mandatory.
 
 	Options are:
@@ -646,7 +646,7 @@ character.
 	  updating another user.
 
 *user delete* <username> [confirmation token]
-	Delete a soju user.
+	Delete a Nubbe user.
 
 	Only admins can delete other users.
 
@@ -665,14 +665,14 @@ character.
 
 *server debug* <true|false>
 	Enable/disable debug logging (this will leak sensitive information).
-	This overrides any value passed to soju in _-debug_.
+	This overrides any value passed to nubbed in _-debug_.
 
 # AUTHORS
 
-Maintained by Simon Ser <contact@emersion.fr>, who is assisted by other
-open-source contributors. For more information about soju development, see
-<https://soju.im>.
+Nubbe is an independent fork of soju, originally written by Simon Ser and the
+soju contributors. For more information about Nubbe development, see
+<https://github.com/klppl/nubbe>.
 
 # SEE ALSO
 
-*sojuctl*(1)
+*nubbectl*(1)

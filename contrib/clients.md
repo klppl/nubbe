@@ -1,10 +1,10 @@
 # Clients
 
-This page describes how to configure IRC clients to better integrate with soju.
+This page describes how to configure IRC clients to better integrate with Nubbe.
 
 Also see the [IRCv3 support tables] for a more general list of clients.
 
-Below is a summary support table with chathistory and soju-specific IRC
+Below is a summary support table with chathistory and Nubbe-supported IRC
 extensions.
 
 | Client       | [chathistory] | [bouncer-networks] | [filehost] | [metadata] | [search] | [webpush] |
@@ -20,7 +20,7 @@ extensions.
 # catgirl
 
 catgirl doesn't implement cap-3.2, so many capabilities will be disabled.
-catgirl developers have publicly stated that supporting bouncers such as soju
+catgirl developers have publicly stated that supporting bouncers such as Nubbe
 is a non-goal.
 
 # [Emacs]
@@ -81,60 +81,60 @@ Then run `M-x circe`
 
 # [gamja]
 
-gamja has been designed together with soju, so should have excellent
-integration. gamja supports many IRCv3 features including chat history.
-gamja also provides UI to manage soju networks via the
+gamja was designed together with soju, and works well with Nubbe through its
+shared `soju.im` extensions. gamja supports many IRCv3 features including chat
+history. gamja also provides UI to manage Nubbe networks via the
 `soju.im/bouncer-networks` extension.
 
 # [glirc]
 
 Although glirc has support for some IRCv3 features, it does not support the
 chathistory and the `soju.im/bouncer-networks` extensions as of version 2.41.
-Here's an example configuration that should make glirc work with soju:
+Here's an example configuration that should make glirc work with Nubbe:
 
 ```
 defaults:
-  hostname: "soju_server_hostname"
+  hostname: "nubbe_server_hostname"
   nick: "network_nickname"
-  password: "soju_password"
+  password: "nubbe_password"
   port: 6697
 
 servers:
   * name: "libera"
-    username: "soju_username/soju_network_name"
+    username: "nubbe_username/nubbe_network_name"
 ```
 
 # [goguma]
 
-Much like gamja, goguma has been designed together with soju, so should have
-excellent integration. goguma supports many IRCv3 features including chat
-history. goguma should seamlessly connect to all networks configured in soju via
-the `soju.im/bouncer-networks` extension.
+Much like gamja, goguma was designed together with soju, and works well with
+Nubbe through its shared `soju.im` extensions. goguma supports many IRCv3
+features including chat history. goguma should seamlessly connect to all
+networks configured in Nubbe via the `soju.im/bouncer-networks` extension.
 
 # [Halloy]
 
 Halloy has support for many IRCv3 features including chat history. As of release
 2025.9, it has full support for `soju.im/bouncer-networks`. When connecting to
-soju as a client authenticated with sasl, all bounced servers will be
+Nubbe as a client authenticated with sasl, all bounced servers will be
 automatically added.
 
-Below is an example configuration to connect to soju:
+Below is an example configuration to connect to Nubbe:
 ```toml
-[servers.soju]
-nickname = "soju_username"
-server = "soju_hostname"
-[servers.soju.sasl.plain]
-username = "soju_username"
-password = "soju_password"
+[servers.nubbe]
+nickname = "nubbe_username"
+server = "nubbe_hostname"
+[servers.nubbe.sasl.plain]
+username = "nubbe_username"
+password = "nubbe_password"
 ```
 
-For more details, see the [guide on connecting to soju] and [server chathistory]
-found in the Halloy docs.
+For more details, see Halloy's [guide on connecting to soju] (which also applies
+to Nubbe) and [server chathistory] docs.
 
 # [Hexchat]
 
 Hexchat has support for a small set of IRCv3 capabilities. To prevent
-automatically reconnecting to channels parted from soju, and prevent buffering
+automatically reconnecting to channels parted from Nubbe, and prevent buffering
 outgoing messages:
 
     /set irc_reconnect_rejoin off
@@ -144,8 +144,8 @@ outgoing messages:
 
 To connect irssi to a network, for example Libera Chat:
 
-    /network add -user <soju user>/irc.libera.chat libera
-    /server add -auto -tls -network libera <soju ip or hostname> <soju port> <soju password>
+    /network add -user <nubbe user>/irc.libera.chat libera
+    /server add -auto -tls -network libera <nubbe ip or hostname> <nubbe port> <nubbe password>
 
 Then, to actually connect:
 
@@ -153,16 +153,17 @@ Then, to actually connect:
 
 # [senpai]
 
-senpai is being developed with soju in mind, so should have excellent
-integration. senpai supports many IRCv3 features including chat history.
-senpai should seamlessly connect to all networks configured in soju via the
-`soju.im/bouncer-networks` extension.
+senpai is developed with soju in mind, and works well with Nubbe through its
+shared `soju.im` extensions. senpai supports many IRCv3 features including chat
+history. senpai should seamlessly connect to all networks configured in Nubbe
+via the `soju.im/bouncer-networks` extension.
 
 # [Weechat]
 
-A [soju.py] Weechat script is available to provide better integration with soju.
-The script will automatically connect to all of your networks once a single
-connection to soju is set up in Weechat.
+A third-party [soju.py] Weechat script (written for soju) is available to
+provide better integration via the `soju.im/bouncer-networks` extension. Once a
+single connection to Nubbe is set up in Weechat, the script automatically
+connects to all of your configured networks.
 
 Additionally, [read_marker.py] can be enabled to synchronize the read marker
 between multiple clients.

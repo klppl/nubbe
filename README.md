@@ -1,9 +1,10 @@
-# [soju]
+# [Nubbe]
 
-soju is a user-friendly IRC bouncer. soju connects to upstream IRC servers on
-behalf of the user to provide extra functionality. soju supports many features
-such as multiple users, numerous [IRCv3] extensions, chat history playback and
-detached channels. It is well-suited for both small and large deployments.
+Nubbe is an IRC bouncer forked from soju, aiming to be a more flexible,
+admin-friendly bouncer in the spirit of ZNC while keeping soju's modern core:
+[IRCv3], multiple users, multiple networks, chat history playback, detached
+channels and SQLite/PostgreSQL storage. Nubbe connects to upstream IRC servers
+on behalf of the user to provide extra functionality.
 
 ## Usage
 
@@ -25,7 +26,9 @@ For end users, a `Makefile` is provided:
     make
     sudo make install
 
-For development, you can use `go run ./cmd/soju` as usual. See the
+This builds and installs `nubbed` (the daemon), `nubbectl` and `nubbedb`.
+
+For development, you can use `go run ./cmd/nubbed` as usual. See the
 [development setup] page.
 
 To link with the system libsqlite3, set `GOFLAGS="-tags=libsqlite3"`. To disable
@@ -35,8 +38,13 @@ build with PAM authentication support, set `GOFLAGS="-tags=pam"`.
 
 ## Contributing
 
-Send patches on [Codeberg] and report bugs on the [issue tracker].
-Discuss in [#soju on Libera Chat][IRC channel].
+Send patches and report bugs on [GitHub][issue tracker].
+
+## Credits
+
+Nubbe is an independent fork of [soju] by Simon Ser (emersion) and the soju
+contributors. It is not affiliated with or endorsed by the upstream soju
+project. See NOTICE.
 
 ## License
 
@@ -44,12 +52,11 @@ AGPLv3, see LICENSE.
 
 Copyright (C) 2020 The soju Contributors
 
-[soju]: https://soju.im
+[Nubbe]: https://github.com/klppl/nubbe
+[soju]: https://codeberg.org/emersion/soju
 [Getting started]: doc/getting-started.md
-[Man page]: https://soju.im/doc/soju.1.html
+[Man page]: doc/nubbed.1.scd
 [User-contributed resources]: contrib/README.md
 [development setup]: doc/dev-setup.md
-[Codeberg]: https://codeberg.org/emersion/soju
-[issue tracker]: https://codeberg.org/emersion/soju/issues
-[IRC channel]: ircs://irc.libera.chat/#soju
+[issue tracker]: https://github.com/klppl/nubbe/issues
 [IRCv3]: https://ircv3.net/

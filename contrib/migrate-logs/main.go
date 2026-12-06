@@ -21,9 +21,9 @@ import (
 
 const usage = `usage: migrate-logs <source logs> <destination database>
 
-Migrates existing Soju logs stored on disk to a Soju database. Database is specified
+Migrates existing Nubbe logs stored on disk to a Nubbe database. Database is specified
 in the format of "driver:source" where driver is sqlite3 or postgres and source
-is the string that would be in the Soju config file.
+is the string that would be in the Nubbe config file.
 
 Options:
 

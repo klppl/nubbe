@@ -12,9 +12,9 @@ import (
 
 const usage = `usage: migrate-db <source database> <destination database>
 
-Migrates an existing Soju database to another system. Database is specified
+Migrates an existing Nubbe database to another system. Database is specified
 in the format of "driver:source" where driver is sqlite3 or postgres and source
-is the string that would be in the Soju config file.
+is the string that would be in the Nubbe config file.
 
 Options:
 
