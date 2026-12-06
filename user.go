@@ -315,7 +315,7 @@ func (net *network) runConn(ctx context.Context) error {
 }
 
 func (net *network) run() {
-	if !net.user.Enabled || !net.Enabled {
+	if !net.user.isEnabled.Load() || !net.Enabled {
 		return
 	}
 
@@ -588,6 +588,8 @@ type user struct {
 	// isAdmin mirrors User.Admin for goroutines other than the user
 	// goroutine (e.g. network connection goroutines).
 	isAdmin atomic.Bool
+	// isEnabled mirrors User.Enabled, likewise
+	isEnabled atomic.Bool
 
 	networks        []*network
 	downstreamConns []*downstreamConn
@@ -616,6 +618,7 @@ func newUser(srv *Server, record *database.User) *user {
 		msgStore: msgStore,
 	}
 	u.isAdmin.Store(record.Admin)
+	u.isEnabled.Store(record.Enabled)
 	return u
 }
 
@@ -1271,6 +1274,7 @@ func (u *user) updateUser(ctx context.Context, update UserUpdateFunc) error {
 	}
 	u.User = record
 	u.isAdmin.Store(record.Admin)
+	u.isEnabled.Store(record.Enabled)
 
 	if nickUpdated {
 		for _, net := range u.networks {
