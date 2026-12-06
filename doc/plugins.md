@@ -85,14 +85,15 @@ func init() {
 }
 ```
 
-4. Blank-import the package in `cmd/nubbed` so its `init()` runs at startup:
+4. Blank-import the package in `cmd/nubbed/plugins.go` so its `init()` runs at
+   startup:
 
 ```go
 import _ "github.com/klppl/nubbe/plugins/highlight"
 ```
 
-5. Enable and configure the plugin in the `nubbed` config file (planned `scfg`
-   syntax):
+5. Enable and configure the plugin in the `nubbed` config file using the
+   repeatable `plugin` block directive:
 
 ```scfg
 plugin highlight {
@@ -101,33 +102,66 @@ plugin highlight {
 }
 ```
 
+   Plugin blocks are evaluated in the order they appear in the config file.
+   Plugin names must be non-empty, unique, and match a compiled-in plugin
+   (otherwise `nubbed` exits at startup and lists available plugins). Child
+   directives inside a `plugin` block are combined into `map[string][]string`
+   and passed to `Configurable.Configure`; nested child blocks are rejected.
+   A plugin with no options can be enabled as `plugin <name>` or
+   `plugin <name> {}`.
+
+   Changes to `plugin` directives require a restart of `nubbed`; on `SIGHUP`,
+   `nubbed` logs a warning if the plugin configuration differs from startup.
+
 See `plugins/highlight` for a complete working example with unit tests using a
-fake `plugin.Host`.
+fake `plugin.Host` and `plugin_test.go` for end-to-end bouncer integration
+tests.
+
+## Host behavior (`plugin_host.go`)
+
+- `Host.SendToUpstream` and `Host.SendToDownstreams` look up the user and
+  perform a non-blocking send of `eventPluginSend` onto `u.events`. If the
+  user's event queue is full, they immediately return an `"event queue full"`
+  error rather than blocking (preventing deadlocks when called from a hook
+  running on `user.run()`).
+- In `user.run()`, `SendToUpstream` calls `uc.SendMessage` on the named
+  network's active upstream connection; `SendToDownstreams` forwards the message
+  to each downstream bound to that network via `dc.SendMessage` (respecting
+  per-downstream capabilities) and rewrites `NOTICE` target `*` to each
+  downstream's current nick.
+- `Host.Logger()` returns the server logger tagged with `component=plugin`.
 
 ## Core choke points
 
-When wiring `plugin.Manager` into the bouncer core, hooks are invoked at these
-choke points:
+`plugin.Manager` is wired into the bouncer core (via `Server.SetPlugins` and
+`plugin_host.go`) and invokes hooks at these choke points. When no plugins are
+configured, `srv.plugins` is `nil` and every call site skips event construction:
 
-- **Incoming upstream** (`upstream.go`, `(*upstreamConn).handleMessage`): right
-  after message normalization (stripping `label`/`batch` tags, applying
-  `serverPrefix`, and normalizing the `time` tag) and before the
-  `switch msg.Command` dispatch. On `Drop`, return `nil`.
-- **Outgoing upstream** (`upstream.go`, `(*upstreamConn).SendMessage`): before
-  forwarding to `uc.conn.SendMessage`. On `Drop`, return without sending.
+- **Incoming upstream** (`upstream.go`, `(*upstreamConn).handleMessage`): only
+  when `uc.registered`, right after message normalization (stripping
+  `label`/`batch` tags, applying `serverPrefix`, and normalizing the `time`
+  tag) and before the `switch msg.Command` dispatch. On `Drop`, returns `nil`.
+- **Outgoing upstream** (`upstream.go`, `(*upstreamConn).SendMessage`): only
+  when `uc.registered`, before `message-tags` capability stripping and
+  `uc.conn.SendMessage`. On `Drop`, returns without sending.
 - **Outgoing downstream** (`downstream.go`, `(*downstreamConn).SendMessage`):
-  before capability filtering/sending to the client connection. On `Drop`,
-  return without sending.
+  only for registered downstreams attached to a user (`dc.registered &&
+  dc.user != nil`), **before** per-downstream capability filtering so plugins
+  inspect the unstripped message and any tags they add still obey client caps.
+  On `Drop`, returns without sending.
 - **Incoming downstream** (`downstream.go`,
-  `(*downstreamConn).handleMessageRegistered`): at entry before the
-  `switch msg.Command` dispatch. On `Drop`, return `nil`.
+  `(*downstreamConn).handleMessageRegistered`): at entry (when `dc.user != nil`)
+  before the `switch msg.Command` dispatch. On `Drop`, returns `nil`.
 - **Connection lifecycle** (`user.go`, `(*user).run` event loop):
   - `eventUpstreamConnected` → `Manager.UpstreamConnected`
   - `(*user).handleUpstreamDisconnected` (from `eventUpstreamDisconnected`) →
-    `Manager.UpstreamDisconnected`
-  - `eventDownstreamConnected` → `Manager.DownstreamConnected`
-  - `eventDownstreamDisconnected` → `Manager.DownstreamDisconnected`
-- **BouncerServ commands** (`service.go`, `handleServiceCommand`): fallback
-  lookup against `Manager.Commands()` when `serviceCommands.Get` does not match
-  a built-in command (enforcing `Command.Admin` before invoking `Handler`, and
-  including plugin commands in `help` output).
+    `Manager.UpstreamDisconnected` (passing `uc.network.lastError`)
+  - `eventDownstreamConnected` → `Manager.DownstreamConnected` (after welcome)
+  - `eventDownstreamDisconnected` → `Manager.DownstreamDisconnected` (only for
+    previously welcomed connections)
+- **BouncerServ commands** (`service.go`, `handleServiceCommand` and
+  `handleServiceHelp`): fallback lookup against `Manager.Commands()` when
+  `serviceCommands.Get` does not match a built-in command. Enforces
+  `Command.Admin` before invoking `Handler`, wires `CommandContext.Reply` to
+  `ctx.print`, lists non-restricted plugin commands in `help`, and prints usage
+  and description for `help <command>`.
