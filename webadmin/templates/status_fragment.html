@@ -1,0 +1,89 @@
+{{define "status_fragment"}}
+{{if .Status}}
+<div class="stats-grid">
+	<div class="stat-card">
+		<div class="stat-label">Server</div>
+		<div class="stat-value mono">{{.Status.Hostname}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Version</div>
+		<div class="stat-value mono">{{.Status.Version}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Uptime</div>
+		<div class="stat-value">{{formatUptime .Status.StartedAt}}</div>
+	</div>
+	{{if .CurrentUser.Admin}}
+	<div class="stat-card">
+		<div class="stat-label">Users</div>
+		<div class="stat-value">{{.Status.Users}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Downstreams</div>
+		<div class="stat-value">{{.Status.Downstreams}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Upstreams</div>
+		<div class="stat-value">{{.Status.Upstreams}}</div>
+	</div>
+	{{end}}
+</div>
+{{end}}
+
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>User</th>
+				<th>Clients</th>
+				<th>Networks</th>
+				<th>Actions</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Users}}
+			<tr>
+				<td>
+					<strong>{{.Username}}</strong>
+					{{if .Admin}}<span class="badge badge-info">admin</span>{{end}}
+					{{if not .Enabled}}<span class="badge badge-disabled">disabled</span>{{end}}
+					{{if .Nick}}<div class="muted">{{.Nick}}</div>{{end}}
+				</td>
+				<td>{{.DownstreamCount}}</td>
+				<td>
+					{{if .Networks}}
+					<ul class="net-list">
+						{{range .Networks}}
+						<li class="net-item">
+							<span class="badge badge-{{stateClass .State}}">{{.State}}</span>
+							<strong>{{if .Name}}{{.Name}}{{else}}#{{.ID}}{{end}}</strong>
+							<span class="mono muted">{{.Addr}}</span>
+							{{if eq .State "connected"}}
+							<span class="muted">({{.Channels}} ch, since {{formatTime .ConnectedSince}})</span>
+							{{end}}
+							{{if .LastError}}
+							<span class="err-text">{{.LastError}}</span>
+							{{end}}
+						</li>
+						{{end}}
+					</ul>
+					{{else}}
+					<span class="muted">No networks</span>
+					{{end}}
+				</td>
+				<td>
+					<div class="actions">
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks" (pathEscape .Username))}}">Networks</a>
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit</a>
+					</div>
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="4" class="muted">No users found.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

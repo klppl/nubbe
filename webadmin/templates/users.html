@@ -1,0 +1,53 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Users</h1>
+	<a class="btn btn-primary" href="{{url "/users/new"}}">New user</a>
+</div>
+
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>Username</th>
+				<th>Nick / Realname</th>
+				<th>Role</th>
+				<th>Status</th>
+				<th>Max networks</th>
+				<th>Networks</th>
+				<th>Created</th>
+				<th>Actions</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Users}}
+			<tr>
+				<td><strong>{{.Username}}</strong></td>
+				<td>
+					{{if .Nick}}<span class="mono">{{.Nick}}</span>{{else}}<span class="muted">—</span>{{end}}
+					{{if .Realname}}<div class="muted">{{.Realname}}</div>{{end}}
+				</td>
+				<td>{{if .Admin}}<span class="badge badge-info">admin</span>{{else}}user{{end}}</td>
+				<td>{{if .Enabled}}<span class="badge badge-connected">enabled</span>{{else}}<span class="badge badge-disabled">disabled</span>{{end}}</td>
+				<td>{{if eq .MaxNetworks -1}}default{{else}}{{.MaxNetworks}}{{end}}</td>
+				<td>{{len .Networks}}</td>
+				<td class="mono muted">{{formatTime .CreatedAt}}</td>
+				<td>
+					<div class="actions">
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit</a>
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks" (pathEscape .Username))}}">Networks</a>
+						<form class="inline-form" method="post" action="{{url (printf "/users/%s/delete" (pathEscape .Username))}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-danger btn-sm">Delete</button>
+						</form>
+					</div>
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="8" class="muted">No users found.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

@@ -1,0 +1,30 @@
+{{define "logs_fragment"}}
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>Time</th>
+				<th>Level</th>
+				<th>Message</th>
+				<th>Attributes</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Logs}}
+			<tr>
+				<td class="mono muted">{{formatTime .Time}}</td>
+				<td><span class="badge badge-{{levelClass .Level}}">{{levelString .Level}}</span></td>
+				<td>{{.Message}}</td>
+				<td class="mono muted">
+					{{range sortedAttrs .Attrs}}<span>{{.Key}}={{.Val}} </span>{{end}}
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="4" class="muted">No matching log records.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

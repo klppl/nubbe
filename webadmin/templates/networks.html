@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Networks for {{.TargetUser}}</h1>
+	<div class="actions">
+		{{if .CurrentUser.Admin}}
+		<a class="btn" href="{{url "/users"}}">Users</a>
+		{{end}}
+		<a class="btn btn-primary" href="{{url (printf "/users/%s/networks/new" (pathEscape .TargetUser))}}">Add network</a>
+	</div>
+</div>
+
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>Name</th>
+				<th>Address</th>
+				<th>Identity</th>
+				<th>State</th>
+				<th>Options</th>
+				<th>Actions</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Networks}}
+			<tr>
+				<td><strong>{{if .Name}}{{.Name}}{{else}}#{{.ID}}{{end}}</strong></td>
+				<td class="mono">{{.Addr}}</td>
+				<td>
+					{{if .Nick}}<div class="mono">{{.Nick}}</div>{{end}}
+					{{if .Username}}<div class="muted mono">user: {{.Username}}</div>{{end}}
+				</td>
+				<td>
+					<span class="badge badge-{{stateClass .State}}">{{.State}}</span>
+					{{if eq .State "connected"}}
+					<div class="muted">{{.Channels}} channels</div>
+					{{end}}
+					{{if .LastError}}
+					<div class="err-text">{{.LastError}}</div>
+					{{end}}
+				</td>
+				<td>
+					{{if .AutoAway}}<span class="badge badge-info">auto-away</span>{{end}}
+					{{if not .Enabled}}<span class="badge badge-disabled">disabled</span>{{end}}
+					{{if .TLSInsecureSkipVerify}}<span class="badge badge-warn">TLS unverified</span>{{end}}
+					{{if .CertFP}}<div class="muted mono">CertFP set</div>{{end}}
+				</td>
+				<td>
+					<div class="actions">
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape $.TargetUser) .ID)}}">Edit</a>
+						<form class="inline-form" method="post" action="{{url (printf "/users/%s/networks/%d/delete" (pathEscape $.TargetUser) .ID)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-danger btn-sm">Delete</button>
+						</form>
+					</div>
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="6" class="muted">No networks configured.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

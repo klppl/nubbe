@@ -1,0 +1,87 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>{{if .IsNew}}Add network for {{.TargetUser}}{{else}}Edit network for {{.TargetUser}}{{end}}</h1>
+	<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
+</div>
+
+<div class="card">
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+	<form method="post" action="{{if .IsNew}}{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}{{else}}{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}{{end}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+		<div class="form-group">
+			<label for="name">Name</label>
+			<input id="name" name="name" type="text" value="{{.Name}}" placeholder="e.g. Libera.Chat">
+		</div>
+
+		<div class="form-group">
+			<label for="addr">Server address</label>
+			<input id="addr" name="addr" type="text" value="{{.Addr}}" placeholder="ircs://irc.libera.chat:6697" required>
+		</div>
+
+		<div class="form-group">
+			<label for="nick">Nick</label>
+			<input id="nick" name="nick" type="text" value="{{.Nick}}">
+		</div>
+
+		<div class="form-group">
+			<label for="username">Username</label>
+			<input id="username" name="username" type="text" value="{{.Username}}">
+		</div>
+
+		<div class="form-group">
+			<label for="realname">Realname</label>
+			<input id="realname" name="realname" type="text" value="{{.Realname}}">
+		</div>
+
+		<div class="form-group">
+			<label for="pass">Server password</label>
+			<input id="pass" name="pass" type="password" autocomplete="new-password">
+			{{if .HasPass}}
+			<div class="help">A server password is saved. Leave blank to keep it.</div>
+			<div class="checkbox-row">
+				<input id="clear_pass" name="clear_pass" type="checkbox">
+				<label for="clear_pass">Clear saved server password</label>
+			</div>
+			{{end}}
+		</div>
+
+		<div class="form-group">
+			<label for="connect_commands">Connect commands</label>
+			<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="One IRC command per line">{{.ConnectCommands}}</textarea>
+			<div class="help">Enter one raw IRC command per line (e.g. <code>JOIN #nubbe</code>).</div>
+		</div>
+
+		<div class="form-group">
+			<label for="certfp">Client certificate fingerprint (CertFP)</label>
+			<input id="certfp" name="certfp" type="text" class="mono" value="{{.CertFP}}">
+		</div>
+
+		<div class="checkbox-row">
+			<input id="auto_away" name="auto_away" type="checkbox"{{if .AutoAway}} checked{{end}}>
+			<label for="auto_away">Auto-away when no clients are attached</label>
+		</div>
+
+		<div class="checkbox-row">
+			<input id="enabled" name="enabled" type="checkbox"{{if .Enabled}} checked{{end}}>
+			<label for="enabled">Network enabled</label>
+		</div>
+
+		<div class="form-group">
+			<div class="checkbox-row">
+				<input id="tls_insecure_skip_verify" name="tls_insecure_skip_verify" type="checkbox"{{if .TLSInsecureSkipVerify}} checked{{end}}>
+				<label for="tls_insecure_skip_verify">Skip TLS certificate verification (insecure)</label>
+			</div>
+			<div class="alert alert-warn" role="note">
+				Warning: Skipping TLS certificate verification exposes this IRC connection to man-in-the-middle attacks. Only enable this for trusted self-signed servers.
+			</div>
+		</div>
+
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">{{if .IsNew}}Create network{{else}}Save changes{{end}}</button>
+		</div>
+	</form>
+</div>
+{{end}}

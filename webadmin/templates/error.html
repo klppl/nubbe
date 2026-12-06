@@ -1,0 +1,15 @@
+{{define "content"}}
+<div class="card">
+	<div class="page-header">
+		<h1>Error {{.Status}}</h1>
+	</div>
+	<div class="alert alert-error" role="alert">{{.Message}}</div>
+	<div class="actions">
+		{{if .CurrentUser}}
+		<a class="btn" href="{{url "/"}}">Back to dashboard</a>
+		{{else}}
+		<a class="btn" href="{{url "/login"}}">Back to sign in</a>
+		{{end}}
+	</div>
+</div>
+{{end}}

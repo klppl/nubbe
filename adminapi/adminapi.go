@@ -1,0 +1,138 @@
+// Package adminapi defines the transport-neutral administration API contract
+// for Nubbe. Core implements Service, while the web UI, nubbectl, and
+// BouncerServ consume it.
+package adminapi
+
+import (
+	"context"
+	"log/slog"
+	"time"
+)
+
+// ConnState describes the live connection state of an upstream IRC network.
+type ConnState string
+
+const (
+	Connected    ConnState = "connected"
+	Connecting   ConnState = "connecting"
+	Disconnected ConnState = "disconnected"
+	Disabled     ConnState = "disabled"
+)
+
+// String returns the string representation of ConnState.
+func (s ConnState) String() string {
+	return string(s)
+}
+
+// User describes a Nubbe user account.
+type User struct {
+	Username    string
+	Admin       bool
+	Enabled     bool
+	Nick        string
+	Realname    string
+	MaxNetworks int // -1 means server default
+	CreatedAt   time.Time
+}
+
+// UserStatus combines a User with live connection counts and network states.
+type UserStatus struct {
+	User
+	DownstreamCount int
+	Networks        []NetworkStatus
+}
+
+// Network describes a configured upstream IRC network belonging to a user.
+type Network struct {
+	ID                    int64
+	Name                  string
+	Addr                  string
+	Nick                  string
+	Username              string
+	Realname              string
+	Pass                  string
+	ConnectCommands       []string
+	CertFP                string
+	TLSInsecureSkipVerify bool
+	AutoAway              bool
+	Enabled               bool
+}
+
+// NetworkStatus combines a Network with live upstream connection metadata.
+type NetworkStatus struct {
+	Network
+	State          ConnState
+	LastError      string
+	Channels       int
+	ConnectedSince time.Time
+}
+
+// ServerStatus summarizes daemon identity, uptime, and live connection totals.
+type ServerStatus struct {
+	Hostname    string
+	Version     string
+	StartedAt   time.Time
+	Users       int
+	Downstreams int
+	Upstreams   int
+}
+
+// LogRecord represents a structured daemon log entry.
+type LogRecord struct {
+	Time    time.Time
+	Level   slog.Level
+	Message string
+	Attrs   map[string]string
+}
+
+// UserParams holds optional fields for creating or partially updating a user.
+// Nil pointer fields are left unchanged on update or defaulted on create.
+type UserParams struct {
+	Password    *string
+	Admin       *bool
+	Enabled     *bool
+	Nick        *string
+	Realname    *string
+	MaxNetworks *int
+}
+
+// NetworkParams holds optional fields for creating or partially updating a
+// network. Nil pointer fields are left unchanged on update or defaulted on
+// create.
+type NetworkParams struct {
+	Name                  *string
+	Addr                  *string
+	Nick                  *string
+	Username              *string
+	Realname              *string
+	Pass                  *string
+	ConnectCommands       *[]string
+	CertFP                *string
+	TLSInsecureSkipVerify *bool
+	AutoAway              *bool
+	Enabled               *bool
+}
+
+// Service is the transport-neutral administration contract implemented by the
+// Nubbe core (and by in-memory doubles for tests and previews).
+type Service interface {
+	Authenticate(ctx context.Context, username, password string) (*User, error)
+	ServerStatus(ctx context.Context) (*ServerStatus, error)
+
+	ListUsers(ctx context.Context) ([]UserStatus, error)
+	GetUser(ctx context.Context, username string) (*UserStatus, error)
+	CreateUser(ctx context.Context, username string, p UserParams) (*User, error)
+	UpdateUser(ctx context.Context, username string, p UserParams) error
+	DeleteUser(ctx context.Context, username string) error
+
+	ListNetworks(ctx context.Context, username string) ([]NetworkStatus, error)
+	GetNetwork(ctx context.Context, username string, id int64) (*NetworkStatus, error)
+	CreateNetwork(ctx context.Context, username string, p NetworkParams) (*Network, error)
+	UpdateNetwork(ctx context.Context, username string, id int64, p NetworkParams) error
+	DeleteNetwork(ctx context.Context, username string, id int64) error
+
+	// RecentLogs returns up to limit recent log records with Level >= minLevel,
+	// ordered newest-first. A non-positive limit returns all matching records
+	// retained by the backend.
+	RecentLogs(ctx context.Context, limit int, minLevel slog.Level) ([]LogRecord, error)
+}

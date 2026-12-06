@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+	<title>{{if .Title}}{{.Title}}{{else}}Nubbe admin{{end}}</title>
+	<link rel="stylesheet" href="{{url "/static/style.css"}}">
+	<script src="{{url "/static/htmx.min.js"}}" defer></script>
+</head>
+<body{{if .HXHeadersJSON}} hx-headers="{{.HXHeadersJSON}}"{{end}}>
+{{if .CurrentUser}}
+<header class="topbar">
+	<div class="topbar-inner">
+		<a class="brand" href="{{url "/"}}">Nubbe admin</a>
+		<nav class="nav" aria-label="Main navigation">
+			<a href="{{url "/"}}"{{if eq .Nav "dashboard"}} class="active"{{end}}>Dashboard</a>
+			{{if .CurrentUser.Admin}}
+			<a href="{{url "/users"}}"{{if eq .Nav "users"}} class="active"{{end}}>Users</a>
+			<a href="{{url "/logs"}}"{{if eq .Nav "logs"}} class="active"{{end}}>Logs</a>
+			{{end}}
+			<a href="{{url (printf "/users/%s/networks" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "networks"}} class="active"{{end}}>My networks</a>
+			<a href="{{url (printf "/users/%s/edit" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "account"}} class="active"{{end}}>Account</a>
+		</nav>
+		<div class="user-menu">
+			<span>{{.CurrentUser.Username}}{{if .CurrentUser.Admin}} <span class="badge badge-info">admin</span>{{end}}</span>
+			<form class="inline-form" method="post" action="{{url "/logout"}}">
+				<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+				<button type="submit" class="btn btn-sm">Sign out</button>
+			</form>
+		</div>
+	</div>
+</header>
+{{end}}
+<main class="{{if .CurrentUser}}container{{else}}container-narrow{{end}}">
+{{template "content" .}}
+</main>
+</body>
+</html>
