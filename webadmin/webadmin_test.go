@@ -728,4 +728,3 @@ func TestSessionExpiryAndDefaultCookieFlags(t *testing.T) {
 		t.Fatalf("expired htmx fragment: code=%d HX-Redirect=%q", hxRec.Code, hxRec.Header().Get("HX-Redirect"))
 	}
 }
-
