@@ -246,7 +246,7 @@ type upstreamConn struct {
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
-	logger := &prefixLogger{network.user.logger, fmt.Sprintf("upstream %q: ", network.GetName())}
+	logger := network.logger.With("component", "upstream")
 
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
@@ -284,7 +284,7 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 					PrivateKey:  key.(crypto.PrivateKey),
 				},
 			}
-			logger.Printf("using TLS client certificate %x", sha256.Sum256(network.SASL.External.CertBlob))
+			logger.Info("using TLS client certificate", "sha256", fmt.Sprintf("%x", sha256.Sum256(network.SASL.External.CertBlob)))
 		}
 
 		if network.CertFP != "" {
@@ -321,7 +321,7 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 			}
 		}
 
-		logger.Printf("connecting to TLS server at address %q", addr)
+		logger.Info("connecting to TLS server", "addr", addr)
 		netConn, err = dialTCP(ctx, network.user, addr)
 		if err != nil {
 			return nil, err
@@ -337,14 +337,14 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 			addr = u.Host + ":6667"
 		}
 
-		logger.Printf("connecting to plain-text server at address %q", addr)
+		logger.Info("connecting to plain-text server", "addr", addr)
 		netConn, err = dialTCP(ctx, network.user, addr)
 		if err != nil {
 			return nil, err
 		}
 	case "irc+unix", "unix":
 		var dialer net.Dialer
-		logger.Printf("connecting to Unix socket at path %q", u.Path)
+		logger.Info("connecting to Unix socket", "path", u.Path)
 		netConn, err = dialer.DialContext(ctx, "unix", u.Path)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect to Unix socket %q: %v", u.Path, err)
@@ -548,7 +548,7 @@ func (uc *upstreamConn) enqueueCommand(ctx context.Context, dc *downstreamConn, 
 		if pendingCmd.sentAt.IsZero() || time.Since(pendingCmd.sentAt) <= 30*time.Second {
 			break
 		}
-		uc.logger.Printf("timed out waiting for reply to pending command: %v", pendingCmd)
+		uc.logger.Warn("timed out waiting for reply to pending command", "command", pendingCmd.msg.String())
 		timedOut++
 	}
 	if timedOut > 0 {
@@ -718,11 +718,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		target = strings.TrimLeft(target, uc.availableStatusMsg)
 
 		if uc.network.equalCasemap(msg.Prefix.Name, serviceNick) {
-			uc.logger.Printf("skipping %v from nubbe's service: %v", msg.Command, msg)
+			uc.logger.Warn("skipping message from nubbe's service", "command", msg.Command, "line", msg.String())
 			break
 		}
 		if uc.network.equalCasemap(target, serviceNick) {
-			uc.logger.Printf("skipping %v to nubbe's service: %v", msg.Command, msg)
+			uc.logger.Warn("skipping message to nubbe's service", "command", msg.Command, "line", msg.String())
 			break
 		}
 
@@ -769,7 +769,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		sourceCM := uc.network.casemap(msg.Prefix.Name)
 		mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
 		if err != nil {
-			uc.logger.Printf("failed to get the message target for %q: %v", sourceCM, err)
+			uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 		}
 		if mt != nil {
 			if mt.Muted || mt.Blocked {
@@ -791,7 +791,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			time.AfterFunc(5*time.Second, func() {
 				r, err := uc.srv.db.GetReadReceipt(ctx, uc.network.ID, targetCM)
 				if err != nil {
-					uc.logger.Printf("failed to get the read receipt for %q: %v", bufferName, err)
+					uc.logger.Error("failed to get the read receipt", "target", bufferName, "err", err)
 					return
 				}
 				if r != nil && !r.Timestamp.Before(timestamp) {
@@ -882,7 +882,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				})
 			}
 		default:
-			uc.logger.Debugf("unhandled message: %v", msg)
+			uc.logger.Debug("unhandled message", "line", msg.String())
 		}
 	case "AUTHENTICATE":
 		if uc.saslClient == nil {
@@ -941,7 +941,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		uc.username = prefix.User
 		uc.hostname = prefix.Host
 
-		uc.logger.Printf("logged in with account %q", uc.account)
+		uc.logger.Info("logged in", "account", uc.account)
 		uc.forEachDownstream(func(dc *downstreamConn) {
 			dc.updateAccount(ctx)
 			dc.updateHost(ctx)
@@ -958,7 +958,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		uc.username = prefix.User
 		uc.hostname = prefix.Host
 
-		uc.logger.Printf("logged out")
+		uc.logger.Info("logged out")
 		uc.forEachDownstream(func(dc *downstreamConn) {
 			dc.updateAccount(ctx)
 			dc.updateHost(ctx)
@@ -986,11 +986,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 		switch msg.Command {
 		case irc.ERR_NICKLOCKED:
-			uc.logger.Printf("invalid nick used with SASL authentication: %v", info)
+			uc.logger.Warn("invalid nick used with SASL authentication", "info", info)
 		case irc.ERR_SASLFAIL:
-			uc.logger.Printf("SASL authentication failed: %v", info)
+			uc.logger.Warn("SASL authentication failed", "info", info)
 		case irc.ERR_SASLTOOLONG:
-			uc.logger.Printf("SASL message too long: %v", info)
+			uc.logger.Warn("SASL message too long", "info", info)
 		}
 
 		uc.saslClient = nil
@@ -1032,7 +1032,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 		uc.registered = true
 		uc.serverPrefix = msg.Prefix
-		uc.logger.Printf("connection registered with nick %q", uc.nick)
+		uc.logger.Info("connection registered", "nick", uc.nick)
 	case irc.RPL_MYINFO:
 		if err := parseMessageParams(msg, nil, &uc.serverName, nil, &uc.availableUserModes, nil); err != nil {
 			return err
@@ -1205,7 +1205,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 		me := false
 		if uc.isOurNick(msg.Prefix.Name) {
-			uc.logger.Printf("changed nick from %q to %q", uc.nick, newNick)
+			uc.logger.Info("changed nick", "from", uc.nick, "to", newNick)
 			me = true
 			uc.nick = newNick
 
@@ -1253,7 +1253,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		// TODO: consider appending this message to logs
 
 		if uc.isOurNick(msg.Prefix.Name) {
-			uc.logger.Printf("changed realname from %q to %q", uc.realname, newRealname)
+			uc.logger.Info("changed realname", "from", uc.realname, "to", newRealname)
 			uc.realname = newRealname
 
 			uc.forEachDownstream(func(dc *downstreamConn) {
@@ -1275,7 +1275,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 
 		if uc.isOurNick(msg.Prefix.Name) {
-			uc.logger.Printf("changed prefix from %q to %q", msg.Prefix.Host, newPrefix)
+			uc.logger.Info("changed prefix", "from", msg.Prefix.Host, "to", newPrefix.String())
 			uc.username = newUsername
 			uc.hostname = newHostname
 
@@ -1318,7 +1318,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 		for _, ch := range strings.Split(channels, ",") {
 			if uc.isOurNick(msg.Prefix.Name) {
-				uc.logger.Printf("joined channel %q", ch)
+				uc.logger.Info("joined channel", "channel", ch)
 				members := xirc.NewCaseMappingMap[*xirc.MembershipSet](uc.network.casemap)
 				uc.channels.Set(ch, &upstreamChannel{
 					Name:    ch,
@@ -1351,7 +1351,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 		for _, ch := range strings.Split(channels, ",") {
 			if uc.isOurNick(msg.Prefix.Name) {
-				uc.logger.Printf("parted channel %q", ch)
+				uc.logger.Info("parted channel", "channel", ch)
 				if uch := uc.channels.Get(ch); uch != nil {
 					uc.channels.Del(ch)
 					uch.updateAutoDetach(0)
@@ -1383,7 +1383,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 
 		if uc.isOurNick(user) {
-			uc.logger.Printf("kicked from channel %q by %s", channel, msg.Prefix.Name)
+			uc.logger.Info("kicked from channel", "channel", channel, "by", msg.Prefix.Name)
 			if uch := uc.channels.Get(channel); uch != nil {
 				uc.channels.Del(channel)
 				uch.Members.ForEach(func(nick string, memberships *xirc.MembershipSet) {
@@ -1406,7 +1406,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		uc.produce(ctx, channel, msg, 0)
 	case "QUIT":
 		if uc.isOurNick(msg.Prefix.Name) {
-			uc.logger.Printf("quit")
+			uc.logger.Info("quit")
 		}
 
 		uc.channels.ForEach(func(_ string, ch *upstreamChannel) {
@@ -1753,7 +1753,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			sourceCM := uc.network.casemap(msg.Prefix.Name)
 			mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
 			if err != nil {
-				uc.logger.Printf("failed to get the message target for %q: %v", sourceCM, err)
+				uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 			}
 			if mt != nil && mt.Blocked {
 				blocked = true
@@ -1805,7 +1805,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				}
 			}
 			if found {
-				uc.logger.Printf("desired nick %q is now available", wantNick)
+				uc.logger.Info("desired nick is now available", "nick", wantNick)
 				uc.SendMessage(ctx, &irc.Message{
 					Command: "NICK",
 					Params:  []string{wantNick},
@@ -1952,7 +1952,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		if !uc.registered && len(uc.nick)+1 < 30 {
 			uc.nick = uc.nick + "_"
 			uc.hasDesiredNick = false
-			uc.logger.Printf("desired nick is not available, falling back to %q", uc.nick)
+			uc.logger.Info("desired nick is not available, falling back", "nick", uc.nick)
 			uc.SendMessage(ctx, &irc.Message{
 				Command: "NICK",
 				Params:  []string{uc.nick},
@@ -1978,7 +1978,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 		uc.forwardMsgByID(ctx, downstreamID, msg)
 	default:
-		uc.logger.Debugf("unhandled message: %v", msg)
+		uc.logger.Debug("unhandled message", "line", msg.String())
 		uc.forwardMsgByID(ctx, downstreamID, msg)
 	}
 	return nil
@@ -1993,7 +1993,7 @@ func (uc *upstreamConn) handleDetachedMessage(ctx context.Context, ch *database.
 	if ch.ReattachOn == database.FilterMessage || (ch.ReattachOn == database.FilterHighlight && uc.network.isHighlight(msg)) {
 		uc.network.attach(ctx, ch)
 		if err := uc.srv.db.StoreChannel(ctx, uc.network.ID, ch); err != nil {
-			uc.logger.Printf("failed to update channel %q: %v", ch.Name, err)
+			uc.logger.Error("failed to update channel", "channel", ch.Name, "err", err)
 		}
 	}
 }
@@ -2111,17 +2111,17 @@ func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) 
 			return nil
 		}
 		if !ok {
-			uc.logger.Printf("server refused to acknowledge the SASL capability")
+			uc.logger.Warn("server refused to acknowledge the SASL capability")
 			return nil
 		}
 
 		auth := &uc.network.SASL
 		switch auth.Mechanism {
 		case "PLAIN":
-			uc.logger.Printf("starting SASL PLAIN authentication with username %q", auth.Plain.Username)
+			uc.logger.Info("starting SASL PLAIN authentication", "username", auth.Plain.Username)
 			uc.saslClient = sasl.NewPlainClient("", auth.Plain.Username, auth.Plain.Password)
 		case "EXTERNAL":
-			uc.logger.Printf("starting SASL EXTERNAL authentication")
+			uc.logger.Info("starting SASL EXTERNAL authentication")
 			uc.saslClient = sasl.NewExternalClient("")
 		default:
 			return fmt.Errorf("unsupported SASL mechanism %q", name)
@@ -2136,7 +2136,7 @@ func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) 
 		if permanentUpstreamCaps[name] {
 			break
 		}
-		uc.logger.Printf("received CAP ACK/NAK for a cap we don't support: %v", name)
+		uc.logger.Warn("received CAP ACK/NAK for a cap we don't support", "cap", name)
 	}
 	return nil
 }
@@ -2286,7 +2286,7 @@ func (uc *upstreamConn) appendLog(ctx context.Context, entity string, msg *irc.M
 		// in the backlog if an offline client reconnects.
 		lastID, err := uc.user.msgStore.LastMsgID(ctx, &uc.network.Network, entityCM, time.Now())
 		if err != nil {
-			uc.logger.Printf("failed to log message: failed to get last message ID: %v", err)
+			uc.logger.Error("failed to log message: failed to get last message ID", "err", err)
 			return ""
 		}
 
@@ -2297,7 +2297,7 @@ func (uc *upstreamConn) appendLog(ctx context.Context, entity string, msg *irc.M
 
 	msgID, err := uc.user.msgStore.Append(ctx, &uc.network.Network, entityCM, msg)
 	if err != nil {
-		uc.logger.Printf("failed to append message to store: %v", err)
+		uc.logger.Error("failed to append message to store", "err", err)
 		return ""
 	}
 
@@ -2476,7 +2476,7 @@ func (uc *upstreamConn) startRegainNickTimer() {
 		case uc.network.user.events <- e:
 			// ok
 		default:
-			uc.logger.Printf("skipping nick regain attempt: event queue is full")
+			uc.logger.Warn("skipping nick regain attempt: event queue is full")
 		}
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io/ioutil"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	_ "net/http/pprof"
@@ -30,6 +30,7 @@ import (
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/fileupload"
 	"github.com/klppl/nubbe/identd"
+	"github.com/klppl/nubbe/logging"
 )
 
 // TCP keep-alive interval for downstream TCP connections
@@ -51,7 +52,15 @@ var (
 	debug      bool
 
 	tlsCert atomic.Value // *tls.Certificate
+
+	logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 )
+
+// fatal logs an error and exits.
+func fatal(msg string, args ...any) {
+	logger.Error(msg, args...)
+	os.Exit(1)
+}
 
 func loadConfig() (*config.Server, *nubbe.Config, error) {
 	var raw *config.Server
@@ -63,11 +72,6 @@ func loadConfig() (*config.Server, *nubbe.Config, error) {
 		}
 	} else {
 		raw = config.Defaults()
-	}
-
-	// A hostname without a dot can confuse clients
-	if !strings.Contains(raw.Hostname, ".") {
-		log.Printf("warning: hostname %q is not a fully qualified domain name", raw.Hostname)
 	}
 
 	var motd string
@@ -147,6 +151,28 @@ func loadConfig() (*config.Server, *nubbe.Config, error) {
 	return raw, cfg, nil
 }
 
+// warnConfig logs warnings about questionable but valid configuration.
+func warnConfig(raw *config.Server) {
+	// A hostname without a dot can confuse clients
+	if !strings.Contains(raw.Hostname, ".") {
+		logger.Warn("hostname is not a fully qualified domain name", "hostname", raw.Hostname)
+	}
+}
+
+func logOptions(cfg config.Log) logging.Options {
+	opts := logging.Options{
+		Level:      cfg.Level,
+		Format:     cfg.Format,
+		File:       cfg.File,
+		MaxSizeMiB: cfg.MaxSizeMiB,
+		MaxBackups: cfg.MaxBackups,
+	}
+	if opts.MaxBackups == 0 {
+		opts.MaxBackups = -1 // explicit zero: keep no backups
+	}
+	return opts
+}
+
 func main() {
 	var listen []string
 	flag.Var((*stringSliceFlag)(&listen), "listen", "listening address")
@@ -156,8 +182,19 @@ func main() {
 
 	cfg, serverCfg, err := loadConfig()
 	if err != nil {
-		log.Fatal(err)
+		fatal("failed to load configuration", "err", err)
 	}
+
+	logs, err := logging.New(logOptions(cfg.Log))
+	if err != nil {
+		fatal("failed to set up logging", "err", err)
+	}
+	if debug {
+		logs.SetDebug(true)
+	}
+	logger = logs.Logger()
+	defer logs.Close()
+	warnConfig(cfg)
 
 	cfg.Listen = append(cfg.Listen, listen...)
 	if len(cfg.Listen) == 0 {
@@ -166,12 +203,12 @@ func main() {
 
 	db, err := database.Open(cfg.DB.Driver, cfg.DB.Source)
 	if err != nil {
-		log.Fatalf("failed to open database: %v", err)
+		fatal("failed to open database", "err", err)
 	}
 
 	srv := nubbe.NewServer(db)
 	srv.SetConfig(serverCfg)
-	srv.Logger = nubbe.NewLogger(log.Writer(), debug)
+	srv.SetLogging(logs)
 
 	var tlsCfg *tls.Config
 	if cfg.TLS != nil {
@@ -226,19 +263,19 @@ func main() {
 		}
 		u, err := url.Parse(listenURI)
 		if err != nil {
-			log.Fatalf("failed to parse listen URI %q: %v", listen, err)
+			fatal("failed to parse listen URI", "listen", listen, "err", err)
 		}
 
 		switch u.Scheme {
 		case "ircs", "":
 			if tlsCfg == nil {
-				log.Fatalf("failed to listen on %q: missing TLS configuration", listen)
+				fatal("failed to listen: missing TLS configuration", "listen", listen)
 			}
 			addr := withDefaultPort(u.Host, "6697")
 			listenAndServeIRC(srv, listen, "tcp", addr, tlsCfg)
 		case "irc":
 			if u.Hostname() != "localhost" {
-				log.Fatalf("Plain-text IRC listening host must be localhost unless marked as insecure")
+				fatal("Plain-text IRC listening host must be localhost unless marked as insecure")
 			}
 			fallthrough
 		case "irc+insecure":
@@ -248,7 +285,7 @@ func main() {
 			path := u.Host + u.Path
 			listenAndServeIRC(srv, listen, "unix", path, nil)
 			if err := os.Chmod(path, 0775); err != nil {
-				log.Printf("failed to chmod Unix IRC socket: %v", err)
+				logger.Warn("failed to chmod Unix IRC socket", "err", err)
 			}
 		case "unix+admin":
 			path := u.Host + u.Path
@@ -258,18 +295,18 @@ func main() {
 			listenAndServeAdmin(srv, listen, path)
 			// TODO: this is racy
 			if err := os.Chmod(path, 0600); err != nil {
-				log.Fatalf("failed to chmod Unix admin socket: %v", err)
+				fatal("failed to chmod Unix admin socket", "err", err)
 			}
 		case "wss":
 			if tlsCfg == nil {
-				log.Fatalf("failed to listen on %q: missing TLS configuration", listen)
+				fatal("failed to listen: missing TLS configuration", "listen", listen)
 			}
 			addr := withDefaultPort(u.Host, "https")
 			httpSrv := listenAndServeHTTP(srv, listen, "tcp", addr, tlsCfg)
 			httpServers = append(httpServers, httpSrv)
 		case "ws":
 			if u.Hostname() != "localhost" {
-				log.Fatalf("Plain-text WebSocket listening host must be localhost unless marked as insecure")
+				fatal("Plain-text WebSocket listening host must be localhost unless marked as insecure")
 			}
 			fallthrough
 		case "ws+insecure":
@@ -280,7 +317,7 @@ func main() {
 			path := u.Host + u.Path
 			httpSrv := listenAndServeHTTP(srv, listen, "unix", path, nil)
 			if err := os.Chmod(path, 0775); err != nil {
-				log.Printf("failed to chmod Unix WS socket: %v", err)
+				logger.Warn("failed to chmod Unix WS socket", "err", err)
 			}
 			httpServers = append(httpServers, httpSrv)
 		case "ident":
@@ -293,9 +330,9 @@ func main() {
 			// Only allow localhost as listening host for security reasons.
 			hostname, _, err := net.SplitHostPort(u.Host)
 			if err != nil {
-				log.Fatalf("invalid host in URI %q: %v", listen, err)
+				fatal("invalid host in URI", "listen", listen, "err", err)
 			} else if hostname != "localhost" {
-				log.Fatalf("Prometheus listening host must be localhost unless marked as insecure")
+				fatal("Prometheus listening host must be localhost unless marked as insecure")
 			}
 
 			fallthrough
@@ -318,9 +355,9 @@ func main() {
 			// Users can always explicitly setup reverse proxies if desirable.
 			hostname, _, err := net.SplitHostPort(u.Host)
 			if err != nil {
-				log.Fatalf("invalid host in URI %q: %v", listen, err)
+				fatal("invalid host in URI", "listen", listen, "err", err)
 			} else if hostname != "localhost" {
-				log.Fatalf("pprof listening host must be localhost")
+				fatal("pprof listening host must be localhost")
 			}
 
 			// net/http/pprof registers its handlers in http.DefaultServeMux
@@ -328,14 +365,14 @@ func main() {
 			httpServers = append(httpServers, httpSrv)
 		case "https":
 			if tlsCfg == nil {
-				log.Fatalf("failed to listen on %q: missing TLS configuration", listen)
+				fatal("failed to listen: missing TLS configuration", "listen", listen)
 			}
 			addr := withDefaultPort(u.Host, "https")
 			httpSrv := listenAndServeHTTP(httpMux, listen, "tcp", addr, tlsCfg)
 			httpServers = append(httpServers, httpSrv)
 		case "http":
 			if u.Hostname() != "localhost" {
-				log.Fatalf("Plain-text HTTP listening host must be localhost unless marked as insecure")
+				fatal("Plain-text HTTP listening host must be localhost unless marked as insecure")
 			}
 			fallthrough
 		case "http+insecure":
@@ -346,19 +383,19 @@ func main() {
 			path := u.Host + u.Path
 			httpSrv := listenAndServeHTTP(httpMux, listen, "unix", path, nil)
 			if err := os.Chmod(path, 0775); err != nil {
-				log.Printf("failed to chmod Unix HTTP socket: %v", err)
+				logger.Warn("failed to chmod Unix HTTP socket", "err", err)
 			}
 			httpServers = append(httpServers, httpSrv)
 		default:
-			log.Fatalf("failed to listen on %q: unsupported scheme", listen)
+			fatal("failed to listen: unsupported scheme", "listen", listen)
 		}
 
-		log.Printf("server listening on %q", listen)
+		logger.Info("server listening", "listen", listen)
 	}
 
 	if db, ok := db.(database.MetricsCollectorDatabase); ok && srv.MetricsRegistry != nil {
 		if err := db.RegisterMetrics(srv.MetricsRegistry); err != nil {
-			log.Fatalf("failed to register database metrics: %v", err)
+			fatal("failed to register database metrics", "err", err)
 		}
 	}
 
@@ -366,23 +403,30 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
 	if err := srv.Start(); err != nil {
-		log.Fatal(err)
+		fatal("failed to start server", "err", err)
 	}
 
 	for sig := range sigCh {
 		switch sig {
 		case syscall.SIGHUP:
-			log.Print("reloading configuration")
-			_, serverCfg, err := loadConfig()
+			logger.Info("reloading configuration")
+			if err := logs.Reopen(); err != nil {
+				logger.Error("failed to reopen log file", "err", err)
+			}
+			raw, serverCfg, err := loadConfig()
 			if err != nil {
-				log.Printf("failed to reloading configuration: %v", err)
+				logger.Error("failed to reload configuration", "err", err)
 			} else {
+				if err := logs.Apply(logOptions(raw.Log)); err != nil {
+					logger.Warn("failed to apply log configuration", "err", err)
+				}
+				warnConfig(raw)
 				srv.SetConfig(serverCfg)
 			}
 		case syscall.SIGINT, syscall.SIGTERM:
 			for _, httpSrv := range httpServers {
 				if err := httpSrv.Close(); err != nil {
-					log.Printf("failed to close HTTP server: %v", err)
+					logger.Error("failed to close HTTP server", "err", err)
 				}
 			}
 			srv.Shutdown()
@@ -397,7 +441,7 @@ func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig
 	}
 	ln, err := lc.Listen(context.Background(), network, addr)
 	if err != nil {
-		log.Fatalf("failed to start TLS listener on %q: %v", label, err)
+		fatal("failed to start listener", "listen", label, "err", err)
 	}
 
 	if tlsConfig != nil {
@@ -409,7 +453,7 @@ func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig
 
 	go func() {
 		if err := srv.Serve(ln); err != nil {
-			log.Printf("serving %q: %v", label, err)
+			logger.Error("failed to serve", "listen", label, "err", err)
 		}
 	}()
 }
@@ -417,14 +461,14 @@ func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig
 func listenAndServeAdmin(srv *nubbe.Server, label, path string) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		log.Fatalf("failed to start listener on %q: %v", label, err)
+		fatal("failed to start listener", "listen", label, "err", err)
 	}
 
 	ln = proxyProtoListener(ln, srv)
 
 	go func() {
 		if err := srv.ServeAdmin(ln); err != nil {
-			log.Printf("serving %q: %v", label, err)
+			logger.Error("failed to serve", "listen", label, "err", err)
 		}
 	}()
 }
@@ -432,7 +476,7 @@ func listenAndServeAdmin(srv *nubbe.Server, label, path string) {
 func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *tls.Config) *http.Server {
 	ln, err := net.Listen(network, addr)
 	if err != nil {
-		log.Fatalf("failed to start listener on %q: %v", label, err)
+		fatal("failed to start listener", "listen", label, "err", err)
 	}
 
 	if tlsConfig != nil {
@@ -447,7 +491,7 @@ func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *
 
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("serving %q: %v", label, err)
+			logger.Error("failed to serve", "listen", label, "err", err)
 		}
 	}()
 
@@ -457,7 +501,7 @@ func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *
 func listenAndServeIdent(srv *nubbe.Server, label, network, addr string) {
 	ln, err := net.Listen(network, addr)
 	if err != nil {
-		log.Fatalf("failed to start listener on %q: %v", label, err)
+		fatal("failed to start listener", "listen", label, "err", err)
 	}
 
 	ln = proxyProtoListener(ln, srv)
@@ -465,7 +509,7 @@ func listenAndServeIdent(srv *nubbe.Server, label, network, addr string) {
 
 	go func() {
 		if err := srv.Identd.Serve(ln); err != nil {
-			log.Printf("serving %q: %v", label, err)
+			logger.Error("failed to serve", "listen", label, "err", err)
 		}
 	}()
 }

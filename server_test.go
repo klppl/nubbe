@@ -3,9 +3,12 @@ package nubbe
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,12 +27,31 @@ const (
 	testPassword = testUsername
 )
 
-type testingLogger struct {
-	t *testing.T
+// testingWriter forwards to t.Log, dropping writes once the test is done
+// (background goroutines may still log while shutting down).
+type testingWriter struct {
+	t    *testing.T
+	mu   sync.Mutex
+	done bool
 }
 
-func (tl testingLogger) Printf(format string, v ...interface{}) {
-	tl.t.Logf(format, v...)
+func newTestingWriter(t *testing.T) *testingWriter {
+	tw := &testingWriter{t: t}
+	t.Cleanup(func() {
+		tw.mu.Lock()
+		tw.done = true
+		tw.mu.Unlock()
+	})
+	return tw
+}
+
+func (tw *testingWriter) Write(p []byte) (int, error) {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	if !tw.done {
+		tw.t.Log(strings.TrimSuffix(string(p), "\n"))
+	}
+	return len(p), nil
 }
 
 func createTempSqliteDB(t *testing.T) database.Database {
@@ -186,12 +208,8 @@ func registerUpstreamConn(t *testing.T, c ircConn) {
 	})
 }
 
-func newDebugLogger(t *testing.T) *DebugLogger {
-	l := &DebugLogger{
-		logger: &testingLogger{t},
-	}
-	l.debug.Store(true)
-	return l
+func newDebugLogger(t *testing.T) *slog.Logger {
+	return slog.New(slog.NewTextHandler(newTestingWriter(t), &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
 func testBroadcast(t *testing.T, db database.Database) {

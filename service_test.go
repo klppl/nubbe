@@ -1,7 +1,12 @@
 package nubbe
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"testing"
+
+	"github.com/klppl/nubbe/logging"
 )
 
 func assertSplit(t *testing.T, input string, expected []string) {
@@ -50,5 +55,53 @@ func TestSplit(t *testing.T) {
 	}
 	if _, err := splitWords("end of backquote \\"); err == nil {
 		t.Errorf("expected error on unterminated backquote sequence")
+	}
+}
+
+func TestServiceServerDebug(t *testing.T) {
+	logs, err := logging.New(logging.Options{Writer: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{}
+	srv.SetLogging(logs)
+
+	var out []string
+	run := func(params ...string) error {
+		out = nil
+		return handleServiceServerDebug(&serviceContext{
+			Context: context.Background(),
+			srv:     srv,
+			admin:   true,
+			print:   func(s string) { out = append(out, s) },
+		}, params)
+	}
+
+	if err := run("on"); err != nil || logs.Level() != slog.LevelDebug {
+		t.Fatalf("server debug on: err=%v level=%v", err, logs.Level())
+	}
+	if err := run("off"); err != nil || logs.Level() != slog.LevelInfo {
+		t.Fatalf("server debug off: err=%v level=%v", err, logs.Level())
+	}
+	if err := run("on", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("on", "bob", "libera"); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.DebugTargets(); len(got) != 2 || got[1] != (logging.DebugTarget{User: "bob", Network: "libera"}) {
+		t.Errorf("targets = %v", got)
+	}
+	if err := run("status"); err != nil || len(out) != 3 {
+		t.Errorf("status: err=%v out=%q", err, out)
+	}
+	if err := run("off", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("off", "alice"); err == nil {
+		t.Errorf("disabling a missing target should fail")
+	}
+	if err := run("maybe"); err == nil {
+		t.Errorf("invalid argument should fail")
 	}
 }

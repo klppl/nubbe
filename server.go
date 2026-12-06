@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,6 +27,7 @@ import (
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/fileupload"
 	"github.com/klppl/nubbe/identd"
+	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
 )
 
@@ -52,52 +54,6 @@ var errWebPushToInternalIP = fmt.Errorf("cannot connect to internal IP address")
 
 var webPushHTTPClient webpush.HTTPClient = buildWebPushHTTPClient()
 
-type Logger interface {
-	Printf(format string, v ...interface{})
-	Debugf(format string, v ...interface{})
-}
-
-type logger interface {
-	Printf(format string, v ...interface{})
-}
-
-type DebugLogger struct {
-	logger
-	debug atomic.Bool
-}
-
-func (l *DebugLogger) Debugf(format string, v ...interface{}) {
-	if !l.debug.Load() {
-		return
-	}
-	l.logger.Printf(format, v...)
-}
-
-func NewLogger(out io.Writer, debug bool) *DebugLogger {
-	l := &DebugLogger{
-		logger: log.New(out, "", log.LstdFlags),
-	}
-	l.debug.Store(debug)
-	return l
-}
-
-type prefixLogger struct {
-	logger Logger
-	prefix string
-}
-
-var _ Logger = (*prefixLogger)(nil)
-
-func (l *prefixLogger) Printf(format string, v ...interface{}) {
-	v = append([]interface{}{l.prefix}, v...)
-	l.logger.Printf("%v"+format, v...)
-}
-
-func (l *prefixLogger) Debugf(format string, v ...interface{}) {
-	v = append([]interface{}{l.prefix}, v...)
-	l.logger.Debugf("%v"+format, v...)
-}
-
 type int64Gauge struct {
 	v int64 // atomic
 }
@@ -116,7 +72,7 @@ func (g *int64Gauge) Float64() float64 {
 
 type retryListener struct {
 	net.Listener
-	Logger Logger
+	Logger *slog.Logger
 
 	delay time.Duration
 }
@@ -138,7 +94,7 @@ func (ln *retryListener) Accept() (net.Conn, error) {
 				ln.delay = max
 			}
 			if ln.Logger != nil {
-				ln.Logger.Printf("accept error (retrying in %v): %v", ln.delay, err)
+				ln.Logger.Warn("accept error, retrying", "delay", ln.delay, "err", err)
 			}
 			time.Sleep(ln.delay)
 		} else {
@@ -159,7 +115,10 @@ type Config struct {
 }
 
 type Server struct {
-	Logger          *DebugLogger
+	// Logger is the root daemon logger. Logging, if set, is the pipeline
+	// backing it, used for runtime level and debug target changes.
+	Logger          *slog.Logger
+	Logging         *logging.Logging      // can be nil
 	Identd          *identd.Identd        // can be nil
 	MetricsRegistry prometheus.Registerer // can be nil
 
@@ -189,9 +148,15 @@ type Server struct {
 	webPush *database.WebPushConfig
 }
 
+// SetLogging makes the server log through l. It must be called before Start.
+func (s *Server) SetLogging(l *logging.Logging) {
+	s.Logging = l
+	s.Logger = l.Logger()
+}
+
 func NewServer(db database.Database) *Server {
 	srv := &Server{
-		Logger:    NewLogger(log.Writer(), true),
+		Logger:    slog.New(slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{Level: slog.LevelDebug})),
 		db:        db,
 		listeners: make(map[net.Listener]struct{}),
 		users:     make(map[string]*user),
@@ -319,7 +284,7 @@ func (s *Server) loadWebPushConfig(ctx context.Context) error {
 		return nil
 	}
 
-	s.Logger.Printf("generating Web push VAPID key pair")
+	s.Logger.Info("generating Web push VAPID key pair")
 	priv, pub, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
 		return fmt.Errorf("failed to generate Web push VAPID key pair: %v", err)
@@ -380,7 +345,7 @@ func (s *Server) sendWebPush(ctx context.Context, sub *webpush.Subscription, vap
 }
 
 func (s *Server) Shutdown() {
-	s.Logger.Printf("shutting down server")
+	s.Logger.Info("shutting down server")
 
 	close(s.stopCh)
 
@@ -388,7 +353,7 @@ func (s *Server) Shutdown() {
 	s.shutdown = true
 	for ln := range s.listeners {
 		if err := ln.Close(); err != nil {
-			s.Logger.Printf("failed to stop listener: %v", err)
+			s.Logger.Error("failed to stop listener", "err", err)
 		}
 	}
 	for _, u := range s.users {
@@ -396,11 +361,11 @@ func (s *Server) Shutdown() {
 	}
 	s.lock.Unlock()
 
-	s.Logger.Printf("waiting for users to finish")
+	s.Logger.Info("waiting for users to finish")
 	s.stopWG.Wait()
 
 	if err := s.db.Close(); err != nil {
-		s.Logger.Printf("failed to close DB: %v", err)
+		s.Logger.Error("failed to close DB", "err", err)
 	}
 }
 
@@ -436,7 +401,7 @@ func (s *Server) getUser(name string) *user {
 }
 
 func (s *Server) addUserLocked(user *database.User) *user {
-	s.Logger.Printf("starting bouncer for user %q", user.Username)
+	s.Logger.Info("starting bouncer for user", "user", user.Username)
 	u := newUser(s, user)
 	s.users[u.Username] = u
 
@@ -445,7 +410,7 @@ func (s *Server) addUserLocked(user *database.User) *user {
 	go func() {
 		defer func() {
 			if err := recover(); err != nil {
-				s.Logger.Printf("panic serving user %q: %v\n%v", user.Username, err, string(debug.Stack()))
+				s.Logger.Error("panic serving user", "user", user.Username, "err", err, "stack", string(debug.Stack()))
 				s.metrics.workerPanicsTotal.Inc()
 			}
 
@@ -467,7 +432,7 @@ var lastDownstreamID uint64
 func (s *Server) serveConn(ic ircConn) {
 	defer func() {
 		if err := recover(); err != nil {
-			s.Logger.Printf("panic serving downstream %q: %v\n%v", ic.RemoteAddr(), err, string(debug.Stack()))
+			s.Logger.Error("panic serving downstream", "remote", ic.RemoteAddr().String(), "err", err, "stack", string(debug.Stack()))
 		}
 	}()
 
@@ -492,14 +457,14 @@ func (s *Server) serveConn(ic ircConn) {
 
 	if err := dc.runUntilRegistered(); err != nil {
 		if !errors.Is(err, io.EOF) {
-			dc.logger.Printf("%v", err)
+			dc.logger.Info("connection error", "err", err)
 		}
 		return
 	}
 
 	user, err := s.getOrCreateUser(context.TODO(), dc.registration.authUsername)
 	if err != nil {
-		dc.logger.Printf("failed to get/create user: %v", err)
+		dc.logger.Error("failed to get/create user", "err", err)
 		dc.SendMessage(context.TODO(), &irc.Message{
 			Command: "ERROR",
 			Params:  []string{"Internal server error"},
@@ -509,7 +474,7 @@ func (s *Server) serveConn(ic ircConn) {
 
 	user.events <- eventDownstreamConnected{dc}
 	if err := dc.readMessages(user.events); err != nil {
-		dc.logger.Printf("%v", err)
+		dc.logger.Info("connection error", "err", err)
 	}
 	user.events <- eventDownstreamDisconnected{dc}
 }
@@ -540,7 +505,7 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 func (s *Server) serveConnAdmin(ic ircConn) {
 	defer func() {
 		if err := recover(); err != nil {
-			s.Logger.Printf("panic serving admin client %q: %v\n%v", ic.RemoteAddr(), err, string(debug.Stack()))
+			s.Logger.Error("panic serving admin client", "remote", ic.RemoteAddr().String(), "err", err, "stack", string(debug.Stack()))
 		}
 	}()
 
@@ -550,7 +515,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 
 	ctx := context.TODO()
 	remoteAddr := ic.RemoteAddr().String()
-	logger := &prefixLogger{s.Logger, fmt.Sprintf("admin %q: ", remoteAddr)}
+	logger := s.Logger.With("component", "admin", "remote", remoteAddr)
 	c := newConn(s, ic, &connOptions{Logger: logger})
 	defer c.Close()
 
@@ -566,7 +531,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 		if errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			logger.Printf("failed to read IRC command: %v", err)
+			logger.Warn("failed to read IRC command", "err", err)
 			break
 		}
 		switch msg.Command {
@@ -633,7 +598,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 func (s *Server) serve(ln net.Listener, serveConn func(ircConn)) error {
 	ln = &retryListener{
 		Listener: ln,
-		Logger:   &prefixLogger{logger: s.Logger, prefix: fmt.Sprintf("listener %v: ", ln.Addr())},
+		Logger:   s.Logger.With("component", "listener", "addr", ln.Addr().String()),
 	}
 
 	s.lock.Lock()
@@ -676,7 +641,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		OriginPatterns: s.Config().HTTPOrigins,
 	})
 	if err != nil {
-		s.Logger.Printf("failed to serve HTTP connection: %v", err)
+		s.Logger.Warn("failed to serve HTTP connection", "err", err)
 		return
 	}
 
@@ -719,7 +684,7 @@ func (s *Server) disableInactiveUsersLoop() {
 		}
 
 		if err := s.disableInactiveUsers(context.TODO()); err != nil {
-			s.Logger.Printf("failed to disable inactive users: %v", err)
+			s.Logger.Error("failed to disable inactive users", "err", err)
 		}
 	}
 }
@@ -728,7 +693,7 @@ func (s *Server) disableInactiveUsersLoop() {
 // that deletes expired messages every 24 hours.
 func (s *Server) messageExpiryLoop() {
 	if err := s.deleteExpiredMessages(context.TODO()); err != nil {
-		s.Logger.Printf("failed to delete expired messages: %v", err)
+		s.Logger.Error("failed to delete expired messages", "err", err)
 	}
 
 	ticker := time.NewTicker(24 * time.Hour)
@@ -742,7 +707,7 @@ func (s *Server) messageExpiryLoop() {
 		}
 
 		if err := s.deleteExpiredMessages(context.TODO()); err != nil {
-			s.Logger.Printf("failed to delete expired messages: %v", err)
+			s.Logger.Error("failed to delete expired messages", "err", err)
 		}
 	}
 }
@@ -785,7 +750,7 @@ func (s *Server) disableInactiveUsers(ctx context.Context) error {
 		return nil
 	}
 
-	s.Logger.Printf("found %v inactive users", len(users))
+	s.Logger.Info("found inactive users", "count", len(users))
 	for _, u := range users {
 		done := make(chan error, 1)
 		enabled := false
@@ -807,7 +772,7 @@ func (s *Server) disableInactiveUsers(ctx context.Context) error {
 			if err != nil {
 				return err
 			} else {
-				s.Logger.Printf("deleted inactive user %q", u.Username)
+				s.Logger.Info("deleted inactive user", "user", u.Username)
 			}
 		}
 	}
@@ -834,7 +799,7 @@ func (s *Server) deleteExpiredMessages(ctx context.Context) error {
 	case msgstore.DriverFS:
 		if err := msgstore.DeleteMessagesBefore(s.Config().MsgStore.Source, before); err != nil {
 			if errors.Is(err, msgstore.ErrCleanup) {
-				s.Logger.Printf("failed to cleanup empty log directories: %v", err)
+				s.Logger.Error("failed to cleanup empty message store directories", "err", err)
 				break
 			}
 			return fmt.Errorf("failed to delete expired messages from disk: %w", err)

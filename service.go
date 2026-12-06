@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io/ioutil"
+	"log/slog"
 	"net"
 	"sort"
 	"strconv"
@@ -156,13 +157,13 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 		}
 		// Pretend the command does not exist if it has neither children nor handler.
 		// This is obviously a bug but it is better to not die anyway.
-		var logger Logger
+		var logger *slog.Logger
 		if ctx.user != nil {
 			logger = ctx.user.logger
 		} else {
 			logger = ctx.srv.Logger
 		}
-		logger.Printf("command without handler and subcommands invoked: %v", words[0])
+		logger.Error("command without handler and subcommands invoked", "command", words[0])
 		return fmt.Errorf("command %q not found", words[0])
 	}
 
@@ -380,8 +381,8 @@ func init() {
 					global: true,
 				},
 				"debug": {
-					usage:  "true|false",
-					desc:   "enable/disable debug logging to stderr (will leak sensitive information)",
+					usage:  "<on|off> [user [network]] | status",
+					desc:   "enable/disable debug logging globally or for a user/network, or list enabled debug targets (will leak sensitive information)",
 					handle: handleServiceServerDebug,
 					admin:  true,
 					global: true,
@@ -1738,13 +1739,13 @@ func handleServiceServerNotice(ctx *serviceContext, params []string) error {
 	}
 	text := params[0]
 
-	var logger Logger
+	var logger *slog.Logger
 	if ctx.user != nil {
 		logger = ctx.user.logger
 	} else {
 		logger = ctx.srv.Logger
 	}
-	logger.Printf("broadcasting bouncer-wide NOTICE: %v", text)
+	logger.Info("broadcasting bouncer-wide NOTICE", "text", text)
 
 	broadcastMsg := &irc.Message{
 		Prefix:  servicePrefix,
@@ -1764,28 +1765,95 @@ func handleServiceServerNotice(ctx *serviceContext, params []string) error {
 		}
 	})
 
-	logger.Printf("broadcast bouncer-wide NOTICE to %v/%v downstreams", sent, total)
+	logger.Info("broadcast bouncer-wide NOTICE", "sent", sent, "total", total)
 	ctx.print(fmt.Sprintf("sent to %v/%v downstream connections", sent, total))
 
 	return err
 }
 
+func parseOnOff(s string) (bool, error) {
+	switch strings.ToLower(s) {
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	b, err := strconv.ParseBool(s)
+	if err != nil {
+		return false, fmt.Errorf("expected on or off, got %q", s)
+	}
+	return b, nil
+}
+
 func handleServiceServerDebug(ctx *serviceContext, params []string) error {
-	if len(params) != 1 {
-		return fmt.Errorf("expected exactly one argument")
+	if len(params) < 1 || len(params) > 3 {
+		return fmt.Errorf("expected between one and three arguments")
+	}
+	logs := ctx.srv.Logging
+	if logs == nil {
+		return fmt.Errorf("runtime log configuration is not available")
 	}
 
-	enabled, err := strconv.ParseBool(params[0])
+	if strings.EqualFold(params[0], "status") {
+		if len(params) != 1 {
+			return fmt.Errorf("status takes no arguments")
+		}
+		ctx.print(fmt.Sprintf("global log level: %v", logs.Level()))
+		targets := logs.DebugTargets()
+		if len(targets) == 0 {
+			ctx.print("no per-user debug targets")
+		}
+		for _, t := range targets {
+			if t.Network == "" {
+				ctx.print(fmt.Sprintf("debug target: user %q (all networks)", t.User))
+			} else {
+				ctx.print(fmt.Sprintf("debug target: user %q, network %q", t.User, t.Network))
+			}
+		}
+		return nil
+	}
+
+	enabled, err := parseOnOff(params[0])
 	if err != nil {
 		return err
 	}
 
-	previous := ctx.srv.Logger.debug.Swap(enabled)
-	if previous != enabled {
-		if enabled {
-			ctx.srv.Logger.Printf("enabling debug logging")
+	if len(params) == 1 {
+		previous := logs.SetDebug(enabled)
+		if previous != enabled {
+			if enabled {
+				ctx.srv.Logger.Info("enabling debug logging")
+			} else {
+				ctx.srv.Logger.Info("disabling debug logging")
+			}
+		}
+		ctx.print(fmt.Sprintf("global log level: %v", logs.Level()))
+		return nil
+	}
+
+	username := params[1]
+	var network string
+	if len(params) == 3 {
+		network = params[2]
+	}
+	desc := fmt.Sprintf("user %q", username)
+	if network != "" {
+		desc += fmt.Sprintf(", network %q", network)
+	}
+	attrs := []any{"target_user", username, "target_network", network}
+	if enabled {
+		if logs.EnableDebug(username, network) {
+			ctx.srv.Logger.Info("enabling debug logging for target", attrs...)
+			ctx.print("enabled debug logging for " + desc)
 		} else {
-			ctx.srv.Logger.Printf("disabling debug logging")
+			ctx.print("debug logging already enabled for " + desc)
+		}
+	} else {
+		if logs.DisableDebug(username, network) {
+			ctx.srv.Logger.Info("disabling debug logging for target", attrs...)
+			ctx.print("disabled debug logging for " + desc)
+		} else {
+			return fmt.Errorf("debug logging is not enabled for %v", desc)
 		}
 	}
 	return nil
