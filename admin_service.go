@@ -2,6 +2,7 @@ package nubbe
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
+	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
@@ -87,8 +89,47 @@ func (e *adminForbiddenError) Unwrap() []error {
 	return []error{adminapi.ErrForbidden, adminapi.ErrInvalid}
 }
 
+// adminService implements adminapi.Service. It is the single implementation
+// of user and network management: BouncerServ, the web admin UI and the JSON
+// API all go through it, so validation and side effects can't drift apart.
 type adminService struct {
 	srv *Server
+
+	// self is the user whose goroutine the caller is running on, if any
+	// (e.g. a BouncerServ command sent by a downstream connection). Calls
+	// targeting self run inline: going through callUser would deadlock.
+	self *user
+	// selfDC is the downstream connection which issued the request, if any.
+	// It is kept open when the password of self changes.
+	selfDC *downstreamConn
+	// busy lists users whose goroutines are blocked waiting for the caller
+	// (nested "user run" commands). Calling into them would deadlock.
+	busy []*user
+}
+
+// errUserBusy is returned when the target user goroutine is blocked waiting
+// for the caller.
+var errUserBusy = adminapi.InvalidError("this user is busy waiting for the current command to complete")
+
+// adminCall runs fn on u's goroutine: inline if the caller already runs on
+// it, through callUser otherwise.
+func adminCall[T any](ctx context.Context, s *adminService, u *user, fn func(ctx context.Context, u *user) (T, error)) (T, error) {
+	if u == s.self {
+		return fn(ctx, u)
+	}
+	if slices.Contains(s.busy, u) {
+		var zero T
+		return zero, errUserBusy
+	}
+	return callUser(ctx, u, fn)
+}
+
+// lookupUser returns the running user for username, or nil.
+func (s *adminService) lookupUser(username string) *user {
+	if s.self != nil && s.self.Username == username {
+		return s.self
+	}
+	return s.srv.getUser(username)
 }
 
 var _ adminapi.Service = (*adminService)(nil)
@@ -178,7 +219,7 @@ func (s *adminService) connectedUpstreams(ctx context.Context) (int, error) {
 	})
 	total := 0
 	for _, u := range users {
-		n, err := callUser(ctx, u, func(ctx context.Context, u *user) (int, error) {
+		n, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (int, error) {
 			n := 0
 			for _, net := range u.networks {
 				if net.conn != nil {
@@ -187,7 +228,7 @@ func (s *adminService) connectedUpstreams(ctx context.Context) (int, error) {
 			}
 			return n, nil
 		})
-		if errors.Is(err, errUserNotRunning) {
+		if errors.Is(err, errUserNotRunning) || errors.Is(err, errUserBusy) {
 			continue
 		} else if err != nil {
 			return 0, err
@@ -228,11 +269,12 @@ func (s *adminService) GetUser(ctx context.Context, username string) (*adminapi.
 // userStatus returns the live status of a user if it is running, or its
 // status from the DB otherwise. record is used for the latter.
 func (s *adminService) userStatus(ctx context.Context, record *database.User) (*adminapi.UserStatus, error) {
-	if u := s.srv.getUser(record.Username); u != nil {
-		st, err := callUser(ctx, u, func(ctx context.Context, u *user) (*adminapi.UserStatus, error) {
+	if u := s.lookupUser(record.Username); u != nil {
+		st, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*adminapi.UserStatus, error) {
 			return liveUserStatus(u), nil
 		})
-		if !errors.Is(err, errUserNotRunning) {
+		// A busy user can't report its live status: fall back to the DB
+		if !errors.Is(err, errUserNotRunning) && !errors.Is(err, errUserBusy) {
 			return st, err
 		}
 	}
@@ -253,7 +295,10 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 	if err := validateAdminUsername(username); err != nil {
 		return nil, err
 	}
-	if p.Password == nil || *p.Password == "" {
+	if err := checkPasswordParams(p); err != nil {
+		return nil, err
+	}
+	if !p.DisablePassword && (p.Password == nil || *p.Password == "") {
 		return nil, adminapi.InvalidError("password is required")
 	}
 	if p.MaxNetworks != nil && *p.MaxNetworks < -1 {
@@ -261,8 +306,10 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 	}
 
 	record := database.NewUser(username)
-	if err := setAdminPassword(record, *p.Password); err != nil {
-		return nil, err
+	if !p.DisablePassword {
+		if err := setAdminPassword(record, *p.Password); err != nil {
+			return nil, err
+		}
 	}
 	if p.Admin != nil {
 		record.Admin = *p.Admin
@@ -280,7 +327,7 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 		record.MaxNetworks = *p.MaxNetworks
 	}
 
-	if s.srv.getUser(username) != nil {
+	if s.lookupUser(username) != nil {
 		return nil, adminapi.InvalidError("username already exists")
 	}
 	if _, err := s.srv.db.GetUser(ctx, username); err == nil {
@@ -304,9 +351,15 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		return adminapi.InvalidError("max networks must be -1 or greater")
 	}
 
+	if err := checkPasswordParams(p); err != nil {
+		return err
+	}
+
 	// Hash outside of the user goroutine: bcrypt is slow.
 	var hashed *string
-	if p.Password != nil {
+	if p.DisablePassword {
+		hashed = new(string)
+	} else if p.Password != nil {
 		if *p.Password == "" {
 			return adminapi.InvalidError("password cannot be empty")
 		}
@@ -345,13 +398,16 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		return nil
 	}
 
-	if u := s.srv.getUser(username); u != nil {
-		_, err := callUser(ctx, u, func(ctx context.Context, u *user) (struct{}, error) {
+	if u := s.lookupUser(username); u != nil {
+		_, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
 			err := u.updateUser(ctx, apply)
-			// Force clients to re-authenticate with the new password
+			// Force clients to re-authenticate with the new password. The
+			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
 				for _, dc := range u.downstreamConns {
-					dc.Close()
+					if dc != s.selfDC {
+						dc.Close()
+					}
 				}
 			}
 			return struct{}{}, err
@@ -375,7 +431,13 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 	if err := s.checkNotLastAdmin(ctx, username); err != nil {
 		return err
 	}
-	if u := s.srv.getUser(username); u != nil {
+	if u := s.lookupUser(username); u != nil {
+		if u == s.self {
+			return s.deleteSelf(ctx)
+		}
+		if slices.Contains(s.busy, u) {
+			return errUserBusy
+		}
 		ctx, cancel := context.WithTimeout(ctx, adminCallTimeout)
 		defer cancel()
 		if err := u.stop(ctx); err != nil {
@@ -391,6 +453,33 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
 	s.logger().Info("user deleted via admin API", "user", username)
+	return nil
+}
+
+// deleteSelf deletes the user the caller is running on. The user goroutine
+// can only stop once the caller returns, so the deletion completes
+// asynchronously.
+func (s *adminService) deleteSelf(ctx context.Context) error {
+	u := s.self
+	record, err := s.getUserRecord(ctx, u.Username)
+	if err != nil {
+		return err
+	}
+	logger := s.logger()
+	go func() {
+		// Not bound to ctx: it is cancelled once the user's downstream
+		// connections are closed.
+		ctx := context.Background()
+		if err := u.stop(ctx); err != nil {
+			logger.Error("failed to stop user", "user", u.Username, "err", err)
+			return
+		}
+		if err := s.srv.db.DeleteUser(ctx, record.ID); err != nil {
+			logger.Error("failed to delete user", "user", u.Username, "err", err)
+			return
+		}
+		logger.Info("user deleted itself", "user", u.Username)
+	}()
 	return nil
 }
 
@@ -421,7 +510,7 @@ func (s *adminService) GetNetwork(ctx context.Context, username string, id int64
 // runningUser returns the running user for username, or an error suitable
 // for operations which need a running user.
 func (s *adminService) runningUser(ctx context.Context, username string) (*user, error) {
-	if u := s.srv.getUser(username); u != nil {
+	if u := s.lookupUser(username); u != nil {
 		return u, nil
 	}
 	if _, err := s.getUserRecord(ctx, username); err != nil {
@@ -433,19 +522,31 @@ func (s *adminService) runningUser(ctx context.Context, username string) (*user,
 var errUserNotLoaded = adminapi.InvalidError("this user is not loaded by the bouncer; restart nubbed to manage its networks")
 
 func (s *adminService) CreateNetwork(ctx context.Context, username string, p adminapi.NetworkParams) (*adminapi.Network, error) {
+	record, err := s.createNetwork(ctx, username, p)
+	if err != nil {
+		return nil, err
+	}
+	n := networkFromRecord(record)
+	return &n, nil
+}
+
+// createNetwork is like CreateNetwork, but returns the stored record.
+func (s *adminService) createNetwork(ctx context.Context, username string, p adminapi.NetworkParams) (*database.Network, error) {
 	if p.Addr == nil || strings.TrimSpace(*p.Addr) == "" {
 		return nil, adminapi.InvalidError("network address is required")
 	}
 
 	record := database.NewNetwork(strings.TrimSpace(*p.Addr))
-	applyNetworkParams(record, p)
+	if err := applyNetworkParams(record, p); err != nil {
+		return nil, err
+	}
 
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
 		return nil, err
 	}
-	net, err := callUser(ctx, u, func(ctx context.Context, u *user) (*adminapi.Network, error) {
-		if record.Enabled {
+	net, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*database.Network, error) {
+		if record.Enabled && !p.IgnoreLimit {
 			if err := u.canEnableNewNetwork(); err != nil {
 				return nil, adminapi.InvalidError(err.Error())
 			}
@@ -456,12 +557,12 @@ func (s *adminService) CreateNetwork(ctx context.Context, username string, p adm
 		if err := checkUpstreamInsecurePolicy(u.srv.Config().UpstreamInsecure, u.Admin, record); err != nil {
 			return nil, &adminForbiddenError{err.Error()}
 		}
-		network, err := u.createNetwork(ctx, record, true)
+		network, err := u.createNetwork(ctx, record, false)
 		if err != nil {
 			return nil, err
 		}
-		n := networkFromRecord(&network.Network)
-		return &n, nil
+		rec := network.Network // copy, the user goroutine owns network
+		return &rec, nil
 	})
 	if errors.Is(err, errUserNotRunning) {
 		return nil, errUserNotLoaded
@@ -470,43 +571,54 @@ func (s *adminService) CreateNetwork(ctx context.Context, username string, p adm
 }
 
 func (s *adminService) UpdateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) error {
+	_, err := s.updateNetwork(ctx, username, id, p)
+	return err
+}
+
+// updateNetwork is like UpdateNetwork, but returns the stored record.
+func (s *adminService) updateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) (*database.Network, error) {
 	if p.Addr != nil && strings.TrimSpace(*p.Addr) == "" {
-		return adminapi.InvalidError("network address is required")
+		return nil, adminapi.InvalidError("network address is required")
 	}
 
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = callUser(ctx, u, func(ctx context.Context, u *user) (struct{}, error) {
+	updated, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*database.Network, error) {
 		net := u.getNetworkByID(id)
 		if net == nil {
-			return struct{}{}, adminapi.ErrNotFound
+			return nil, adminapi.ErrNotFound
 		}
 
 		record := net.Network // copy
 		wasEnabled := record.Enabled
-		applyNetworkParams(&record, p)
-		enforceLimit := !wasEnabled
+		if err := applyNetworkParams(&record, p); err != nil {
+			return nil, err
+		}
 
-		if enforceLimit && record.Enabled {
+		if !wasEnabled && record.Enabled && !p.IgnoreLimit {
 			if err := u.canEnableNewNetwork(); err != nil {
-				return struct{}{}, adminapi.InvalidError(err.Error())
+				return nil, adminapi.InvalidError(err.Error())
 			}
 		}
 		if err := u.checkNetwork(&record); err != nil {
-			return struct{}{}, adminapi.InvalidError(err.Error())
+			return nil, adminapi.InvalidError(err.Error())
 		}
 		if err := checkUpstreamInsecurePolicyChange(u.srv.Config().UpstreamInsecure, u.Admin, &net.Network, &record); err != nil {
-			return struct{}{}, &adminForbiddenError{err.Error()}
+			return nil, &adminForbiddenError{err.Error()}
 		}
-		_, err := u.updateNetwork(ctx, &record, enforceLimit)
-		return struct{}{}, err
+		network, err := u.updateNetwork(ctx, &record, false)
+		if err != nil {
+			return nil, err
+		}
+		rec := network.Network // copy, the user goroutine owns network
+		return &rec, nil
 	})
 	if errors.Is(err, errUserNotRunning) {
-		return errUserNotLoaded
+		return nil, errUserNotLoaded
 	}
-	return err
+	return updated, err
 }
 
 func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) error {
@@ -514,7 +626,7 @@ func (s *adminService) DeleteNetwork(ctx context.Context, username string, id in
 	if err != nil {
 		return err
 	}
-	_, err = callUser(ctx, u, func(ctx context.Context, u *user) (struct{}, error) {
+	_, err = adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
 		if u.getNetworkByID(id) == nil {
 			return struct{}{}, adminapi.ErrNotFound
 		}
@@ -646,12 +758,28 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 	}
 }
 
-func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) {
+// maxConnectCommands is the maximum number of connect commands per network.
+const maxConnectCommands = 20
+
+// applyNetworkParams validates p and applies it to record.
+func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) error {
 	if p.Name != nil {
-		record.Name = strings.TrimSpace(*p.Name)
+		name := strings.TrimSpace(*p.Name)
+		if name == "*" {
+			return adminapi.InvalidError(fmt.Sprintf("the network name %q is reserved", name))
+		}
+		record.Name = name
 	}
 	if p.Addr != nil {
-		record.Addr = strings.TrimSpace(*p.Addr)
+		addr := strings.TrimSpace(*p.Addr)
+		if scheme, _, ok := strings.Cut(addr, "://"); ok {
+			switch scheme {
+			case "ircs", "irc+insecure", "irc+unix":
+			default:
+				return adminapi.InvalidError(fmt.Sprintf("unknown scheme %q (supported schemes: ircs, irc+insecure, irc+unix)", scheme))
+			}
+		}
+		record.Addr = addr
 	}
 	if p.Nick != nil {
 		record.Nick = strings.TrimSpace(*p.Nick)
@@ -672,10 +800,22 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) {
 				cmds = append(cmds, cmd)
 			}
 		}
+		if len(cmds) > maxConnectCommands {
+			return adminapi.InvalidError(fmt.Sprintf("too many connect commands (maximum %d)", maxConnectCommands))
+		}
+		for _, cmd := range cmds {
+			if _, err := irc.ParseMessage(cmd); err != nil {
+				return adminapi.InvalidError(fmt.Sprintf("connect command must be a valid raw IRC command string: %q: %v", cmd, err))
+			}
+		}
 		record.ConnectCommands = cmds
 	}
 	if p.CertFP != nil {
-		record.CertFP = strings.TrimSpace(*p.CertFP)
+		certFP, err := normalizeCertFP(*p.CertFP)
+		if err != nil {
+			return err
+		}
+		record.CertFP = certFP
 	}
 	if p.TLSInsecureSkipVerify != nil {
 		record.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
@@ -686,6 +826,48 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) {
 	if p.Enabled != nil {
 		record.Enabled = *p.Enabled
 	}
+	return nil
+}
+
+// normalizeCertFP converts a user-supplied certificate fingerprint into the
+// stored "sha-256:<hex>" or "sha-512:<hex>" form. Hex digits may be separated
+// by colons, and the input may already carry an algorithm prefix (which is
+// how existing values are displayed). An empty string clears the pin.
+func normalizeCertFP(s string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	algo := ""
+	for _, prefix := range []string{"sha-256:", "sha-512:"} {
+		if rest, ok := strings.CutPrefix(s, prefix); ok {
+			algo, s = strings.TrimSuffix(prefix, ":"), rest
+		}
+	}
+	s = strings.ReplaceAll(s, ":", "")
+	if _, err := hex.DecodeString(s); err != nil {
+		return "", adminapi.InvalidError("the certificate fingerprint must be hex-encoded")
+	}
+	var want string
+	switch len(s) {
+	case 0:
+		if algo != "" {
+			return "", adminapi.InvalidError("the certificate fingerprint must be a SHA256 or SHA512 hash")
+		}
+		return "", nil
+	case 64:
+		want = "sha-256"
+	case 128:
+		want = "sha-512"
+	}
+	if want == "" || (algo != "" && algo != want) {
+		return "", adminapi.InvalidError("the certificate fingerprint must be a SHA256 or SHA512 hash")
+	}
+	return want + ":" + s, nil
+}
+
+func checkPasswordParams(p adminapi.UserParams) error {
+	if p.DisablePassword && p.Password != nil && *p.Password != "" {
+		return adminapi.InvalidError("password and disable-password are mutually exclusive")
+	}
+	return nil
 }
 
 func setAdminPassword(record *database.User, password string) error {
