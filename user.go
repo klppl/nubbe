@@ -585,6 +585,9 @@ type user struct {
 	done   chan struct{}
 
 	numDownstreamConns atomic.Int64
+	// isAdmin mirrors User.Admin for goroutines other than the user
+	// goroutine (e.g. network connection goroutines).
+	isAdmin atomic.Bool
 
 	networks        []*network
 	downstreamConns []*downstreamConn
@@ -604,7 +607,7 @@ func newUser(srv *Server, record *database.User) *user {
 		msgStore = msgstore.NewMemoryStore()
 	}
 
-	return &user{
+	u := &user{
 		User:     *record,
 		srv:      srv,
 		logger:   logger,
@@ -612,6 +615,8 @@ func newUser(srv *Server, record *database.User) *user {
 		done:     make(chan struct{}),
 		msgStore: msgStore,
 	}
+	u.isAdmin.Store(record.Admin)
+	return u
 }
 
 func (u *user) forEachUpstream(f func(uc *upstreamConn)) {
@@ -1265,6 +1270,7 @@ func (u *user) updateUser(ctx context.Context, update UserUpdateFunc) error {
 		return fmt.Errorf("failed to update user %q: %v", u.Username, err)
 	}
 	u.User = record
+	u.isAdmin.Store(record.Admin)
 
 	if nickUpdated {
 		for _, net := range u.networks {

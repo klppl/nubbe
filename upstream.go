@@ -259,7 +259,7 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 	// Re-check the policy on every connect: it may have changed (SIGHUP)
 	// since the network was saved.
 	policy := network.user.srv.Config().UpstreamInsecure
-	if err := checkUpstreamInsecurePolicy(policy, network.user.Admin, &network.Network); err != nil {
+	if err := checkUpstreamInsecurePolicy(policy, network.user.isAdmin.Load(), &network.Network); err != nil {
 		return nil, fmt.Errorf("refused by server policy: %v", err)
 	}
 
