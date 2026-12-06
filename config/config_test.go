@@ -58,3 +58,46 @@ func TestLogDirectivesInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestUpstreamInsecureDirective(t *testing.T) {
+	srv, err := loadString(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.UpstreamInsecure != UpstreamInsecureAllow {
+		t.Errorf("default UpstreamInsecure = %q, want allow", srv.UpstreamInsecure)
+	}
+
+	for _, p := range []UpstreamInsecurePolicy{UpstreamInsecureAllow, UpstreamInsecureAdminOnly, UpstreamInsecureDeny} {
+		srv, err := loadString(t, "upstream-insecure "+string(p)+"\n")
+		if err != nil {
+			t.Fatalf("%q: %v", p, err)
+		}
+		if srv.UpstreamInsecure != p {
+			t.Errorf("UpstreamInsecure = %q, want %q", srv.UpstreamInsecure, p)
+		}
+	}
+
+	if _, err := loadString(t, "upstream-insecure maybe\n"); err == nil || !strings.Contains(err.Error(), "directive upstream-insecure") {
+		t.Errorf("invalid policy: got error %v", err)
+	}
+}
+
+func TestUpstreamInsecurePolicyAllows(t *testing.T) {
+	for _, tc := range []struct {
+		policy          UpstreamInsecurePolicy
+		admin, nonAdmin bool
+	}{
+		{"", true, true},
+		{UpstreamInsecureAllow, true, true},
+		{UpstreamInsecureAdminOnly, true, false},
+		{UpstreamInsecureDeny, false, false},
+	} {
+		if got := tc.policy.Allows(true); got != tc.admin {
+			t.Errorf("%q.Allows(admin) = %v, want %v", tc.policy, got, tc.admin)
+		}
+		if got := tc.policy.Allows(false); got != tc.nonAdmin {
+			t.Errorf("%q.Allows(non-admin) = %v, want %v", tc.policy, got, tc.nonAdmin)
+		}
+	}
+}

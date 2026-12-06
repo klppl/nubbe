@@ -92,6 +92,41 @@ type FileUpload struct {
 	Source string
 }
 
+// UpstreamInsecurePolicy controls whether networks may use insecure upstream
+// connections: plain-text (irc+insecure://) or TLS without certificate
+// verification (-tls-insecure-skip-verify).
+type UpstreamInsecurePolicy string
+
+const (
+	UpstreamInsecureAllow     UpstreamInsecurePolicy = "allow"
+	UpstreamInsecureAdminOnly UpstreamInsecurePolicy = "admin-only"
+	UpstreamInsecureDeny      UpstreamInsecurePolicy = "deny"
+)
+
+// ParseUpstreamInsecurePolicy parses the value of the upstream-insecure
+// directive.
+func ParseUpstreamInsecurePolicy(s string) (UpstreamInsecurePolicy, error) {
+	switch p := UpstreamInsecurePolicy(s); p {
+	case UpstreamInsecureAllow, UpstreamInsecureAdminOnly, UpstreamInsecureDeny:
+		return p, nil
+	default:
+		return "", fmt.Errorf("unknown policy %q (expected allow, admin-only or deny)", s)
+	}
+}
+
+// Allows reports whether a user with the given admin status may use insecure
+// upstream connections. The zero value behaves like UpstreamInsecureAllow.
+func (p UpstreamInsecurePolicy) Allows(admin bool) bool {
+	switch p {
+	case UpstreamInsecureDeny:
+		return false
+	case UpstreamInsecureAdminOnly:
+		return admin
+	default:
+		return true
+	}
+}
+
 type BasicServer struct {
 	Hostname                  string
 	Title                     string
@@ -106,6 +141,7 @@ type BasicServer struct {
 	MessageExpiry             time.Duration
 	EnableUsersOnAuth         bool
 	ClientCertAuth            bool
+	UpstreamInsecure          UpstreamInsecurePolicy
 }
 
 type Server struct {
@@ -133,8 +169,9 @@ func Defaults() *Server {
 			MsgStore: MsgStore{
 				Driver: msgstore.DriverDB,
 			},
-			HTTPIngress:     "https://" + hostname,
-			MaxUserNetworks: -1,
+			HTTPIngress:      "https://" + hostname,
+			MaxUserNetworks:  -1,
+			UpstreamInsecure: UpstreamInsecureAllow,
 		},
 		DB: DB{
 			Driver: database.DriverSQLite3,
@@ -182,6 +219,7 @@ func Load(filename string) (*Server, error) {
 		MessageExpiry       string   `scfg:"message-expiry"`
 		EnableUserOnAuth    string   `scfg:"enable-user-on-auth"`
 		ClientCertAuth      string   `scfg:"client-cert-auth"`
+		UpstreamInsecure    string   `scfg:"upstream-insecure"`
 	}
 
 	raw.MaxUserNetworks = -1
@@ -360,6 +398,13 @@ func Load(filename string) (*Server, error) {
 			return nil, fmt.Errorf("directive client-cert-auth: %v", err)
 		}
 		srv.ClientCertAuth = b
+	}
+	if raw.UpstreamInsecure != "" {
+		p, err := ParseUpstreamInsecurePolicy(raw.UpstreamInsecure)
+		if err != nil {
+			return nil, fmt.Errorf("directive upstream-insecure: %v", err)
+		}
+		srv.UpstreamInsecure = p
 	}
 
 	if raw.LogLevel != "" {
