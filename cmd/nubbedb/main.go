@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 
 	"golang.org/x/crypto/ssh/terminal"
 
@@ -22,7 +23,7 @@ changes.
 
 Commands:
 
-  create-user <username> [-admin]  Create a new user
+  create-user [-admin] <username>  Create a new user
   change-password <username>       Change password for a user
   help                             Show this help message
 `
@@ -58,15 +59,18 @@ func main() {
 
 	switch cmd := flag.Arg(0); cmd {
 	case "create-user":
-		username := flag.Arg(1)
-		if username == "" {
+		// Accept flags before or after the username.
+		fs := flag.NewFlagSet("", flag.ExitOnError)
+		admin := fs.Bool("admin", false, "make the new user admin")
+		fs.Parse(flag.Args()[1:])
+		username := fs.Arg(0)
+		if fs.NArg() > 0 {
+			fs.Parse(fs.Args()[1:])
+		}
+		if username == "" || strings.HasPrefix(username, "-") || fs.NArg() > 0 {
 			flag.Usage()
 			os.Exit(1)
 		}
-
-		fs := flag.NewFlagSet("", flag.ExitOnError)
-		admin := fs.Bool("admin", false, "make the new user admin")
-		fs.Parse(flag.Args()[2:])
 
 		password, err := readPassword()
 		if err != nil {
