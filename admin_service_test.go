@@ -58,6 +58,9 @@ func TestAdminService_lifecycle(t *testing.T) {
 	if !u.Enabled || u.Admin || u.MaxNetworks != -1 {
 		t.Errorf("unexpected defaults: %+v", u)
 	}
+	if u.CreatedAt.IsZero() {
+		t.Errorf("CreatedAt not set")
+	}
 	if _, err := svc.CreateUser(ctx, testUsername, adminapi.UserParams{Password: ptr("x")}); !errors.Is(err, adminapi.ErrInvalid) {
 		t.Errorf("duplicate CreateUser: want ErrInvalid, got %v", err)
 	}
@@ -441,5 +444,46 @@ func TestAdminService_lastAdmin(t *testing.T) {
 	}
 	if err := svc.UpdateUser(ctx, "root", adminapi.UserParams{Admin: ptr(false)}); err != nil {
 		t.Errorf("demote with another admin: %v", err)
+	}
+}
+
+// A network that is still registering must not count as a connected upstream.
+func TestAdminService_upstreamsExcludeConnecting(t *testing.T) {
+	_, svc := startAdminTestServer(t)
+	ctx := context.Background()
+
+	if _, err := svc.CreateUser(ctx, testUsername, adminapi.UserParams{Password: ptr(testPassword)}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	ln, err := net.Listen("tcp", "localhost:0")
+	if err != nil {
+		t.Fatalf("failed to create TCP listener: %v", err)
+	}
+	defer ln.Close()
+	n, err := svc.CreateNetwork(ctx, testUsername, adminapi.NetworkParams{
+		Name: ptr("slow"),
+		Addr: ptr("irc+insecure://" + ln.Addr().String()),
+	})
+	if err != nil {
+		t.Fatalf("CreateNetwork: %v", err)
+	}
+
+	// Accept the TCP connection but never complete IRC registration.
+	uc := mustAccept(t, ln)
+	defer uc.Close()
+
+	ns, err := svc.GetNetwork(ctx, testUsername, n.ID)
+	if err != nil {
+		t.Fatalf("GetNetwork: %v", err)
+	}
+	if ns.State != adminapi.Connecting {
+		t.Fatalf("state = %v, want connecting", ns.State)
+	}
+	st, err := svc.ServerStatus(ctx)
+	if err != nil {
+		t.Fatalf("ServerStatus: %v", err)
+	}
+	if st.Upstreams != 0 {
+		t.Errorf("Upstreams = %d, want 0 while registering", st.Upstreams)
 	}
 }

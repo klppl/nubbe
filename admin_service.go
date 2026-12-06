@@ -154,14 +154,47 @@ func (s *adminService) ServerStatus(ctx context.Context) (*adminapi.ServerStatus
 		return nil, err
 	}
 	stats := s.srv.Stats()
+	upstreams, err := s.connectedUpstreams(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &adminapi.ServerStatus{
 		Hostname:    s.srv.Config().Hostname,
 		Version:     nubbeVersion(),
 		StartedAt:   s.srv.startedAt,
 		Users:       stats.Users,
 		Downstreams: int(stats.Downstreams),
-		Upstreams:   int(stats.Upstreams),
+		Upstreams:   upstreams,
 	}, nil
+}
+
+// connectedUpstreams counts upstream connections that completed
+// registration. The upstreams metric also counts connections that are
+// still being set up, which is misleading on a status page.
+func (s *adminService) connectedUpstreams(ctx context.Context) (int, error) {
+	var users []*user
+	s.srv.forEachUser(func(u *user) {
+		users = append(users, u)
+	})
+	total := 0
+	for _, u := range users {
+		n, err := callUser(ctx, u, func(ctx context.Context, u *user) (int, error) {
+			n := 0
+			for _, net := range u.networks {
+				if net.conn != nil {
+					n++
+				}
+			}
+			return n, nil
+		})
+		if errors.Is(err, errUserNotRunning) {
+			continue
+		} else if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func (s *adminService) ListUsers(ctx context.Context) ([]adminapi.UserStatus, error) {
@@ -592,6 +625,7 @@ func userFromRecord(record *database.User) adminapi.User {
 		Nick:        record.Nick,
 		Realname:    record.Realname,
 		MaxNetworks: record.MaxNetworks,
+		CreatedAt:   record.CreatedAt,
 	}
 }
 
