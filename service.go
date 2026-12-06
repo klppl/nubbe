@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io/ioutil"
@@ -20,6 +21,7 @@ import (
 
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 )
 
@@ -43,9 +45,12 @@ type serviceContext struct {
 	network *network        // optional
 	user    *user           // optional
 	dc      *downstreamConn // optional
-	srv     *Server
-	admin   bool
-	print   func(string)
+	// busy lists users whose goroutines are blocked waiting for this
+	// command to complete (nested "user run" commands).
+	busy  []*user
+	srv   *Server
+	admin bool
+	print func(string)
 }
 
 type serviceCommandSet map[string]*serviceCommand
@@ -571,77 +576,45 @@ func newNetworkFlagSet() *networkFlagSet {
 	return fs
 }
 
-func (fs *networkFlagSet) update(network *database.Network) error {
-	if fs.Addr != nil {
-		if addrParts := strings.SplitN(*fs.Addr, "://", 2); len(addrParts) == 2 {
-			scheme := addrParts[0]
-			switch scheme {
-			case "ircs", "irc+insecure", "irc+unix":
-			default:
-				return fmt.Errorf("unknown scheme %q (supported schemes: ircs, irc+insecure, irc+unix)", scheme)
-			}
-		}
-		network.Addr = *fs.Addr
-	}
-	if fs.Name != nil {
-		if *fs.Name == "*" {
-			return fmt.Errorf("the network name %q is reserved", *fs.Name)
-		}
-		network.Name = *fs.Name
-	}
-	if fs.Nick != nil {
-		network.Nick = *fs.Nick
-	}
-	if fs.Username != nil {
-		network.Username = *fs.Username
-	}
-	if fs.Pass != nil {
-		network.Pass = *fs.Pass
-	}
-	if fs.Realname != nil {
-		network.Realname = *fs.Realname
-	}
-	if fs.CertFP != nil {
-		certFP := strings.ToLower(strings.ReplaceAll(*fs.CertFP, ":", ""))
-		if _, err := hex.DecodeString(certFP); err != nil {
-			return fmt.Errorf("the certificate fingerprint must be hex-encoded")
-		}
-		if len(certFP) == 0 {
-			network.CertFP = ""
-		} else if len(certFP) == 64 {
-			network.CertFP = "sha-256:" + certFP
-		} else if len(certFP) == 128 {
-			network.CertFP = "sha-512:" + certFP
-		} else {
-			return fmt.Errorf("the certificate fingerprint must be a SHA256 or SHA512 hash")
-		}
-	}
-	if fs.TLSInsecureSkipVerify != nil {
-		network.TLSInsecureSkipVerify = *fs.TLSInsecureSkipVerify
-	}
-	if fs.AutoAway != nil {
-		network.AutoAway = *fs.AutoAway
-	}
-	if fs.Enabled != nil {
-		network.Enabled = *fs.Enabled
+// params returns the network parameters set by the flags.
+func (fs *networkFlagSet) params() adminapi.NetworkParams {
+	p := adminapi.NetworkParams{
+		Name:                  fs.Name,
+		Addr:                  fs.Addr,
+		Nick:                  fs.Nick,
+		Username:              fs.Username,
+		Realname:              fs.Realname,
+		Pass:                  fs.Pass,
+		CertFP:                fs.CertFP,
+		TLSInsecureSkipVerify: fs.TLSInsecureSkipVerify,
+		AutoAway:              fs.AutoAway,
+		Enabled:               fs.Enabled,
+		IgnoreLimit:           fs.IgnoreLimit,
 	}
 	if fs.ConnectCommands != nil {
-		if len(fs.ConnectCommands) == 1 && fs.ConnectCommands[0] == "" {
-			network.ConnectCommands = nil
-		} else {
-			if len(fs.ConnectCommands) > 20 {
-				return fmt.Errorf("too many -connect-command flags supplied")
-			}
-			for _, command := range fs.ConnectCommands {
-				_, err := irc.ParseMessage(command)
-				if err != nil {
-					return fmt.Errorf("flag -connect-command must be a valid raw irc command string: %q: %v", command, err)
-				}
-			}
-			network.ConnectCommands = fs.ConnectCommands
-		}
+		p.ConnectCommands = &fs.ConnectCommands
 	}
-	return nil
+	return p
+}
+
+// adminService returns the shared user and network management layer, set up
+// for the goroutine this command runs on.
+func (ctx *serviceContext) adminService() *adminService {
+	return &adminService{
+		srv:    ctx.srv,
+		self:   ctx.user,
+		selfDC: ctx.dc,
+		busy:   ctx.busy,
+	}
+}
+
+// serviceError formats an error returned by the admin service. Validation
+// errors are returned as-is, so that they are identical across interfaces.
+func serviceError(err error, format string, args ...any) error {
+	if errors.Is(err, adminapi.ErrInvalid) || errors.Is(err, adminapi.ErrForbidden) {
+		return err
+	}
+	return fmt.Errorf(format+": %v", append(args, err)...)
 }
 
 func handleServiceNetworkCreate(ctx *serviceContext, params []string) error {
@@ -659,17 +632,12 @@ func handleServiceNetworkCreate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("you must be an admin to use the flag -ignore-limit")
 	}
 
-	record := database.NewNetwork(*fs.Addr)
-	if err := fs.update(record); err != nil {
-		return err
-	}
-
-	network, err := ctx.user.createNetwork(ctx, record, !fs.IgnoreLimit)
+	record, err := ctx.adminService().createNetwork(ctx, ctx.user.Username, fs.params())
 	if err != nil {
-		return fmt.Errorf("could not create network: %v", err)
+		return serviceError(err, "could not create network")
 	}
 
-	ctx.print(fmt.Sprintf("created network %q", network.GetName()))
+	ctx.print(fmt.Sprintf("created network %q", record.GetName()))
 	return nil
 }
 
@@ -745,18 +713,12 @@ func handleServiceNetworkUpdate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("you must be an admin to use the flag -ignore-limit")
 	}
 
-	record := net.Network // copy network record because we'll mutate it
-	wasEnabled := record.Enabled
-	if err := fs.update(&record); err != nil {
-		return err
-	}
-
-	network, err := ctx.user.updateNetwork(ctx, &record, !fs.IgnoreLimit && !wasEnabled)
+	record, err := ctx.adminService().updateNetwork(ctx, ctx.user.Username, net.ID, fs.params())
 	if err != nil {
-		return fmt.Errorf("could not update network: %v", err)
+		return serviceError(err, "could not update network")
 	}
 
-	ctx.print(fmt.Sprintf("updated network %q", network.GetName()))
+	ctx.print(fmt.Sprintf("updated network %q", record.GetName()))
 	return nil
 }
 
@@ -769,7 +731,7 @@ func handleServiceNetworkDelete(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	if err := ctx.user.deleteNetwork(ctx, net.ID); err != nil {
+	if err := ctx.adminService().DeleteNetwork(ctx, ctx.user.Username, net.ID); err != nil {
 		return err
 	}
 
