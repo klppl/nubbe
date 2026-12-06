@@ -44,4 +44,12 @@ install:
 	  cp -f auth/pam_config $(DESTDIR)$(SYSCONFDIR)/pam.d/nubbe; \
 	fi
 
-.PHONY: nubbed nubbedb nubbectl clean install
+# Container image (Docker or OrbStack). PLATFORM=linux/amd64 builds for a
+# different architecture than the host.
+IMAGE ?= nubbe:local
+image:
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) \
+		--build-arg VERSION=$$(git describe --tags --always --dirty 2>/dev/null || echo dev) \
+		-t $(IMAGE) .
+
+.PHONY: nubbed nubbedb nubbectl clean install image

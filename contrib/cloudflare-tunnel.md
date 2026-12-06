@@ -18,6 +18,8 @@ to opening port 6697: connect your clients to the server's Tailscale address.
 
 The image is published as `ghcr.io/klppl/nubbe`. It runs as uid 1000, reads
 `/etc/nubbe/config` and keeps its database in `/var/lib/nubbe`.
+To build it locally instead (Docker or OrbStack), run `make image`, or
+`make image PLATFORM=linux/amd64` for an x86 server from an Apple Silicon Mac.
 
 ```yaml
 # compose.yaml
