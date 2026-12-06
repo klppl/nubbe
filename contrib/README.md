@@ -15,6 +15,7 @@ supported.
   - `migrate-logs`
   - `znc-import`
 - [systemd service file](nubbed.service)
+- [Docker and Cloudflare Tunnel](cloudflare-tunnel.md)
 - Third-party tools
   - [chathistorysync]: A synchronization tool for IRC chat history
   - [Convoyeur]: IRCv3 FILEHOST extension adapter to external file upload services

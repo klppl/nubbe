@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,48 +24,28 @@ const (
 const webAdminMaxBodyBytes = 1 << 20
 
 // listenAndServeWebAdmin starts the web admin UI on a listen URI with an
-// http+admin, https+admin or http+admin+unix scheme. It exits the process on invalid
-// configuration. The returned server must be closed on shutdown.
+// http+admin, http+admin+insecure, https+admin or http+admin+unix scheme. It
+// exits the process on invalid configuration. The returned server must be
+// closed on shutdown.
 //
 //   - http+admin://<loopback>[:port] serves plain-text HTTP (default port
 //     8080); the host must be loopback.
+//   - http+admin+insecure://[host][:port] serves plain-text HTTP on any
+//     address, for a TLS-terminating reverse proxy that reaches nubbed over
+//     a network (e.g. Cloudflare Tunnel in another container).
 //   - https+admin://[host][:port] serves HTTPS with the server's TLS
 //     certificate (default port 8443).
 //   - http+admin+unix://<path> serves plain-text HTTP on a Unix domain socket,
 //     for use behind a TLS-terminating reverse proxy.
 func listenAndServeWebAdmin(srv *nubbe.Server, label string, u *url.URL, tlsCfg *tls.Config) *http.Server {
-	var (
-		network, addr string
-		serverTLS     *tls.Config
-		secureCookies bool
-	)
-	switch u.Scheme {
-	case "http+admin":
-		if !isLoopbackHost(u.Hostname()) {
-			fatal("Plain-text web admin listening host must be loopback (localhost, 127.0.0.0/8 or ::1); use https+admin:// or http+admin+unix:// behind a reverse proxy instead", "listen", label)
-		}
-		network, addr = "tcp", withDefaultPort(u.Host, webAdminHTTPPort)
-	case "https+admin":
-		if tlsCfg == nil {
-			fatal("failed to listen: missing TLS configuration", "listen", label)
-		}
-		network, addr = "tcp", withDefaultPort(u.Host, webAdminHTTPSPort)
-		// Don't inherit the IRC client certificate settings
-		serverTLS = &tls.Config{
-			GetCertificate: tlsCfg.GetCertificate,
-			MinVersion:     tls.VersionTLS12,
-		}
-		secureCookies = true
-	case "http+admin+unix":
-		network, addr = "unix", u.Host+u.Path
-		if addr == "" {
-			fatal("failed to listen: missing Unix socket path", "listen", label)
-		}
-		// The reverse proxy in front is expected to terminate TLS
-		secureCookies = true
-	default:
-		fatal("failed to listen: unsupported scheme", "listen", label)
+	l, err := parseWebAdminListen(u, tlsCfg)
+	if err != nil {
+		fatal(err.Error(), "listen", label)
 	}
+	if l.network == "tcp" && u.Scheme == "http+admin+insecure" {
+		warnPlaintextListener(label, u.Hostname())
+	}
+	network, addr, serverTLS, secureCookies := l.network, l.addr, l.tls, l.secureCookies
 
 	ln, err := net.Listen(network, addr)
 	if err != nil {
@@ -141,4 +122,49 @@ func isTrustedProxy(srv *nubbe.Server, remoteAddr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && cfg.AcceptProxyIPs.Contains(ip)
+}
+
+type webAdminListen struct {
+	network, addr string
+	tls           *tls.Config
+	secureCookies bool
+}
+
+// parseWebAdminListen validates a web admin listen URI and returns where and
+// how to listen.
+func parseWebAdminListen(u *url.URL, tlsCfg *tls.Config) (*webAdminListen, error) {
+	l := &webAdminListen{network: "tcp"}
+	switch u.Scheme {
+	case "http+admin":
+		if !isLoopbackHost(u.Hostname()) {
+			return nil, fmt.Errorf("plain-text web admin listening host must be loopback (localhost, 127.0.0.0/8 or ::1); use https+admin://, http+admin+unix:// or http+admin+insecure:// behind a reverse proxy instead")
+		}
+		l.addr = withDefaultPort(u.Host, webAdminHTTPPort)
+	case "http+admin+insecure":
+		l.addr = withDefaultPort(u.Host, webAdminHTTPPort)
+		// Like http+admin+unix: the proxy in front is expected to terminate
+		// TLS, so browsers only ever see HTTPS.
+		l.secureCookies = true
+	case "https+admin":
+		if tlsCfg == nil {
+			return nil, fmt.Errorf("failed to listen: missing TLS configuration")
+		}
+		l.addr = withDefaultPort(u.Host, webAdminHTTPSPort)
+		// Don't inherit the IRC client certificate settings
+		l.tls = &tls.Config{
+			GetCertificate: tlsCfg.GetCertificate,
+			MinVersion:     tls.VersionTLS12,
+		}
+		l.secureCookies = true
+	case "http+admin+unix":
+		l.network, l.addr = "unix", u.Host+u.Path
+		if l.addr == "" {
+			return nil, fmt.Errorf("failed to listen: missing Unix socket path")
+		}
+		// The reverse proxy in front is expected to terminate TLS
+		l.secureCookies = true
+	default:
+		return nil, fmt.Errorf("failed to listen: unsupported scheme")
+	}
+	return l, nil
 }

@@ -1,0 +1,5 @@
+# Default config for the Nubbe container image. Mount your own at
+# /etc/nubbe/config; see contrib/cloudflare-tunnel.md and nubbed(1).
+db sqlite3 /var/lib/nubbe/main.db
+listen unix+admin:///run/nubbe/admin
+listen unix+adminapi:///run/nubbe/adminapi
