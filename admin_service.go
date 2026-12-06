@@ -284,6 +284,12 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		hashed = &tmp.Password
 	}
 
+	if (p.Admin != nil && !*p.Admin) || (p.Enabled != nil && !*p.Enabled) {
+		if err := s.checkNotLastAdmin(ctx, username); err != nil {
+			return err
+		}
+	}
+
 	apply := func(record *database.User) error {
 		if hashed != nil {
 			record.Password = *hashed
@@ -333,6 +339,9 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 }
 
 func (s *adminService) DeleteUser(ctx context.Context, username string) error {
+	if err := s.checkNotLastAdmin(ctx, username); err != nil {
+		return err
+	}
 	if u := s.srv.getUser(username); u != nil {
 		ctx, cancel := context.WithTimeout(ctx, adminCallTimeout)
 		defer cancel()
@@ -676,4 +685,28 @@ func nubbeVersion() string {
 		}
 	}
 	return "dev"
+}
+
+// checkNotLastAdmin refuses to demote, disable or delete username if it is
+// the only enabled administrator, so the admin UI can't lock everyone out.
+func (s *adminService) checkNotLastAdmin(ctx context.Context, username string) error {
+	users, err := s.srv.db.ListUsers(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list users: %w", err)
+	}
+	targetIsAdmin := false
+	admins := 0
+	for _, u := range users {
+		if !u.Admin || !u.Enabled {
+			continue
+		}
+		admins++
+		if u.Username == username {
+			targetIsAdmin = true
+		}
+	}
+	if targetIsAdmin && admins <= 1 {
+		return adminapi.InvalidError("cannot demote, disable or delete the last enabled administrator")
+	}
+	return nil
 }

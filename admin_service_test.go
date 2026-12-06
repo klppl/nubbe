@@ -221,6 +221,11 @@ func TestAdminService_authenticate(t *testing.T) {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
+	// A second admin, so disabling "admin" below isn't refused as the last one.
+	if _, err := svc.CreateUser(ctx, "admin2", adminapi.UserParams{Password: ptr("secret2"), Admin: ptr(true)}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
 	u, err := svc.Authenticate(ctx, "admin", "secret")
 	if err != nil {
 		t.Fatalf("Authenticate: %v", err)
@@ -401,5 +406,40 @@ func TestCallUser_stoppedUser(t *testing.T) {
 	_, err = callUser(ctx, u, func(ctx context.Context, u *user) (int, error) { return 1, nil })
 	if !errors.Is(err, errUserNotRunning) {
 		t.Errorf("want errUserNotRunning, got %v", err)
+	}
+}
+
+func TestAdminService_lastAdmin(t *testing.T) {
+	_, svc := startAdminTestServer(t)
+	ctx := context.Background()
+
+	if _, err := svc.CreateUser(ctx, "root", adminapi.UserParams{Password: ptr("secret"), Admin: ptr(true)}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if _, err := svc.CreateUser(ctx, "bob", adminapi.UserParams{Password: ptr("secret")}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	for name, fn := range map[string]func() error{
+		"demote":  func() error { return svc.UpdateUser(ctx, "root", adminapi.UserParams{Admin: ptr(false)}) },
+		"disable": func() error { return svc.UpdateUser(ctx, "root", adminapi.UserParams{Enabled: ptr(false)}) },
+		"delete":  func() error { return svc.DeleteUser(ctx, "root") },
+	} {
+		if err := fn(); !errors.Is(err, adminapi.ErrInvalid) {
+			t.Errorf("%v last admin: want ErrInvalid, got %v", name, err)
+		}
+	}
+
+	// Non-admins are unaffected.
+	if err := svc.UpdateUser(ctx, "bob", adminapi.UserParams{Enabled: ptr(false)}); err != nil {
+		t.Errorf("disable non-admin: %v", err)
+	}
+
+	// With a second admin, the first one can be demoted.
+	if err := svc.UpdateUser(ctx, "bob", adminapi.UserParams{Admin: ptr(true), Enabled: ptr(true)}); err != nil {
+		t.Fatalf("promote bob: %v", err)
+	}
+	if err := svc.UpdateUser(ctx, "root", adminapi.UserParams{Admin: ptr(false)}); err != nil {
+		t.Errorf("demote with another admin: %v", err)
 	}
 }
