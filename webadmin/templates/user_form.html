@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>{{if .IsNew}}New user{{else}}Edit user: {{.Username}}{{end}}</h1>
+	{{if .CurrentUser.Admin}}
+	<a class="btn" href="{{url "/users"}}">Back to users</a>
+	{{else}}
+	<a class="btn" href="{{url "/"}}">Back to dashboard</a>
+	{{end}}
+</div>
+
+<div class="card">
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+	<form method="post" action="{{if .IsNew}}{{url "/users"}}{{else}}{{url (printf "/users/%s/edit" (pathEscape .Username))}}{{end}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+		{{if .IsNew}}
+		<div class="form-group">
+			<label for="username">Username</label>
+			<input id="username" name="username" type="text" value="{{.Username}}" required>
+		</div>
+		{{end}}
+
+		<div class="form-group">
+			<label for="nick">Nick</label>
+			<input id="nick" name="nick" type="text" value="{{.Nick}}">
+		</div>
+
+		<div class="form-group">
+			<label for="realname">Realname</label>
+			<input id="realname" name="realname" type="text" value="{{.Realname}}">
+		</div>
+
+		<div class="form-group">
+			<label for="password">{{if .IsNew}}Password{{else}}New password{{end}}</label>
+			<input id="password" name="password" type="password" autocomplete="new-password"{{if .IsNew}} required{{end}}>
+			{{if not .IsNew}}
+			<div class="help">Leave blank to keep the current password.</div>
+			{{end}}
+		</div>
+
+		{{if .CanEditPrivileged}}
+		<div class="form-group">
+			<label for="max_networks">Max networks</label>
+			<input id="max_networks" name="max_networks" type="number" min="-1" value="{{.MaxNetworks}}">
+			<div class="help">Set to -1 to use the server default.</div>
+		</div>
+
+		<div class="checkbox-row">
+			<input id="admin" name="admin" type="checkbox"{{if .Admin}} checked{{end}}>
+			<label for="admin">Administrator</label>
+		</div>
+
+		<div class="checkbox-row">
+			<input id="enabled" name="enabled" type="checkbox"{{if .Enabled}} checked{{end}}>
+			<label for="enabled">Account enabled</label>
+		</div>
+		{{end}}
+
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">{{if .IsNew}}Create user{{else}}Save changes{{end}}</button>
+		</div>
+	</form>
+</div>
+{{end}}

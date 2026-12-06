@@ -1,0 +1,22 @@
+{{define "content"}}
+<div class="card">
+	<div class="page-header">
+		<h1>Nubbe admin</h1>
+	</div>
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+	<form method="post" action="{{url "/login"}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="username">Username</label>
+			<input id="username" name="username" type="text" value="{{.Username}}" autocomplete="username" required autofocus>
+		</div>
+		<div class="form-group">
+			<label for="password">Password</label>
+			<input id="password" name="password" type="password" autocomplete="current-password" required>
+		</div>
+		<button type="submit" class="btn btn-primary">Sign in</button>
+	</form>
+</div>
+{{end}}

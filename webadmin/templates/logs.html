@@ -1,0 +1,21 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Daemon logs</h1>
+</div>
+
+<form class="toolbar" method="get" action="{{url "/logs"}}" hx-get="{{url "/fragments/logs"}}" hx-target="#logs-panel" hx-trigger="change, submit">
+	<label for="level">Minimum level:</label>
+	<select id="level" name="level">
+		<option value="DEBUG"{{if eq .Level "DEBUG"}} selected{{end}}>DEBUG</option>
+		<option value="INFO"{{if eq .Level "INFO"}} selected{{end}}>INFO</option>
+		<option value="WARN"{{if eq .Level "WARN"}} selected{{end}}>WARN</option>
+		<option value="ERROR"{{if eq .Level "ERROR"}} selected{{end}}>ERROR</option>
+	</select>
+	<input type="hidden" name="limit" value="{{.Limit}}">
+	<button type="submit" class="btn">Refresh</button>
+</form>
+
+<div id="logs-panel">
+{{template "logs_fragment" .}}
+</div>
+{{end}}

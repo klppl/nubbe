@@ -1,0 +1,10 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Dashboard</h1>
+	<span class="muted">Auto-refreshes every 5s</span>
+</div>
+
+<div id="status-panel" hx-get="{{url "/fragments/status"}}" hx-trigger="every 5s" hx-swap="innerHTML">
+{{template "status_fragment" .}}
+</div>
+{{end}}
