@@ -11,13 +11,13 @@ import (
 
 	"golang.org/x/crypto/ssh/terminal"
 
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
 )
 
-const usage = `usage: sojudb [-config path] <action> [options...]
+const usage = `usage: nubbedb [-config path] <action> [options...]
 
-Edit the soju database. Note, the soju daemon must be restarted after database
+Edit the nubbe database. Note, the nubbe daemon must be restarted after database
 changes.
 
 Commands:

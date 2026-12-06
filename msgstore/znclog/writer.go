@@ -7,7 +7,7 @@ import (
 
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/xirc"
 )
 
 func MarshalLine(msg *irc.Message, t time.Time) string {

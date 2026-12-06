@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"context"
@@ -18,9 +18,9 @@ import (
 	"github.com/SherClockHolmes/webpush-go"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/xirc"
 )
 
 type UserUpdateFunc func(record *database.User) error

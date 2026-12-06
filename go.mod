@@ -1,4 +1,4 @@
-module codeberg.org/emersion/soju
+module github.com/klppl/nubbe
 
 go 1.26.0
 

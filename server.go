@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"context"
@@ -21,12 +21,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/auth"
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/fileupload"
-	"codeberg.org/emersion/soju/identd"
-	"codeberg.org/emersion/soju/msgstore"
+	"github.com/klppl/nubbe/auth"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/fileupload"
+	"github.com/klppl/nubbe/identd"
+	"github.com/klppl/nubbe/msgstore"
 )
 
 var (
@@ -256,7 +256,7 @@ func (s *Server) registerMetrics() {
 	factory := promauto.With(s.MetricsRegistry)
 
 	factory.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "soju_users_active",
+		Name: "nubbe_users_active",
 		Help: "Current number of active users",
 	}, func() float64 {
 		s.lock.Lock()
@@ -266,42 +266,42 @@ func (s *Server) registerMetrics() {
 	})
 
 	factory.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "soju_downstreams_active",
+		Name: "nubbe_downstreams_active",
 		Help: "Current number of downstream connections",
 	}, s.metrics.downstreams.Float64)
 
 	factory.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "soju_upstreams_active",
+		Name: "nubbe_upstreams_active",
 		Help: "Current number of upstream connections",
 	}, s.metrics.upstreams.Float64)
 
 	s.metrics.upstreamOutMessagesTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_upstream_out_messages_total",
+		Name: "nubbe_upstream_out_messages_total",
 		Help: "Total number of outgoing messages sent to upstream servers",
 	})
 
 	s.metrics.upstreamInMessagesTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_upstream_in_messages_total",
+		Name: "nubbe_upstream_in_messages_total",
 		Help: "Total number of incoming messages received from upstream servers",
 	})
 
 	s.metrics.downstreamOutMessagesTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_downstream_out_messages_total",
+		Name: "nubbe_downstream_out_messages_total",
 		Help: "Total number of outgoing messages sent to downstream clients",
 	})
 
 	s.metrics.downstreamInMessagesTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_downstream_in_messages_total",
+		Name: "nubbe_downstream_in_messages_total",
 		Help: "Total number of incoming messages received from downstream clients",
 	})
 
 	s.metrics.upstreamConnectErrorsTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_upstream_connect_errors_total",
+		Name: "nubbe_upstream_connect_errors_total",
 		Help: "Total number of upstream connection errors",
 	})
 
 	s.metrics.workerPanicsTotal = factory.NewCounter(prometheus.CounterOpts{
-		Name: "soju_worker_panics_total",
+		Name: "nubbe_worker_panics_total",
 		Help: "Total number of panics in worker goroutines",
 	})
 }
@@ -572,7 +572,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 		switch msg.Command {
 		case "CAP", "NICK", "USER", "PASS":
 			// Ensure regular IRC clients cannot connect. This is important to
-			// e.g. prevent unprivileged soju users from connecting to the
+			// e.g. prevent unprivileged nubbe users from connecting to the
 			// admin socket.
 			c.SendMessage(ctx, &irc.Message{
 				Command: "ERROR",
@@ -865,7 +865,7 @@ func buildWebPushHTTPClient() *http.Client {
 
 	return &http.Client{
 		Transport: &userAgentHTTPTransport{
-			userAgent: "soju",
+			userAgent: "nubbe",
 			transport: http.Transport{
 				DialContext: dialer.DialContext,
 			},

@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"context"
@@ -11,16 +11,16 @@ import (
 
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/xirc"
 )
 
-var testServerPrefix = &irc.Prefix{Name: "soju-test-server"}
+var testServerPrefix = &irc.Prefix{Name: "nubbe-test-server"}
 
 const (
-	testUsername = "soju-test-user"
+	testUsername = "nubbe-test-user"
 	testPassword = testUsername
 )
 
@@ -45,9 +45,9 @@ func createTempSqliteDB(t *testing.T) database.Database {
 }
 
 func createTempPostgresDB(t *testing.T) database.Database {
-	source, ok := os.LookupEnv("SOJU_TEST_POSTGRES")
+	source, ok := os.LookupEnv("NUBBE_TEST_POSTGRES")
 	if !ok {
-		t.Skip("set SOJU_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
+		t.Skip("set NUBBE_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
 	}
 
 	db, err := database.OpenTempPostgresDB(source)
@@ -167,7 +167,7 @@ func registerUpstreamConn(t *testing.T, c ircConn) {
 	c.WriteMessage(&irc.Message{
 		Prefix:  testServerPrefix,
 		Command: irc.RPL_YOURHOST,
-		Params:  []string{nick, "Your host is soju-test-server"},
+		Params:  []string{nick, "Your host is nubbe-test-server"},
 	})
 	c.WriteMessage(&irc.Message{
 		Prefix:  testServerPrefix,
@@ -177,7 +177,7 @@ func registerUpstreamConn(t *testing.T, c ircConn) {
 	c.WriteMessage(&irc.Message{
 		Prefix:  testServerPrefix,
 		Command: irc.RPL_MYINFO,
-		Params:  []string{nick, testServerPrefix.Name, "soju", "aiwroO", "OovaimnqpsrtklbeI"},
+		Params:  []string{nick, testServerPrefix.Name, "nubbe", "aiwroO", "OovaimnqpsrtklbeI"},
 	})
 	c.WriteMessage(&irc.Message{
 		Prefix:  testServerPrefix,

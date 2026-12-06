@@ -2,7 +2,7 @@
 
 # Converts a log dir to its case-mapped form.
 #
-# soju needs to be stopped for this script to work properly. The script may
+# nubbed needs to be stopped for this script to work properly. The script may
 # re-order messages that happened within the same second interval if merging
 # two daily log files is necessary.
 #

@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"codeberg.org/emersion/soju/config"
+	"github.com/klppl/nubbe/config"
 )
 
-const usage = `usage: sojuctl [-config path] <command>
+const usage = `usage: nubbectl [-config path] <command>
 `
 
 func init() {

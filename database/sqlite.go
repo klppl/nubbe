@@ -17,7 +17,7 @@ import (
 	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/xirc"
 )
 
 const SqliteEnabled = true
@@ -108,7 +108,7 @@ func (db *SqliteDB) upgrade() error {
 	if version == len(sqliteMigrations) {
 		return nil
 	} else if version > len(sqliteMigrations) {
-		return fmt.Errorf("soju (version %d) older than schema (version %d)", len(sqliteMigrations), version)
+		return fmt.Errorf("nubbe (version %d) older than schema (version %d)", len(sqliteMigrations), version)
 	}
 
 	tx, err := db.db.Begin()
@@ -458,7 +458,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		case "EXTERNAL":
 			// keep saslPlain* nil
 		default:
-			return fmt.Errorf("soju: cannot store network: unsupported SASL mechanism %q", network.SASL.Mechanism)
+			return fmt.Errorf("nubbe: cannot store network: unsupported SASL mechanism %q", network.SASL.Mechanism)
 		}
 	}
 

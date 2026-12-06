@@ -68,9 +68,9 @@ CREATE TABLE "DeliveryReceipt" (
 `
 
 func TestPostgresMigrations(t *testing.T) {
-	source, ok := os.LookupEnv("SOJU_TEST_POSTGRES")
+	source, ok := os.LookupEnv("NUBBE_TEST_POSTGRES")
 	if !ok {
-		t.Skip("set SOJU_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
+		t.Skip("set NUBBE_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
 	}
 
 	sqlDB, err := openTempPostgresDB(source)

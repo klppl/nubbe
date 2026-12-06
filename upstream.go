@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"context"
@@ -21,8 +21,8 @@ import (
 	"github.com/emersion/go-sasl"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/xirc"
 )
 
 const contextSourceBlockedKey = "source-blocked"
@@ -718,11 +718,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		target = strings.TrimLeft(target, uc.availableStatusMsg)
 
 		if uc.network.equalCasemap(msg.Prefix.Name, serviceNick) {
-			uc.logger.Printf("skipping %v from soju's service: %v", msg.Command, msg)
+			uc.logger.Printf("skipping %v from nubbe's service: %v", msg.Command, msg)
 			break
 		}
 		if uc.network.equalCasemap(target, serviceNick) {
-			uc.logger.Printf("skipping %v to soju's service: %v", msg.Command, msg)
+			uc.logger.Printf("skipping %v to nubbe's service: %v", msg.Command, msg)
 			break
 		}
 

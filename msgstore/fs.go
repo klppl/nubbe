@@ -16,9 +16,9 @@ import (
 	"git.sr.ht/~sircmpwn/go-bare"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore/znclog"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore/znclog"
+	"github.com/klppl/nubbe/xirc"
 )
 
 var ErrCleanup = errors.New("msgstore cleanup error")

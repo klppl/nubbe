@@ -1,0 +1,22 @@
+[Unit]
+Description=Nubbe IRC bouncer service
+Documentation=https://github.com/klppl/nubbe
+Documentation=man:nubbed(1) man:nubbectl(1)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=nubbe
+Group=nubbe
+DynamicUser=yes
+StateDirectory=nubbe
+ConfigurationDirectory=nubbe
+RuntimeDirectory=nubbe
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStart=/usr/bin/nubbed
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

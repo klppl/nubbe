@@ -26,7 +26,7 @@ func (fs *fileuploadHTTP) store(ctx context.Context, r io.Reader, username, mime
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "soju")
+	req.Header.Set("User-Agent", "nubbe")
 	if origBasename != "" {
 		req.Header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": origBasename}))
 	}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/msteinert/pam/v2"
 
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/database"
 )
 
 type pamAuth struct{}
@@ -24,7 +24,7 @@ func newPAM() (*Authenticator, error) {
 }
 
 func (pamAuth) AuthPlain(ctx context.Context, db database.Database, username, password string) error {
-	t, err := pam.StartFunc("soju", username, func(s pam.Style, msg string) (string, error) {
+	t, err := pam.StartFunc("nubbe", username, func(s pam.Style, msg string) (string, error) {
 		switch s {
 		case pam.PromptEchoOff:
 			return password, nil

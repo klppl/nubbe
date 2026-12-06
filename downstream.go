@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"bytes"
@@ -20,10 +20,10 @@ import (
 	"github.com/emersion/go-sasl"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/auth"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/auth"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/xirc"
 )
 
 type ircError struct {
@@ -711,7 +711,7 @@ func (dc *downstreamConn) ackMsgID(id string) {
 }
 
 func (dc *downstreamConn) sendPing(ctx context.Context, msgID string) {
-	token := "soju-msgid-" + msgID
+	token := "nubbe-msgid-" + msgID
 	dc.SendMessage(ctx, &irc.Message{
 		Command: "PING",
 		Params:  []string{token},
@@ -719,11 +719,11 @@ func (dc *downstreamConn) sendPing(ctx context.Context, msgID string) {
 }
 
 func (dc *downstreamConn) handlePong(token string) {
-	if !strings.HasPrefix(token, "soju-msgid-") {
+	if !strings.HasPrefix(token, "nubbe-msgid-") {
 		dc.logger.Printf("received unrecognized PONG token %q", token)
 		return
 	}
-	msgID := strings.TrimPrefix(token, "soju-msgid-")
+	msgID := strings.TrimPrefix(token, "nubbe-msgid-")
 	dc.ackMsgID(msgID)
 }
 
@@ -1735,7 +1735,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 
 	dc.SendMessage(ctx, &irc.Message{
 		Command: irc.RPL_WELCOME,
-		Params:  []string{dc.nick, "Welcome to soju, " + dc.nick},
+		Params:  []string{dc.nick, "Welcome to nubbe, " + dc.nick},
 	})
 	dc.SendMessage(ctx, &irc.Message{
 		Command: irc.RPL_YOURHOST,
@@ -1743,7 +1743,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	})
 	dc.SendMessage(ctx, &irc.Message{
 		Command: irc.RPL_MYINFO,
-		Params:  []string{dc.nick, srvConfig.Hostname, "soju", "aiwroO", "OovaimnqpsrtklbeI"},
+		Params:  []string{dc.nick, srvConfig.Hostname, "nubbe", "aiwroO", "OovaimnqpsrtklbeI"},
 	})
 	dc.updateIsupport(ctx)
 	if uc := dc.upstream(); uc != nil {
@@ -2578,7 +2578,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			})
 			dc.SendMessage(ctx, &irc.Message{
 				Command: irc.RPL_WHOISSERVER,
-				Params:  []string{dc.nick, dc.nick, dc.srv.Config().Hostname, "soju"},
+				Params:  []string{dc.nick, dc.nick, dc.srv.Config().Hostname, "nubbe"},
 			})
 			if dc.user.Admin {
 				dc.SendMessage(ctx, &irc.Message{
@@ -2603,7 +2603,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			})
 			dc.SendMessage(ctx, &irc.Message{
 				Command: irc.RPL_WHOISSERVER,
-				Params:  []string{dc.nick, serviceNick, dc.srv.Config().Hostname, "soju"},
+				Params:  []string{dc.nick, serviceNick, dc.srv.Config().Hostname, "nubbe"},
 			})
 			dc.SendMessage(ctx, &irc.Message{
 				Command: irc.RPL_WHOISOPERATOR,

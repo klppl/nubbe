@@ -16,7 +16,7 @@ import (
 	promcollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/xirc"
 )
 
 const postgresQueryTimeout = 5 * time.Second
@@ -117,7 +117,7 @@ func (db *PostgresDB) upgrade() error {
 		return nil
 	}
 	if version > len(postgresMigrations) {
-		return fmt.Errorf("soju (version %d) older than schema (version %d)", len(postgresMigrations), version)
+		return fmt.Errorf("nubbe (version %d) older than schema (version %d)", len(postgresMigrations), version)
 	}
 
 	if version == 0 {
@@ -384,7 +384,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 		case "EXTERNAL":
 			// keep saslPlain* nil
 		default:
-			return fmt.Errorf("soju: cannot store network: unsupported SASL mechanism %q", network.SASL.Mechanism)
+			return fmt.Errorf("nubbe: cannot store network: unsupported SASL mechanism %q", network.SASL.Mechanism)
 		}
 	}
 
@@ -1150,7 +1150,7 @@ func (db *PostgresDB) DeleteMessagesBefore(ctx context.Context, before time.Time
 	return err
 }
 
-var postgresNetworksTotalDesc = prometheus.NewDesc("soju_networks_total", "Number of networks", []string{"hostname"}, nil)
+var postgresNetworksTotalDesc = prometheus.NewDesc("nubbe_networks_total", "Number of networks", []string{"hostname"}, nil)
 
 type postgresMetricsCollector struct {
 	db *PostgresDB

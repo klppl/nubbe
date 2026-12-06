@@ -24,12 +24,12 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
-	"codeberg.org/emersion/soju"
-	"codeberg.org/emersion/soju/auth"
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/fileupload"
-	"codeberg.org/emersion/soju/identd"
+	"github.com/klppl/nubbe"
+	"github.com/klppl/nubbe/auth"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/fileupload"
+	"github.com/klppl/nubbe/identd"
 )
 
 // TCP keep-alive interval for downstream TCP connections
@@ -53,7 +53,7 @@ var (
 	tlsCert atomic.Value // *tls.Certificate
 )
 
-func loadConfig() (*config.Server, *soju.Config, error) {
+func loadConfig() (*config.Server, *nubbe.Config, error) {
 	var raw *config.Server
 	if configPath != "" {
 		var err error
@@ -136,7 +136,7 @@ func loadConfig() (*config.Server, *soju.Config, error) {
 		}
 	}
 
-	cfg := &soju.Config{
+	cfg := &nubbe.Config{
 		BasicServer:  raw.BasicServer,
 		IconURL:      iconURL,
 		IconPath:     iconPath,
@@ -169,9 +169,9 @@ func main() {
 		log.Fatalf("failed to open database: %v", err)
 	}
 
-	srv := soju.NewServer(db)
+	srv := nubbe.NewServer(db)
 	srv.SetConfig(serverCfg)
-	srv.Logger = soju.NewLogger(log.Writer(), debug)
+	srv.Logger = nubbe.NewLogger(log.Writer(), debug)
 
 	var tlsCfg *tls.Config
 	if cfg.TLS != nil {
@@ -391,7 +391,7 @@ func main() {
 	}
 }
 
-func listenAndServeIRC(srv *soju.Server, label, network, addr string, tlsConfig *tls.Config) {
+func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig *tls.Config) {
 	lc := net.ListenConfig{
 		KeepAlive: downstreamKeepAlive,
 	}
@@ -414,7 +414,7 @@ func listenAndServeIRC(srv *soju.Server, label, network, addr string, tlsConfig 
 	}()
 }
 
-func listenAndServeAdmin(srv *soju.Server, label, path string) {
+func listenAndServeAdmin(srv *nubbe.Server, label, path string) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		log.Fatalf("failed to start listener on %q: %v", label, err)
@@ -454,14 +454,14 @@ func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *
 	return httpSrv
 }
 
-func listenAndServeIdent(srv *soju.Server, label, network, addr string) {
+func listenAndServeIdent(srv *nubbe.Server, label, network, addr string) {
 	ln, err := net.Listen(network, addr)
 	if err != nil {
 		log.Fatalf("failed to start listener on %q: %v", label, err)
 	}
 
 	ln = proxyProtoListener(ln, srv)
-	ln = soju.NewRetryListener(ln)
+	ln = nubbe.NewRetryListener(ln)
 
 	go func() {
 		if err := srv.Identd.Serve(ln); err != nil {
@@ -470,7 +470,7 @@ func listenAndServeIdent(srv *soju.Server, label, network, addr string) {
 	}()
 }
 
-func proxyProtoListener(ln net.Listener, srv *soju.Server) net.Listener {
+func proxyProtoListener(ln net.Listener, srv *nubbe.Server) net.Listener {
 	return &proxyproto.Listener{
 		Listener: ln,
 		Policy: func(upstream net.Addr) (proxyproto.Policy, error) {

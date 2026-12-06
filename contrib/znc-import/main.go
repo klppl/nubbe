@@ -12,20 +12,20 @@ import (
 	"strings"
 	"unicode"
 
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
 )
 
 const usage = `usage: znc-import [options...] <znc config path>
 
 Imports configuration from a ZNC file. Users and networks are merged if they
-already exist in the soju database. ZNC settings overwrite existing soju
+already exist in the nubbe database. ZNC settings overwrite existing nubbe
 settings.
 
 Options:
 
   -help             Show this help message
-  -config <path>    Path to soju config file
+  -config <path>    Path to nubbe config file
   -user <username>  Limit import to username (may be specified multiple times)
   -network <name>   Limit import to network (may be specified multiple times)
 `
@@ -232,7 +232,7 @@ func main() {
 	}
 
 	if usersCreated > 0 {
-		log.Printf("warning: user passwords haven't been imported, please set them with `sojudb change-password <username>`")
+		log.Printf("warning: user passwords haven't been imported, please set them with `nubbedb change-password <username>`")
 	}
 
 	log.Printf("imported %v users, %v networks and %v channels", usersImported, networksImported, channelsImported)

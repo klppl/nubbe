@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/database"
 )
 
 type httpAuth struct {

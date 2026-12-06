@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"codeberg.org/emersion/soju/config"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore"
-	"codeberg.org/emersion/soju/xirc"
+	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/xirc"
 	"gopkg.in/irc.v4"
 
 	"database/sql"
@@ -29,7 +29,7 @@ Create Soju users and channels for a Quassel database.
 Options:
 
   -help             Show this help message
-  -config <path>    Path to soju config file
+  -config <path>    Path to nubbe config file
 `
 
 func init() {

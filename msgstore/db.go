@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"codeberg.org/emersion/soju/database"
 	"git.sr.ht/~sircmpwn/go-bare"
+	"github.com/klppl/nubbe/database"
 	"gopkg.in/irc.v4"
 )
 
@@ -32,7 +32,7 @@ func formatDBMsgID(netID int64, target string, msgID int64) string {
 }
 
 // dbMessageStore is a persistent store for IRC messages, that
-// stores messages in the soju database.
+// stores messages in the nubbe database.
 type dbMessageStore struct {
 	db database.Database
 }

@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"bytes"
@@ -19,12 +19,12 @@ import (
 
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/database"
 )
 
 const serviceNick = "BouncerServ"
 const serviceNickCM = "bouncerserv"
-const serviceRealname = "soju bouncer service"
+const serviceRealname = "nubbe bouncer service"
 
 // maxRSABits is the maximum number of RSA key bits used when generating a new
 // private key.
@@ -295,7 +295,7 @@ func init() {
 				},
 				"create": {
 					usage:  "-username <username> -password <password> [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-enabled true|false]  [-max-networks <max-networks>]",
-					desc:   "create a new soju user",
+					desc:   "create a new nubbe user",
 					handle: handleUserCreate,
 					admin:  true,
 					global: true,

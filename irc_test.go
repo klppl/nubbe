@@ -1,4 +1,4 @@
-package soju
+package nubbe
 
 import (
 	"testing"

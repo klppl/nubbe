@@ -7,7 +7,7 @@ import (
 	"log"
 	"strings"
 
-	"codeberg.org/emersion/soju/database"
+	"github.com/klppl/nubbe/database"
 )
 
 const usage = `usage: migrate-db <source database> <destination database>

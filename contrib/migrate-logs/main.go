@@ -14,9 +14,9 @@ import (
 
 	"gopkg.in/irc.v4"
 
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/msgstore"
-	"codeberg.org/emersion/soju/msgstore/znclog"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/msgstore/znclog"
 )
 
 const usage = `usage: migrate-logs <source logs> <destination database>

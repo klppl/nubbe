@@ -11,15 +11,15 @@ import (
 
 	"codeberg.org/emersion/go-scfg"
 
-	"codeberg.org/emersion/soju/auth"
-	"codeberg.org/emersion/soju/database"
-	"codeberg.org/emersion/soju/fileupload"
-	"codeberg.org/emersion/soju/msgstore"
+	"github.com/klppl/nubbe/auth"
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/fileupload"
+	"github.com/klppl/nubbe/msgstore"
 )
 
 var (
 	DefaultPath          string
-	DefaultUnixAdminPath = "/run/soju/admin"
+	DefaultUnixAdminPath = "/run/nubbe/admin"
 )
 
 type IPSet []*net.IPNet
@@ -126,7 +126,7 @@ func Defaults() *Server {
 		},
 		DB: DB{
 			Driver: database.DriverSQLite3,
-			Source: "soju.db",
+			Source: "nubbe.db",
 		},
 		Auth: []Auth{{
 			Driver: auth.DriverInternal,
