@@ -1,0 +1,28 @@
+Nubbe
+=====
+
+Nubbe is an independent hard fork of soju, the IRC bouncer.
+
+    https://codeberg.org/emersion/soju
+
+soju was created by Simon Ser (emersion) and is developed by the soju
+contributors. All credit for the original design and code goes to them;
+see the git history for the full list of authors.
+
+Nubbe is NOT affiliated with, endorsed by, or supported by the soju
+project or its maintainers. Please do not report Nubbe issues upstream.
+
+License
+-------
+
+soju is licensed under the GNU Affero General Public License v3.0, and so
+is Nubbe. See the LICENSE file. All original copyright notices are kept
+intact. Modifications made in Nubbe are likewise licensed under the
+AGPL-3.0. If you run a modified version of Nubbe as a network service,
+the AGPL requires you to offer its source code to the service's users.
+
+Upstream tracking
+-----------------
+
+The `upstream` git remote points at the soju repository and is merged
+into the `nubbe-main` branch periodically.
