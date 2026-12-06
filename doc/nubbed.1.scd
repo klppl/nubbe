@@ -41,8 +41,10 @@ When all clients are disconnected from the bouncer, the user is automatically
 marked as away by default.
 
 nubbed will reload the configuration file, the TLS certificate/key and the MOTD
-file when it receives the HUP signal. The configuration options _listen_, _db_
-and _log_ cannot be reloaded.
+file when it receives the HUP signal. The configuration options _listen_, _db_,
+_message-store_ and the path of _log-file_ cannot be reloaded. On HUP, the log
+file is also reopened, so that it can be rotated by external tools such as
+logrotate.
 
 Administrators can broadcast a message to all bouncer users via _/notice
 $<hostname> <text>_, or via _/notice $\* <text>_ if the connection isn't bound
@@ -60,8 +62,8 @@ message from the special _BouncerServ_ service.
 *-debug*
 	Enable debug logging (this will leak sensitive information such as
 	passwords).
-	This can be overriden at run time with the service command
-	_server debug_.
+	This forces the _debug_ level regardless of _log-level_. It can be
+	overriden at run time with the service command _server debug_.
 
 *-listen* <uri>
 	Listening URI (default: ":6697"). Can be specified multiple times.
@@ -173,6 +175,30 @@ The following directives are supported:
 	  _chathistory_ extension and search.
 
 	(_log_ is a deprecated alias for this directive.)
+
+	This directive configures chat history. Daemon logs (diagnostics) are
+	configured with _log-level_, _log-format_ and _log-file_.
+
+*log-level* <level>
+	Set the minimum level of daemon log messages. Supported levels are
+	_debug_, _info_, _warn_ and _error_. The default is _info_. The _debug_
+	level logs raw IRC traffic and will leak sensitive information such as
+	passwords.
+
+*log-format* <format>
+	Set the format of daemon log messages: _text_ (key=value pairs, the
+	default) or _json_ (one JSON object per line).
+
+*log-file* <path> [max-size-mib [max-backups]]
+	Write daemon log messages to a file instead of standard error.
+
+	When the file grows larger than _max-size-mib_ MiB (default: 100), it is
+	renamed to _path.1_, existing backups are shifted (_path.1_ to _path.2_,
+	and so on) and a new file is started. At most _max-backups_ (default: 5)
+	rotated files are kept; 0 keeps none.
+
+	The size limits can be changed by reloading the configuration, the path
+	requires a restart.
 
 *file-upload* <driver> [source]
 	Set the database location for uploaded files.
@@ -663,9 +689,22 @@ character.
 	message from the special _BouncerServ_ service. Only admins can broadcast a
 	notice.
 
-*server debug* <true|false>
+*server debug* <on|off> [username [network]]
 	Enable/disable debug logging (this will leak sensitive information).
-	This overrides any value passed to nubbed in _-debug_.
+
+	Without _username_, this changes the global log level and overrides any
+	value passed to nubbed in _-debug_. Turning it off restores the
+	configured _log-level_.
+
+	With _username_, debug messages are logged only for that user, or only
+	for the given network of that user, regardless of the global log level.
+	Multiple targets can be enabled at once. Targets are not persisted across
+	restarts.
+
+	Only admins can use this command.
+
+*server debug status*
+	Show the global log level and the enabled per-user debug targets.
 
 # AUTHORS
 
