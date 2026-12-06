@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sync"
 	"syscall"
 	"time"
 
@@ -17,8 +16,6 @@ import (
 	"github.com/klppl/nubbe/adminapi/httpapi"
 	"github.com/klppl/nubbe/config"
 )
-
-var adminAPIUmaskMu sync.Mutex
 
 // resolveAdminAPIPath validates u and returns the Unix socket path for the
 // unix+adminapi listener. Any non-Unix / TCP scheme is rejected because the
@@ -61,11 +58,7 @@ func openAdminAPIListener(u *url.URL) (net.Listener, string, error) {
 		return nil, "", fmt.Errorf("stat unix socket %q: %w", path, err)
 	}
 
-	adminAPIUmaskMu.Lock()
-	oldMask := syscall.Umask(0o177)
-	ln, err := net.Listen("unix", path)
-	syscall.Umask(oldMask)
-	adminAPIUmaskMu.Unlock()
+	ln, err := listenUnixPrivate(path)
 	if err != nil {
 		return nil, "", err
 	}
