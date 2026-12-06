@@ -185,8 +185,11 @@ type Network struct {
 	ConnectCommands []string
 	CertFP          string
 	SASL            SASL
-	AutoAway        bool
-	Enabled         bool
+	// TLSInsecureSkipVerify disables upstream TLS certificate verification.
+	// Ignored when CertFP is set (pinning takes precedence).
+	TLSInsecureSkipVerify bool
+	AutoAway              bool
+	Enabled               bool
 }
 
 func NewNetwork(addr string) *Network {

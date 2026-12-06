@@ -401,7 +401,8 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	rows, err := db.db.QueryContext(ctx, `
 		SELECT id, name, addr, nick, username, realname, certfp, pass,
 			connect_commands, sasl_mechanism, sasl_plain_username, sasl_plain_password,
-			sasl_external_cert, sasl_external_key, auto_away, enabled
+			sasl_external_cert, sasl_external_key, auto_away, enabled,
+			tls_insecure_skip_verify
 		FROM Network
 		WHERE user = ?`,
 		userID)
@@ -417,7 +418,8 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
 		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
-			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled)
+			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
+			&net.TLSInsecureSkipVerify)
 		if err != nil {
 			return nil, err
 		}
@@ -478,6 +480,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		sql.Named("sasl_external_key", network.SASL.External.PrivKeyBlob),
 		sql.Named("auto_away", network.AutoAway),
 		sql.Named("enabled", network.Enabled),
+		sql.Named("tls_insecure_skip_verify", network.TLSInsecureSkipVerify),
 
 		sql.Named("id", network.ID), // only for UPDATE
 		sql.Named("user", userID),   // only for INSERT
@@ -491,17 +494,20 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 				realname = :realname, certfp = :certfp, pass = :pass, connect_commands = :connect_commands,
 				sasl_mechanism = :sasl_mechanism, sasl_plain_username = :sasl_plain_username, sasl_plain_password = :sasl_plain_password,
 				sasl_external_cert = :sasl_external_cert, sasl_external_key = :sasl_external_key,
-				auto_away = :auto_away, enabled = :enabled
+				auto_away = :auto_away, enabled = :enabled,
+				tls_insecure_skip_verify = :tls_insecure_skip_verify
 			WHERE id = :id`, args...)
 	} else {
 		var res sql.Result
 		res, err = db.db.ExecContext(ctx, `
 			INSERT INTO Network(user, name, addr, nick, username, realname, certfp, pass,
 				connect_commands, sasl_mechanism, sasl_plain_username,
-				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled)
+				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
+				tls_insecure_skip_verify)
 			VALUES (:user, :name, :addr, :nick, :username, :realname, :certfp, :pass,
 				:connect_commands, :sasl_mechanism, :sasl_plain_username,
-				:sasl_plain_password, :sasl_external_cert, :sasl_external_key, :auto_away, :enabled)`,
+				:sasl_plain_password, :sasl_external_cert, :sasl_external_key, :auto_away, :enabled,
+				:tls_insecure_skip_verify)`,
 			args...)
 		if err != nil {
 			return err
