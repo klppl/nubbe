@@ -173,11 +173,11 @@ func (cm channelModes) Format() (modeString string, parameters []string) {
 const stdChannelTypes = "#&+!"
 
 var stdMemberships = []xirc.Membership{
-	{'q', '~'}, // founder
-	{'a', '&'}, // protected
-	{'o', '@'}, // operator
-	{'h', '%'}, // halfop
-	{'v', '+'}, // voice
+	{Mode: 'q', Prefix: '~'}, // founder
+	{Mode: 'a', Prefix: '&'}, // protected
+	{Mode: 'o', Prefix: '@'}, // operator
+	{Mode: 'h', Prefix: '%'}, // halfop
+	{Mode: 'v', Prefix: '+'}, // voice
 }
 
 func formatMemberPrefix(ms xirc.MembershipSet, dc *downstreamConn) string {
