@@ -1863,15 +1863,19 @@ func handleServiceServerDebug(ctx *serviceContext, params []string) error {
 		desc += fmt.Sprintf(", network %q", network)
 	}
 	attrs := []any{"target_user", username, "target_network", network}
+	changed, err := ctx.srv.setDebugTarget(ctx, username, network, enabled)
+	if err != nil {
+		return err
+	}
 	if enabled {
-		if logs.EnableDebug(username, network) {
+		if changed {
 			ctx.srv.Logger.Info("enabling debug logging for target", attrs...)
 			ctx.print("enabled debug logging for " + desc)
 		} else {
 			ctx.print("debug logging already enabled for " + desc)
 		}
 	} else {
-		if logs.DisableDebug(username, network) {
+		if changed {
 			ctx.srv.Logger.Info("disabling debug logging for target", attrs...)
 			ctx.print("disabled debug logging for " + desc)
 		} else {

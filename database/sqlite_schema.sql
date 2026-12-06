@@ -54,6 +54,14 @@ CREATE TABLE Channel (
 
 CREATE INDEX Channel_network_index ON Channel(network);
 
+CREATE TABLE DebugTarget (
+	id INTEGER PRIMARY KEY,
+	user INTEGER NOT NULL,
+	network TEXT NOT NULL DEFAULT '',
+	FOREIGN KEY(user) REFERENCES User(id),
+	UNIQUE(user, network)
+);
+
 CREATE TABLE DeviceCertificate (
 	id INTEGER PRIMARY KEY,
 	user INTEGER NOT NULL,

@@ -110,4 +110,12 @@ var postgresMigrations = []string{
 	`,
 	`ALTER TABLE "DeviceCertificate" ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE "Network" ADD COLUMN tls_insecure_skip_verify BOOLEAN NOT NULL DEFAULT FALSE`,
+	`
+		CREATE TABLE "DebugTarget" (
+			id SERIAL PRIMARY KEY,
+			"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+			network TEXT NOT NULL DEFAULT '',
+			UNIQUE("user", network)
+		);
+	`,
 }

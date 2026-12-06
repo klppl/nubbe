@@ -55,6 +55,10 @@ type Database interface {
 	StoreDeviceCertificate(ctx context.Context, userID int64, cert *DeviceCertificate) error
 	DeleteDeviceCertificate(ctx context.Context, userID int64, fingerprint []byte) error
 
+	ListDebugTargets(ctx context.Context) ([]DebugTarget, error)
+	StoreDebugTarget(ctx context.Context, userID int64, network string) error
+	DeleteDebugTarget(ctx context.Context, userID int64, network string) error
+
 	ListDeliveryReceipts(ctx context.Context, networkID int64) ([]DeliveryReceipt, error)
 	StoreClientDeliveryReceipts(ctx context.Context, networkID int64, client string, receipts []DeliveryReceipt) error
 
@@ -351,4 +355,11 @@ func toNullTime(t time.Time) sql.NullTime {
 		Time:  t,
 		Valid: !t.IsZero(),
 	}
+}
+
+// DebugTarget is a persisted per-user (and optionally per-network) debug
+// logging target. An empty Network means all of the user's networks.
+type DebugTarget struct {
+	Username string
+	Network  string
 }

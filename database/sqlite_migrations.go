@@ -211,4 +211,13 @@ var sqliteMigrations = []string{
 	`,
 	`ALTER TABLE DeviceCertificate ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE Network ADD COLUMN tls_insecure_skip_verify INTEGER NOT NULL DEFAULT 0`,
+	`
+		CREATE TABLE DebugTarget (
+			id INTEGER PRIMARY KEY,
+			user INTEGER NOT NULL,
+			network TEXT NOT NULL DEFAULT '',
+			FOREIGN KEY(user) REFERENCES User(id),
+			UNIQUE(user, network)
+		);
+	`,
 }

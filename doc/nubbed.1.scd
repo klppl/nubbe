@@ -801,8 +801,10 @@ character.
 
 	With _username_, debug messages are logged only for that user, or only
 	for the given network of that user, regardless of the global log level.
-	Multiple targets can be enabled at once. Targets are not persisted across
-	restarts.
+	Multiple targets can be enabled at once. Targets are saved in the
+	database and restored on restart; they are removed when the user is
+	deleted. A network target matches by network name, so it stops matching
+	if the network is renamed.
 
 	Only admins can use this command.
 

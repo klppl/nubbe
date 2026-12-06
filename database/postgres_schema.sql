@@ -54,6 +54,13 @@ CREATE TABLE "Channel" (
 
 CREATE INDEX "Channel_network_index" ON "Channel" (network);
 
+CREATE TABLE "DebugTarget" (
+	id SERIAL PRIMARY KEY,
+	"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+	network TEXT NOT NULL DEFAULT '',
+	UNIQUE("user", network)
+);
+
 CREATE TABLE "DeviceCertificate" (
 	id SERIAL PRIMARY KEY,
 	"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
