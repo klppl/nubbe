@@ -227,8 +227,8 @@ func init() {
 		"network": {
 			children: serviceCommandSet{
 				"create": {
-					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "add a new network",
+					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
 					handle: handleServiceNetworkCreate,
 				},
 				"status": {
@@ -236,8 +236,8 @@ func init() {
 					handle: handleServiceNetworkStatus,
 				},
 				"update": {
-					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "update a network",
+					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
 					handle: handleServiceNetworkUpdate,
 				},
 				"delete": {
@@ -536,7 +536,7 @@ func getNetworkFromArg(ctx *serviceContext, params []string) (*network, []string
 type networkFlagSet struct {
 	*flag.FlagSet
 	Addr, Name, Nick, Username, Pass, Realname, CertFP *string
-	AutoAway, Enabled                                  *bool
+	AutoAway, Enabled, TLSInsecureSkipVerify           *bool
 	IgnoreLimit                                        bool
 	ConnectCommands                                    []string
 }
@@ -552,6 +552,7 @@ func newNetworkFlagSet() *networkFlagSet {
 	fs.Var(stringPtrFlag{&fs.CertFP}, "certfp", "")
 	fs.Var(boolPtrFlag{&fs.AutoAway}, "auto-away", "")
 	fs.Var(boolPtrFlag{&fs.Enabled}, "enabled", "")
+	fs.Var(boolPtrFlag{&fs.TLSInsecureSkipVerify}, "tls-insecure-skip-verify", "")
 	fs.BoolVar(&fs.IgnoreLimit, "ignore-limit", false, "")
 	fs.Var((*stringSliceFlag)(&fs.ConnectCommands), "connect-command", "")
 	return fs
@@ -601,6 +602,9 @@ func (fs *networkFlagSet) update(network *database.Network) error {
 		} else {
 			return fmt.Errorf("the certificate fingerprint must be a SHA256 or SHA512 hash")
 		}
+	}
+	if fs.TLSInsecureSkipVerify != nil {
+		network.TLSInsecureSkipVerify = *fs.TLSInsecureSkipVerify
 	}
 	if fs.AutoAway != nil {
 		network.AutoAway = *fs.AutoAway
@@ -683,6 +687,11 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 
 		if net == ctx.network {
 			statuses = append(statuses, "current")
+		}
+		if transport, err := networkUpstreamTransport(&net.Network); err == nil {
+			if label := transport.statusLabel(); label != "" {
+				statuses = append(statuses, label)
+			}
 		}
 
 		name := net.GetName()
