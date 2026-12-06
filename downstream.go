@@ -405,7 +405,7 @@ type downstreamConn struct {
 func newDownstreamConn(srv *Server, ic ircConn, id uint64) *downstreamConn {
 	srvConfig := srv.Config()
 	remoteAddr := ic.RemoteAddr().String()
-	logger := &prefixLogger{srv.Logger, fmt.Sprintf("downstream %q: ", remoteAddr)}
+	logger := srv.Logger.With("component", "downstream", "remote", remoteAddr)
 	options := connOptions{Logger: logger}
 	cm := xirc.CaseMappingASCII
 	dc := &downstreamConn{
@@ -698,7 +698,7 @@ func (dc *downstreamConn) advanceMessageWithID(ctx context.Context, msg *irc.Mes
 func (dc *downstreamConn) ackMsgID(id string) {
 	netID, entity, err := msgstore.ParseMsgID(id, nil)
 	if err != nil {
-		dc.logger.Printf("failed to ACK message ID %q: %v", id, err)
+		dc.logger.Error("failed to ACK message ID", "id", id, "err", err)
 		return
 	}
 
@@ -720,7 +720,7 @@ func (dc *downstreamConn) sendPing(ctx context.Context, msgID string) {
 
 func (dc *downstreamConn) handlePong(token string) {
 	if !strings.HasPrefix(token, "nubbe-msgid-") {
-		dc.logger.Printf("received unrecognized PONG token %q", token)
+		dc.logger.Warn("received unrecognized PONG token", "token", token)
 		return
 	}
 	msgID := strings.TrimPrefix(token, "nubbe-msgid-")
@@ -882,7 +882,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 		}
 
 		if err != nil {
-			dc.logger.Printf("SASL %v authentication error for nick %q: %v", credentials.mechanism, dc.registration.nick, err)
+			dc.logger.Warn("SASL authentication error", "mechanism", credentials.mechanism, "nick", dc.registration.nick, "err", err)
 			dc.endSASL(ctx, &irc.Message{
 				Command: irc.ERR_SASLFAIL,
 				Params:  []string{dc.nick, authErrorReason(err)},
@@ -954,7 +954,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 			Params:  []string{"METADATA", "INVALID_PARAMS", subcommand, "Unknown command"},
 		}}
 	default:
-		dc.logger.Debugf("unhandled message: %v", msg)
+		dc.logger.Debug("unhandled message", "line", msg.String())
 		return newUnknownCommandError(msg.Command)
 	}
 	return nil
@@ -1591,7 +1591,7 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 
 		username, clientName, networkName := unmarshalUsername(dc.registration.username)
 		if err := plainAuth.AuthPlain(ctx, dc.srv.db, username, password); err != nil {
-			dc.logger.Printf("PASS authentication error for user %q: %v", dc.registration.username, err)
+			dc.logger.Warn("PASS authentication error", "username", dc.registration.username, "err", err)
 			return ircError{&irc.Message{
 				Command: irc.ERR_PASSWDMISMATCH,
 				Params:  []string{dc.nick, authErrorReason(err)},
@@ -1622,7 +1622,7 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 
 	dc.registered = true
 	dc.username = dc.registration.authUsername
-	dc.logger.Printf("registration complete for user %q", dc.username)
+	dc.logger.Info("registration complete", "username", dc.username)
 	return nil
 }
 
@@ -1657,9 +1657,9 @@ func (dc *downstreamConn) loadNetwork(ctx context.Context) error {
 			addr = addr + ":6697"
 		}
 
-		dc.logger.Printf("trying to connect to new network %q", addr)
+		dc.logger.Info("trying to connect to new network", "addr", addr)
 		if err := sanityCheckServer(ctx, addr); err != nil {
-			dc.logger.Printf("failed to connect to %q: %v", addr, err)
+			dc.logger.Warn("failed to connect to new network", "addr", addr, "err", err)
 			return ircError{&irc.Message{
 				Command: irc.ERR_PASSWDMISMATCH,
 				Params:  []string{dc.nick, fmt.Sprintf("Failed to connect to %q", dc.registration.networkName)},
@@ -1686,7 +1686,7 @@ func (dc *downstreamConn) loadNetwork(ctx context.Context) error {
 		record := database.NewNetwork(dc.registration.networkName)
 		record.Nick = nick
 
-		dc.logger.Printf("auto-saving network %q", dc.registration.networkName)
+		dc.logger.Info("auto-saving network", "name", dc.registration.networkName)
 		var err error
 		network, err = dc.user.createNetwork(ctx, record, true)
 		if err != nil {
@@ -1709,7 +1709,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	dc.user = user
 
 	remoteAddr := dc.conn.RemoteAddr().String()
-	dc.logger = &prefixLogger{dc.srv.Logger, fmt.Sprintf("user %q: downstream %q: ", dc.user.Username, remoteAddr)}
+	dc.logger = dc.user.logger.With("component", "downstream", "remote", remoteAddr)
 
 	// TODO: doing this might take some time. We should do it in dc.register
 	// instead, but we'll potentially be adding a new network and this must be
@@ -1860,7 +1860,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 				targetCM := net.casemap(target)
 				lastID, err := dc.user.msgStore.LastMsgID(ctx, &net.Network, targetCM, time.Now())
 				if err != nil {
-					dc.logger.Printf("failed to get last message ID: %v", err)
+					dc.logger.Error("failed to get last message ID", "err", err)
 					return
 				}
 				net.delivered.StoreID(target, dc.clientName, lastID)
@@ -1902,7 +1902,7 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 	}
 	history, err := dc.user.msgStore.LoadLatestID(ctx, msgID, &loadOptions)
 	if err != nil {
-		dc.logger.Printf("failed to send backlog for %q: %v", target, err)
+		dc.logger.Error("failed to send backlog", "target", target, "err", err)
 		return
 	}
 
@@ -2050,7 +2050,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			})
 		}
 		if err != nil {
-			dc.logger.Printf("failed to update nick: %v", err)
+			dc.logger.Error("failed to update nick", "err", err)
 			return ircError{&irc.Message{
 				Command: xirc.ERR_UNKNOWNERROR,
 				Params:  []string{dc.nick, "NICK", "Failed to update nick"},
@@ -2119,7 +2119,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		if err != nil {
-			dc.logger.Printf("failed to update realname: %v", err)
+			dc.logger.Error("failed to update realname", "err", err)
 			return ircError{&irc.Message{
 				Command: "FAIL",
 				Params:  []string{"SETNAME", "CANNOT_CHANGE_REALNAME", "Failed to update realname"},
@@ -2209,7 +2209,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				uc.network.channels.Set(ch.Name, ch)
 			}
 			if err := dc.srv.db.StoreChannel(ctx, uc.network.ID, ch); err != nil {
-				dc.logger.Printf("failed to create or update channel %q: %v", name, err)
+				dc.logger.Error("failed to create or update channel", "channel", name, "err", err)
 			}
 		}
 	case "PART":
@@ -2249,7 +2249,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 					uc.network.channels.Set(ch.Name, ch)
 				}
 				if err := dc.srv.db.StoreChannel(ctx, uc.network.ID, ch); err != nil {
-					dc.logger.Printf("failed to create or update channel %q: %v", name, err)
+					dc.logger.Error("failed to create or update channel", "channel", name, "err", err)
 				}
 			} else {
 				params := []string{name}
@@ -2262,7 +2262,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				})
 
 				if err := uc.network.deleteChannel(ctx, name); err != nil {
-					dc.logger.Printf("failed to delete channel %q: %v", name, err)
+					dc.logger.Error("failed to delete channel", "channel", name, "err", err)
 				}
 
 				uc.network.pushTargetsMutex.Lock()
@@ -2667,7 +2667,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 					}}
 				}
 
-				dc.logger.Printf("broadcasting bouncer-wide %v: %v", msg.Command, text)
+				dc.logger.Info("broadcasting bouncer-wide message", "command", msg.Command, "text", text)
 
 				broadcastTags := tags.Copy()
 				broadcastTags["time"] = dc.user.FormatServerTime(time.Now())
@@ -2815,7 +2815,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				}}
 			}
 
-			uc.logger.Printf("starting post-registration SASL PLAIN authentication with username %q", credentials.plain.Username)
+			uc.logger.Info("starting post-registration SASL PLAIN authentication", "username", credentials.plain.Username)
 			uc.saslClient = sasl.NewPlainClient("", credentials.plain.Username, credentials.plain.Password)
 			uc.enqueueCommand(ctx, dc, &irc.Message{
 				Command: "AUTHENTICATE",
@@ -2831,7 +2831,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				record.SASL.Mechanism = ""
 				_, err := dc.user.updateNetwork(ctx, &record, false)
 				if err != nil {
-					dc.logger.Printf("failed to clear SASL credentials")
+					dc.logger.Error("failed to clear SASL credentials")
 					dc.endSASL(ctx, &irc.Message{
 						Command: irc.ERR_SASLFAIL,
 						Params:  []string{dc.nick, "Internal server error"},
@@ -2861,7 +2861,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}}
 		}
 
-		uc.logger.Printf("starting %v with account name %v", msg.Command, msg.Params[0])
+		uc.logger.Info("starting account registration", "command", msg.Command, "account", msg.Params[0])
 		uc.enqueueCommand(ctx, dc, msg)
 	case "AWAY":
 		if len(msg.Params) > 0 {
@@ -3004,7 +3004,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			var err error
 			mt, err = dc.srv.db.GetMessageTarget(ctx, dc.network.ID, targetCM)
 			if err != nil {
-				dc.logger.Printf("failed to get the message target for %q: %v", target, err)
+				dc.logger.Error("failed to get the message target", "target", target, "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"METADATA", "INTERNAL_ERROR", target, "Internal error"},
@@ -3078,7 +3078,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 			if mt != nil {
 				if err := dc.srv.db.StoreMessageTarget(ctx, dc.network.ID, mt); err != nil {
-					dc.logger.Printf("failed to store the message target for %q: %v", target, err)
+					dc.logger.Error("failed to store the message target", "target", target, "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",
 						Params:  []string{"METADATA", "INTERNAL_ERROR", target, "Internal error"},
@@ -3234,7 +3234,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		case "TARGETS":
 			targets, err := store.ListTargets(ctx, &network.Network, bounds[0], bounds[1], limit, eventPlayback)
 			if err != nil {
-				dc.logger.Printf("failed fetching targets for chathistory: %v", err)
+				dc.logger.Error("failed fetching targets for chathistory", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"CHATHISTORY", "MESSAGE_ERROR", subcommand, "Failed to retrieve targets"},
@@ -3258,7 +3258,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			return nil
 		}
 		if err != nil {
-			dc.logger.Printf("failed fetching %q messages for chathistory: %v", target, err)
+			dc.logger.Error("failed fetching messages for chathistory", "target", target, "err", err)
 			return newChatHistoryError(subcommand, target)
 		}
 
@@ -3302,7 +3302,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		r, err := dc.srv.db.GetReadReceipt(ctx, network.ID, targetCM)
 		if err != nil {
-			dc.logger.Printf("failed to get the read receipt for %q: %v", target, err)
+			dc.logger.Error("failed to get the read receipt", "target", target, "err", err)
 			return ircError{&irc.Message{
 				Command: "FAIL",
 				Params:  []string{msg.Command, "INTERNAL_ERROR", target, "Internal error"},
@@ -3338,7 +3338,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			if r.Timestamp.Before(timestamp) {
 				r.Timestamp = timestamp
 				if err := dc.srv.db.StoreReadReceipt(ctx, network.ID, r); err != nil {
-					dc.logger.Printf("failed to store receipt for %q: %v", target, err)
+					dc.logger.Error("failed to store receipt", "target", target, "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",
 						Params:  []string{msg.Command, "INTERNAL_ERROR", target, "Internal error"},
@@ -3450,7 +3450,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		messages, err := store.Search(ctx, &network.Network, &opts)
 		if err != nil {
-			dc.logger.Printf("failed fetching messages for search: %v", err)
+			dc.logger.Error("failed fetching messages for search", "err", err)
 			return ircError{&irc.Message{
 				Command: "FAIL",
 				Params:  []string{"SEARCH", "INTERNAL_ERROR", "Messages could not be retrieved"},
@@ -3515,7 +3515,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 			cert.MarkUsed(dc.conn.RemoteAddr())
 			if err := dc.srv.db.StoreDeviceCertificate(ctx, dc.user.ID, &cert); err != nil && err != database.ErrDuplicateDeviceCertificate {
-				dc.logger.Printf("failed creating device certificate: %v", err)
+				dc.logger.Error("failed creating device certificate", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"CLIENTCERT", "INTERNAL_ERROR", "CREATE", "Could not create device certificate"},
@@ -3551,7 +3551,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 
 			if err := dc.srv.db.DeleteDeviceCertificate(ctx, dc.user.ID, h); err != nil {
-				dc.logger.Printf("failed deleting device certificate: %v", err)
+				dc.logger.Error("failed deleting device certificate", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"CLIENTCERT", "INTERNAL_ERROR", "DELETE", "Could not delete device certificate"},
@@ -3735,7 +3735,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			subs, err := dc.listWebPushSubscriptions(ctx)
 			if err != nil {
-				dc.logger.Printf("failed to fetch Web push subscription: %v", err)
+				dc.logger.Error("failed to fetch Web push subscription", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
@@ -3766,7 +3766,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			// Send a test Web Push message, to make sure the endpoint is valid
 			if updateSub {
 				if err := sanityCheckWebPushEndpoint(newSub.Endpoint); err != nil {
-					dc.logger.Printf("failed to sanity check Web push endpoint %q: %v", newSub.Endpoint, err)
+					dc.logger.Warn("failed to sanity check Web push endpoint", "endpoint", newSub.Endpoint, "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",
 						Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint"},
@@ -3784,7 +3784,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 					Params:  []string{"WEBPUSH", "REGISTERED", "Push notifications enabled"},
 				})
 				if err != nil {
-					dc.logger.Printf("failed to send Web push notification to endpoint %q: %v", newSub.Endpoint, err)
+					dc.logger.Warn("failed to send Web push notification", "endpoint", newSub.Endpoint, "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",
 						Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint"},
@@ -3792,7 +3792,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				}
 
 				if err := dc.user.srv.db.StoreWebPushSubscription(ctx, dc.user.ID, networkID, &newSub); err != nil {
-					dc.logger.Printf("failed to store Web push subscription: %v", err)
+					dc.logger.Error("failed to store Web push subscription", "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",
 						Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
@@ -3812,7 +3812,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			subs, err := dc.listWebPushSubscriptions(ctx)
 			if err != nil {
-				dc.logger.Printf("failed to fetch Web push subscription: %v", err)
+				dc.logger.Error("failed to fetch Web push subscription", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
@@ -3829,7 +3829,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 
 			if err := dc.srv.db.DeleteWebPushSubscription(ctx, oldSub.ID); err != nil {
-				dc.logger.Printf("failed to delete Web push subscription: %v", err)
+				dc.logger.Error("failed to delete Web push subscription", "err", err)
 				return ircError{&irc.Message{
 					Command: "FAIL",
 					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
@@ -3847,7 +3847,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}}
 		}
 	default:
-		dc.logger.Debugf("unhandled message: %v", msg)
+		dc.logger.Debug("unhandled message", "line", msg.String())
 
 		if dc.network == nil {
 			return newUnknownCommandError(msg.Command)
@@ -3903,7 +3903,7 @@ func (dc *downstreamConn) handleMetadataSub(ctx context.Context, msg *irc.Messag
 				if net := dc.network; net != nil {
 					messageTargets, err := dc.srv.db.ListMessageTargets(ctx, dc.network.ID)
 					if err != nil {
-						dc.logger.Printf("failed to list message targets for METADATA SUB: %v", err)
+						dc.logger.Error("failed to list message targets for METADATA SUB", "err", err)
 						return true, ircError{&irc.Message{
 							Command: "FAIL",
 							Params:  []string{"METADATA", "INTERNAL_ERROR", "*", "Internal error"},
@@ -4140,7 +4140,7 @@ func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel
 		channelCM := ch.conn.network.casemap(ch.Name)
 		r, err := dc.srv.db.GetReadReceipt(ctx, ch.conn.network.ID, channelCM)
 		if err != nil {
-			dc.logger.Printf("failed to get the read receipt for %q: %v", ch.Name, err)
+			dc.logger.Error("failed to get the read receipt", "target", ch.Name, "err", err)
 		} else {
 			timestampStr := "*"
 			if r != nil {

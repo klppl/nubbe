@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -220,7 +221,7 @@ func (wa websocketAddr) String() string {
 }
 
 type connOptions struct {
-	Logger         Logger
+	Logger         *slog.Logger
 	RateLimitDelay time.Duration
 	RateLimitBurst int
 }
@@ -228,7 +229,7 @@ type connOptions struct {
 type conn struct {
 	conn   ircConn
 	srv    *Server
-	logger Logger
+	logger *slog.Logger
 
 	closed     atomic.Bool
 	outgoingCh chan<- *irc.Message
@@ -268,22 +269,24 @@ func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
 				}
 			}
 
-			c.logger.Debugf("sent: %v", msg)
+			if c.logger.Enabled(ctx, slog.LevelDebug) {
+				c.logger.Debug("irc traffic", "dir", "out", "line", msg.String())
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if err := c.conn.WriteMessage(msg); err != nil {
-				c.logger.Printf("failed to write message: %v", err)
+				c.logger.Warn("failed to write message", "err", err)
 				break
 			}
 		}
 
 		if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			c.logger.Printf("failed to close connection: %v", err)
+			c.logger.Warn("failed to close connection", "err", err)
 		} else {
-			c.logger.Debugf("connection closed")
+			c.logger.Debug("connection closed")
 		}
 	}()
 
-	c.logger.Debugf("new connection")
+	c.logger.Debug("new connection")
 	return c
 }
 
@@ -314,7 +317,9 @@ func (c *conn) ReadMessage() (*irc.Message, error) {
 		return nil, err
 	}
 
-	c.logger.Debugf("received: %v", msg)
+	if c.logger.Enabled(context.Background(), slog.LevelDebug) {
+		c.logger.Debug("irc traffic", "dir", "in", "line", msg.String())
+	}
 	return msg, nil
 }
 
@@ -334,7 +339,7 @@ func (c *conn) SendMessage(ctx context.Context, msg *irc.Message) {
 	case <-c.closedCh:
 		// Ignore
 	case <-ctx.Done():
-		c.logger.Printf("failed to send message: %v", ctx.Err())
+		c.logger.Warn("failed to send message", "err", ctx.Err())
 	}
 }
 
@@ -350,10 +355,10 @@ func (c *conn) Shutdown(ctx context.Context) {
 	case <-c.closedCh:
 		// Ignore
 	case <-ctx.Done():
-		c.logger.Printf("failed to shutdown connection: %v", ctx.Err())
+		c.logger.Warn("failed to shutdown connection", "err", ctx.Err())
 		// Forcibly close the connection
 		if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			c.logger.Printf("failed to close connection: %v", err)
+			c.logger.Warn("failed to close connection", "err", err)
 		}
 	}
 }

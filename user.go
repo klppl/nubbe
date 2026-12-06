@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"sort"
@@ -149,7 +150,7 @@ func (ds deliveredStore) ForEachClient(f func(clientName string)) {
 type network struct {
 	database.Network
 	user    *user
-	logger  Logger
+	logger  *slog.Logger
 	stopped chan struct{}
 
 	conn      *upstreamConn
@@ -163,7 +164,7 @@ type network struct {
 }
 
 func newNetwork(user *user, record *database.Network, channels []database.Channel) *network {
-	logger := &prefixLogger{user.logger, fmt.Sprintf("network %q: ", record.GetName())}
+	logger := user.logger.With("network", record.GetName())
 
 	// Initialize maps with the most strict case-mapping to avoid collisions:
 	// we don't know which case-mapping will be used by the upstream server yet
@@ -257,7 +258,7 @@ func (net *network) runConn(ctx context.Context) error {
 	for _, command := range uc.network.ConnectCommands {
 		m, err := irc.ParseMessage(command)
 		if err != nil {
-			uc.logger.Printf("failed to parse connect command %q: %v", command, err)
+			uc.logger.Warn("failed to parse connect command", "command", command, "err", err)
 		} else {
 			uc.SendMessage(ctx, m)
 		}
@@ -271,14 +272,14 @@ func (net *network) runConn(ctx context.Context) error {
 	var delay bool
 
 	if len(uc.network.ConnectCommands) > 0 {
-		uc.logger.Debugf("sent %d connect command(s)", len(uc.network.ConnectCommands))
+		uc.logger.Debug("sent connect commands", "count", len(uc.network.ConnectCommands))
 		// Connect commands usually send a message to NickServ or similar, which
 		// asynchronously informs the IRC server that the user is logged in.
 		delay = true
 	}
 
 	if uc.network.SASL.Mechanism == "EXTERNAL" && !uc.supportsSASL("EXTERNAL") {
-		uc.logger.Debugf("client certificate configured but the upstream doesn't advertise SASL EXTERNAL, delaying joining channels")
+		uc.logger.Debug("client certificate configured but the upstream doesn't advertise SASL EXTERNAL, delaying joining channels")
 		delay = true
 	}
 
@@ -333,7 +334,7 @@ func (net *network) run() {
 
 		delay := backoff.Next() - time.Now().Sub(lastTry)
 		if delay > 0 {
-			net.logger.Printf("waiting %v before trying to reconnect to %q", delay.Truncate(time.Second), net.Addr)
+			net.logger.Info("waiting before trying to reconnect", "delay", delay.Truncate(time.Second), "addr", net.Addr)
 			time.Sleep(delay)
 		}
 		lastTry = time.Now()
@@ -347,7 +348,7 @@ func (net *network) run() {
 				temp = regErr.Temporary()
 			}
 
-			net.logger.Printf("connection error to %q: %v", net.Addr, text)
+			net.logger.Warn("connection error", "addr", net.Addr, "err", text)
 			net.user.events <- eventUpstreamConnectionError{net, fmt.Errorf("connection error: %v", err)}
 			net.user.srv.metrics.upstreamConnectErrorsTotal.Inc()
 
@@ -371,7 +372,7 @@ func (net *network) detach(ctx context.Context, ch *database.Channel) {
 		return
 	}
 
-	net.logger.Printf("detaching channel %q", ch.Name)
+	net.logger.Info("detaching channel", "channel", ch.Name)
 
 	ch.Detached = true
 
@@ -379,7 +380,7 @@ func (net *network) detach(ctx context.Context, ch *database.Channel) {
 		nameCM := net.casemap(ch.Name)
 		lastID, err := net.user.msgStore.LastMsgID(ctx, &net.Network, nameCM, time.Now())
 		if err != nil {
-			net.logger.Printf("failed to get last message ID for channel %q: %v", ch.Name, err)
+			net.logger.Error("failed to get last message ID", "channel", ch.Name, "err", err)
 		}
 		ch.DetachedInternalMsgID = lastID
 	}
@@ -405,7 +406,7 @@ func (net *network) attach(ctx context.Context, ch *database.Channel) {
 		return
 	}
 
-	net.logger.Printf("attaching channel %q", ch.Name)
+	net.logger.Info("attaching channel", "channel", ch.Name)
 
 	detachedMsgID := ch.DetachedInternalMsgID
 	ch.Detached = false
@@ -492,7 +493,7 @@ func (net *network) storeClientDeliveryReceipts(ctx context.Context, clientName 
 	})
 
 	if err := net.user.srv.db.StoreClientDeliveryReceipts(ctx, net.ID, clientName, receipts); err != nil {
-		net.logger.Printf("failed to store delivery receipts for client %q: %v", clientName, err)
+		net.logger.Error("failed to store delivery receipts", "client", clientName, "err", err)
 	}
 }
 
@@ -524,12 +525,12 @@ func (net *network) autoSaveSASLPlain(ctx context.Context, username, password st
 		return
 	}
 
-	net.logger.Printf("auto-saving SASL PLAIN credentials with username %q", username)
+	net.logger.Info("auto-saving SASL PLAIN credentials", "username", username)
 	net.SASL.Mechanism = "PLAIN"
 	net.SASL.Plain.Username = username
 	net.SASL.Plain.Password = password
 	if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &net.Network); err != nil {
-		net.logger.Printf("failed to save SASL PLAIN credentials: %v", err)
+		net.logger.Error("failed to save SASL PLAIN credentials", "err", err)
 	}
 }
 
@@ -543,7 +544,7 @@ func (net *network) broadcastWebPush(msg *irc.Message) {
 
 	subs, err := net.user.srv.db.ListWebPushSubscriptions(ctx, net.user.ID, net.ID)
 	if err != nil {
-		net.logger.Printf("failed to list Web push subscriptions: %v", err)
+		net.logger.Error("failed to list Web push subscriptions", "err", err)
 		return
 	}
 
@@ -557,18 +558,18 @@ func (net *network) broadcastWebPush(msg *irc.Message) {
 		}, sub.Keys.VAPID, msg)
 		if err == errWebPushSubscriptionExpired {
 			if err := net.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
-				net.logger.Printf("failed to delete expired Web Push subscription %q: %v", sub.Endpoint, err)
+				net.logger.Error("failed to delete expired Web Push subscription", "endpoint", sub.Endpoint, "err", err)
 			} else {
-				net.logger.Debugf("deleted expired Web Push subscription %q", sub.Endpoint)
+				net.logger.Debug("deleted expired Web Push subscription", "endpoint", sub.Endpoint)
 			}
 		} else if err != nil {
-			net.logger.Printf("failed to send Web push notification to endpoint %q: %v", sub.Endpoint, err)
+			net.logger.Warn("failed to send Web push notification", "endpoint", sub.Endpoint, "err", err)
 			// If it failed for any reason and is old, delete it
 			if time.Since(sub.UpdatedAt) > webpushPruneSubscriptionDelay {
 				if err := net.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
-					net.logger.Printf("failed to delete pruned Web Push subscription %q: %v", sub.Endpoint, err)
+					net.logger.Error("failed to delete pruned Web Push subscription", "endpoint", sub.Endpoint, "err", err)
 				} else {
-					net.logger.Printf("deleted pruned Web Push subscription %q", sub.Endpoint)
+					net.logger.Info("deleted pruned Web Push subscription", "endpoint", sub.Endpoint)
 				}
 			}
 		}
@@ -578,7 +579,7 @@ func (net *network) broadcastWebPush(msg *irc.Message) {
 type user struct {
 	database.User
 	srv    *Server
-	logger Logger
+	logger *slog.Logger
 
 	events chan event
 	done   chan struct{}
@@ -591,7 +592,7 @@ type user struct {
 }
 
 func newUser(srv *Server, record *database.User) *user {
-	logger := &prefixLogger{srv.Logger, fmt.Sprintf("user %q: ", record.Username)}
+	logger := srv.Logger.With("user", record.Username)
 
 	var msgStore msgstore.Store
 	switch srv.Config().MsgStore.Driver {
@@ -647,7 +648,7 @@ func (u *user) run() {
 	defer func() {
 		if u.msgStore != nil {
 			if err := u.msgStore.Close(); err != nil {
-				u.logger.Printf("failed to close message store for user %q: %v", u.Username, err)
+				u.logger.Error("failed to close message store", "err", err)
 			}
 		}
 		close(u.done)
@@ -661,7 +662,7 @@ func (u *user) run() {
 
 	networks, err := u.srv.db.ListNetworks(ctx, u.ID)
 	if err != nil {
-		u.logger.Printf("failed to list networks for user %q: %v", u.Username, err)
+		u.logger.Error("failed to list networks", "err", err)
 		return
 	}
 
@@ -673,7 +674,7 @@ func (u *user) run() {
 		record := record
 		channels, err := u.srv.db.ListChannels(ctx, record.ID)
 		if err != nil {
-			u.logger.Printf("failed to list channels for user %q, network %q: %v", u.Username, record.GetName(), err)
+			u.logger.Error("failed to list channels", "network", record.GetName(), "err", err)
 			continue
 		}
 
@@ -683,7 +684,7 @@ func (u *user) run() {
 		if u.hasPersistentMsgStore() {
 			receipts, err := u.srv.db.ListDeliveryReceipts(ctx, record.ID)
 			if err != nil {
-				u.logger.Printf("failed to load delivery receipts for user %q, network %q: %v", u.Username, network.GetName(), err)
+				u.logger.Error("failed to load delivery receipts", "network", network.GetName(), "err", err)
 				return
 			}
 
@@ -759,11 +760,11 @@ func (u *user) run() {
 		case eventUpstreamMessage:
 			msg, uc := e.msg, e.uc
 			if uc.isClosed() {
-				uc.logger.Printf("ignoring message on closed connection: %v", msg)
+				uc.logger.Debug("ignoring message on closed connection", "line", msg.String())
 				break
 			}
 			if err := uc.handleMessage(ctx, msg); err != nil {
-				uc.logger.Printf("failed to handle message %q: %v", msg, err)
+				uc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
 			}
 		case eventChannelDetach:
 			uc, name := e.uc, e.name
@@ -773,7 +774,7 @@ func (u *user) run() {
 			}
 			uc.network.detach(ctx, c)
 			if err := uc.srv.db.StoreChannel(ctx, uc.network.ID, c); err != nil {
-				u.logger.Printf("failed to store updated detached channel %q: %v", c.Name, err)
+				u.logger.Error("failed to store updated detached channel", "channel", c.Name, "err", err)
 			}
 		case eventDownstreamConnected:
 			dc := e.dc
@@ -788,7 +789,7 @@ func (u *user) run() {
 					return nil
 				})
 				if err != nil {
-					dc.logger.Printf("failed to enable user after successful authentication: %v", err)
+					dc.logger.Error("failed to enable user after successful authentication", "err", err)
 				}
 			}
 
@@ -812,7 +813,7 @@ func (u *user) run() {
 						Params:  []string{"Internal server error"},
 					})
 				}
-				dc.logger.Printf("failed to handle new registered connection: %v", err)
+				dc.logger.Warn("failed to handle new registered connection", "err", err)
 				// TODO: close dc after the error message is sent
 				break
 			}
@@ -858,11 +859,11 @@ func (u *user) run() {
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc
 			if dc.isClosed() {
-				dc.logger.Printf("ignoring message on closed connection: %v", msg)
+				dc.logger.Debug("ignoring message on closed connection", "line", msg.String())
 				break
 			}
 			if err := dc.handleMessage(ctx, msg); err != nil {
-				dc.logger.Printf("failed to handle message %q: %v", msg, err)
+				dc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
 				dc.Close()
 			}
 		case eventBroadcast:
@@ -1205,7 +1206,7 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 	renameNetMsgStore, ok := u.msgStore.(msgstore.RenameNetworkStore)
 	if ok && updatedNetwork.GetName() != network.GetName() {
 		if err := renameNetMsgStore.RenameNetwork(&network.Network, &updatedNetwork.Network); err != nil {
-			network.logger.Printf("failed to update message store network name to %q: %v", updatedNetwork.GetName(), err)
+			network.logger.Error("failed to update message store network name", "new_name", updatedNetwork.GetName(), "err", err)
 		}
 	}
 
@@ -1392,6 +1393,6 @@ func (u *user) bumpDownstreamInteractionTime(ctx context.Context) {
 		return nil
 	})
 	if err != nil {
-		u.logger.Printf("failed to bump downstream interaction time: %v", err)
+		u.logger.Error("failed to bump downstream interaction time", "err", err)
 	}
 }

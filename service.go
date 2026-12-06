@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io/ioutil"
+	"log/slog"
 	"net"
 	"sort"
 	"strconv"
@@ -156,13 +157,13 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 		}
 		// Pretend the command does not exist if it has neither children nor handler.
 		// This is obviously a bug but it is better to not die anyway.
-		var logger Logger
+		var logger *slog.Logger
 		if ctx.user != nil {
 			logger = ctx.user.logger
 		} else {
 			logger = ctx.srv.Logger
 		}
-		logger.Printf("command without handler and subcommands invoked: %v", words[0])
+		logger.Error("command without handler and subcommands invoked", "command", words[0])
 		return fmt.Errorf("command %q not found", words[0])
 	}
 
@@ -1738,13 +1739,13 @@ func handleServiceServerNotice(ctx *serviceContext, params []string) error {
 	}
 	text := params[0]
 
-	var logger Logger
+	var logger *slog.Logger
 	if ctx.user != nil {
 		logger = ctx.user.logger
 	} else {
 		logger = ctx.srv.Logger
 	}
-	logger.Printf("broadcasting bouncer-wide NOTICE: %v", text)
+	logger.Info("broadcasting bouncer-wide NOTICE", "text", text)
 
 	broadcastMsg := &irc.Message{
 		Prefix:  servicePrefix,
@@ -1764,7 +1765,7 @@ func handleServiceServerNotice(ctx *serviceContext, params []string) error {
 		}
 	})
 
-	logger.Printf("broadcast bouncer-wide NOTICE to %v/%v downstreams", sent, total)
+	logger.Info("broadcast bouncer-wide NOTICE", "sent", sent, "total", total)
 	ctx.print(fmt.Sprintf("sent to %v/%v downstream connections", sent, total))
 
 	return err
@@ -1780,12 +1781,15 @@ func handleServiceServerDebug(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	previous := ctx.srv.Logger.debug.Swap(enabled)
+	if ctx.srv.Logging == nil {
+		return fmt.Errorf("runtime log configuration is not available")
+	}
+	previous := ctx.srv.Logging.SetDebug(enabled)
 	if previous != enabled {
 		if enabled {
-			ctx.srv.Logger.Printf("enabling debug logging")
+			ctx.srv.Logger.Info("enabling debug logging")
 		} else {
-			ctx.srv.Logger.Printf("disabling debug logging")
+			ctx.srv.Logger.Info("disabling debug logging")
 		}
 	}
 	return nil
