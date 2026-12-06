@@ -1,6 +1,7 @@
 package nubbe
 
 import (
+	"context"
 	"crypto"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -203,4 +204,33 @@ func upstreamTLSConfig(record *database.Network, host string) (*tls.Config, erro
 	}
 
 	return tlsConfig, nil
+}
+
+// warnInsecureNetworks logs a warning for each saved network using an
+// insecure upstream transport. It is meant to be called once at startup.
+func (s *Server) warnInsecureNetworks(ctx context.Context, users []database.User) {
+	policy := s.Config().UpstreamInsecure
+	for i := range users {
+		u := &users[i]
+		networks, err := s.db.ListNetworks(ctx, u.ID)
+		if err != nil {
+			s.Logger.Warn("failed to list networks", "user", u.Username, "err", err)
+			continue
+		}
+		for j := range networks {
+			record := &networks[j]
+			transport, err := networkUpstreamTransport(record)
+			if err != nil || !transport.insecure() {
+				continue
+			}
+			s.Logger.Warn("network uses an insecure upstream connection",
+				"user", u.Username,
+				"network", record.GetName(),
+				"addr", record.Addr,
+				"transport", string(transport),
+				"enabled", u.Enabled && record.Enabled,
+				"allowed_by_policy", policy.Allows(u.Admin),
+				"policy", policy)
+		}
+	}
 }
