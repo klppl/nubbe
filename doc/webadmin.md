@@ -1,0 +1,87 @@
+# Nubbe web admin
+
+Nubbe includes a self-contained, server-rendered web administration interface
+implemented in package `github.com/klppl/nubbe/webadmin` on top of the
+transport-neutral `github.com/klppl/nubbe/adminapi` contract.
+
+## What it provides
+
+- **Dashboard (`/`)**: displays daemon identity, version, uptime, and live
+  per-user / per-network upstream connection state. The status table polls
+  `/fragments/status` every 5 seconds using vendored htmx 2.0.4 (no external
+  CDN or JavaScript build step).
+- **User management (`/users`)** *(admins only)*: list, create, edit, and
+  delete Nubbe user accounts, including nick, realname, password, admin flag,
+  enabled state, and per-user `MaxNetworks` limit (`-1` for server default).
+- **Self-service account editing (`/users/{username}/edit`)**: non-admin users
+  can update their own nick, realname, and password without access to admin,
+  enabled, or `MaxNetworks` fields.
+- **Network management (`/users/{username}/networks`)**: list, create, edit,
+  and delete upstream IRC networks (address, identity, server password,
+  per-line connect commands, CertFP, auto-away, enabled state, and an
+  explicitly warned `TLSInsecureSkipVerify` toggle).
+- **Daemon logs (`/logs`)** *(admins only)*: view recent structured logs with
+  minimum level filtering (`DEBUG`, `INFO`, `WARN`, `ERROR`) and htmx refresh.
+
+## Security model
+
+- **Disabled by default**: the web admin interface is only exposed when an
+  explicit admin listener is configured (see *Planned configuration* below).
+- **Sessions**: backed by an in-memory store keyed by 32-byte `crypto/rand`
+  tokens with configurable TTL (default `12h`). Session cookies are set with
+  `HttpOnly`, `SameSite=Strict`, `Path=<BasePath>`, and `Secure` when
+  `Options.SecureCookies` is enabled (required on TLS listeners). Session IDs
+  are rotated on login and destroyed server-side on logout. Every authenticated
+  request re-fetches the user from `adminapi.Service` so disabled, demoted, or
+  deleted accounts lose access immediately.
+- **CSRF and cross-origin protection**:
+  - Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) requires a
+    valid CSRF token matched in constant time via hidden `csrf_token` form
+    field or `X-CSRF-Token` header (`hx-headers` on `<body>` supplies it
+    automatically for htmx requests). Missing or mismatched tokens return
+    `403 Forbidden`.
+  - Requests carrying an `Origin` header whose host does not match the request
+    `Host` (including `Origin: null`) are rejected with `403 Forbidden`.
+- **Login rate limiting**: failed login attempts are rate-limited per remote
+  IP and per username (10 attempts per 5 minutes each), returning
+  `429 Too Many Requests` before invoking password verification.
+- **Authorization**: enforced server-side on every route. Admins may manage
+  all users, networks, and daemon logs; non-admins can only view and edit
+  their own user profile (non-privileged fields) and their own networks, and
+  only see their own status on the dashboard.
+- **Defense-in-depth headers**: all responses include
+  `Content-Security-Policy: default-src 'self'`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, and `Referrer-Policy: same-origin`.
+  Templates rely solely on `html/template` auto-escaping with no inline
+  `<script>` tags or inline styles (`htmx.config.includeIndicatorStyles=false`).
+  Saved network passwords are never echoed back into edit forms.
+
+## Planned configuration
+
+Core wiring will expose the web admin through `listen` directives in `nubbed`:
+
+```scfg
+# Plaintext HTTP is only allowed on loopback addresses:
+listen http+admin://localhost:8080
+
+# TLS listener reusing the server's configured TLS certificate:
+listen https+admin://0.0.0.0:8443
+```
+
+Unless an `http+admin://` or `https+admin://` listener is configured, the web
+admin UI is completely disabled. Plaintext `http+admin://` listeners will be
+restricted to loopback addresses so credentials and session cookies are not
+sent unencrypted over the network; remote exposure should use `https+admin://`
+(which enables `SecureCookies: true`) or a TLS-terminating reverse proxy in
+front of a loopback listener.
+
+## Local dev preview
+
+You can preview the UI against an in-memory backend without running `nubbed`:
+
+```sh
+go run ./webadmin/cmd/webadmin-preview -password <admin-password>
+```
+
+By default it listens on `127.0.0.1:8099` with an `admin` account and sample
+users, networks, and log entries.
