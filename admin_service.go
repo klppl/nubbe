@@ -896,7 +896,14 @@ func validateAdminUsername(username string) error {
 }
 
 // nubbeVersion returns the module version from the build info, or "dev".
+// Version is the release version. Builds without VCS information (e.g.
+// container images) set it with -ldflags "-X github.com/klppl/nubbe.Version=…".
+var Version string
+
 func nubbeVersion() string {
+	if Version != "" {
+		return Version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if v := info.Main.Version; v != "" && v != "(devel)" {
 			return v

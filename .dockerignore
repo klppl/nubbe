@@ -1,0 +1,7 @@
+.git
+.github
+*.db
+/nubbed
+/nubbectl
+/nubbedb
+doc/*.1
