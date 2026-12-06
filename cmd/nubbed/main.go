@@ -274,11 +274,12 @@ func main() {
 			addr := withDefaultPort(u.Host, "6697")
 			listenAndServeIRC(srv, listen, "tcp", addr, tlsCfg)
 		case "irc":
-			if u.Hostname() != "localhost" {
-				fatal("Plain-text IRC listening host must be localhost unless marked as insecure")
+			if !isLoopbackHost(u.Hostname()) {
+				fatal("Plain-text IRC listening host must be loopback (localhost, 127.0.0.0/8 or ::1) unless marked as insecure", "listen", listen)
 			}
 			fallthrough
 		case "irc+insecure":
+			warnPlaintextListener(listen, u.Hostname())
 			addr := withDefaultPort(u.Host, "6667")
 			listenAndServeIRC(srv, listen, "tcp", addr, nil)
 		case "unix":
@@ -305,11 +306,12 @@ func main() {
 			httpSrv := listenAndServeHTTP(srv, listen, "tcp", addr, tlsCfg)
 			httpServers = append(httpServers, httpSrv)
 		case "ws":
-			if u.Hostname() != "localhost" {
-				fatal("Plain-text WebSocket listening host must be localhost unless marked as insecure")
+			if !isLoopbackHost(u.Hostname()) {
+				fatal("Plain-text WebSocket listening host must be loopback (localhost, 127.0.0.0/8 or ::1) unless marked as insecure", "listen", listen)
 			}
 			fallthrough
 		case "ws+insecure":
+			warnPlaintextListener(listen, u.Hostname())
 			addr := withDefaultPort(u.Host, "http")
 			httpSrv := listenAndServeHTTP(srv, listen, "tcp", addr, nil)
 			httpServers = append(httpServers, httpSrv)
@@ -331,12 +333,13 @@ func main() {
 			hostname, _, err := net.SplitHostPort(u.Host)
 			if err != nil {
 				fatal("invalid host in URI", "listen", listen, "err", err)
-			} else if hostname != "localhost" {
-				fatal("Prometheus listening host must be localhost unless marked as insecure")
+			} else if !isLoopbackHost(hostname) {
+				fatal("Prometheus listening host must be loopback (localhost, 127.0.0.0/8 or ::1) unless marked as insecure", "listen", listen)
 			}
 
 			fallthrough
 		case "http+insecure+prometheus":
+			warnPlaintextListener(listen, u.Hostname())
 			if srv.MetricsRegistry == nil {
 				srv.MetricsRegistry = prometheus.DefaultRegisterer
 			}
@@ -356,8 +359,8 @@ func main() {
 			hostname, _, err := net.SplitHostPort(u.Host)
 			if err != nil {
 				fatal("invalid host in URI", "listen", listen, "err", err)
-			} else if hostname != "localhost" {
-				fatal("pprof listening host must be localhost")
+			} else if !isLoopbackHost(hostname) {
+				fatal("pprof listening host must be loopback (localhost, 127.0.0.0/8 or ::1)", "listen", listen)
 			}
 
 			// net/http/pprof registers its handlers in http.DefaultServeMux
@@ -371,11 +374,12 @@ func main() {
 			httpSrv := listenAndServeHTTP(httpMux, listen, "tcp", addr, tlsCfg)
 			httpServers = append(httpServers, httpSrv)
 		case "http":
-			if u.Hostname() != "localhost" {
-				fatal("Plain-text HTTP listening host must be localhost unless marked as insecure")
+			if !isLoopbackHost(u.Hostname()) {
+				fatal("Plain-text HTTP listening host must be loopback (localhost, 127.0.0.0/8 or ::1) unless marked as insecure", "listen", listen)
 			}
 			fallthrough
 		case "http+insecure":
+			warnPlaintextListener(listen, u.Hostname())
 			addr := withDefaultPort(u.Host, "http")
 			httpSrv := listenAndServeHTTP(httpMux, listen, "tcp", addr, nil)
 			httpServers = append(httpServers, httpSrv)

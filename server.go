@@ -164,8 +164,9 @@ func NewServer(db database.Database) *Server {
 	}
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{
-			Hostname:        "localhost",
-			MaxUserNetworks: -1,
+			Hostname:         "localhost",
+			MaxUserNetworks:  -1,
+			UpstreamInsecure: config.UpstreamInsecureAllow,
 		},
 		Auth: auth.NewInternal(),
 	})
@@ -195,6 +196,8 @@ func (s *Server) Start() error {
 	if err != nil {
 		return err
 	}
+
+	s.warnInsecureNetworks(context.TODO(), users)
 
 	s.lock.Lock()
 	for i := range users {

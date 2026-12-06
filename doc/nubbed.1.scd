@@ -89,8 +89,8 @@ The following directives are supported:
 
 	- _[ircs://][host][:port]_ listens with TLS over TCP (default port if
 	  omitted: 6697)
-	- _irc://localhost[:port]_ listens with plain-text over TCP (default port
-	  if omitted: 6667, host must be "localhost")
+	- _irc://<loopback>[:port]_ listens with plain-text over TCP (default port
+	  if omitted: 6667, host must be loopback, see below)
 	- _irc+insecure://[host][:port]_ listens with plain-text over TCP (default
 	  port if omitted: 6667)
 	- _unix://<path>_ listens on a Unix domain socket
@@ -98,8 +98,8 @@ The following directives are supported:
 	  and handles the following requests:
 		- _/socket_ for WebSocket
 		- _/uploads_ (and subdirectories) for file uploads
-	- _http://localhost[:port]_ listens for plain-text HTTP connections
-	  (default port: 80, host must be "localhost") and handles requests like
+	- _http://<loopback>[:port]_ listens for plain-text HTTP connections
+	  (default port: 80, host must be loopback) and handles requests like
 	  _https://_ does
 	- _http+insecure://[host][:port]_ listens for plain-text HTTP connections
 	  (default port: 80) and handles requests like _https://_ does
@@ -107,26 +107,36 @@ The following directives are supported:
 	  domain socket and handles requests like _https://_ does
 	- _wss://[host][:port]_ listens for WebSocket connections over TLS (default
 	  port: 443)
-	- _ws://localhost[:port]_ listens for plain-text WebSocket connections
-	  (default port: 80, host must be "localhost")
+	- _ws://<loopback>[:port]_ listens for plain-text WebSocket connections
+	  (default port: 80, host must be loopback)
 	- _ws+insecure://[host][:port]_ listens for plain-text WebSocket
 	  connections (default port: 80)
 	- _ws+unix://<path>_ listens for plain-text WebSocket connections on a Unix
 	  domain socket
 	- _ident://[host][:port]_ listens for plain-text ident connections (default
 	  port: 113)
-	- _http+prometheus://localhost:<port>_ listens for plain-text HTTP
-	  connections and serves Prometheus metrics (host must be "localhost")
+	- _http+prometheus://<loopback>:<port>_ listens for plain-text HTTP
+	  connections and serves Prometheus metrics (host must be loopback)
 	- _http+insecure+prometheus://[host]:<port>_ listens for plain-text HTTP
 	  connections and serves Prometheus metrics
-	- _http+pprof://localhost:<port>_ listens for plain-text HTTP connections
-	  and serves pprof runtime profiling data (host must be "localhost"). For
+	- _http+pprof://<loopback>:<port>_ listens for plain-text HTTP connections
+	  and serves pprof runtime profiling data (host must be loopback). For
 	  more information, see: <https://pkg.go.dev/net/http/pprof>.
 	- _unix+admin://[path]_ listens on a Unix domain socket for administrative
 	  connections, such as nubbectl (default path: /run/nubbe/admin)
 
 	If the scheme is omitted, "ircs" is assumed. If multiple *listen*
 	directives are specified, nubbed will listen on each of them.
+
+	A loopback host is "localhost", an IPv4 address in 127.0.0.0/8 or the
+	IPv6 address ::1 (written _[::1]_ in a URI). nubbed refuses to start if a
+	plain-text listener without the _+insecure_ suffix uses another host.
+
+	The _+insecure_ variants accept any host. nubbed logs a warning at
+	startup for each _irc+insecure_, _ws+insecure_, _http+insecure_ and
+	_http+insecure+prometheus_ listener bound to a non-loopback address
+	(including an empty host, which means all interfaces). Unix domain sockets
+	are not affected.
 
 *hostname* <name>
 	Server hostname (default: system hostname).
@@ -330,6 +340,41 @@ The following directives are supported:
 	Warning, enabling this option without proper HTTP reverse proxy support
 	can result in broken setups where users can login but cannot upload files.
 
+*upstream-insecure* allow|admin-only|deny
+	Control whether networks may use insecure upstream connections: plain-text
+	TCP (_irc+insecure://_ addresses) or TLS without certificate verification
+	(the _-tls-insecure-skip-verify_ network option). TLS with a pinned
+	certificate fingerprint (_-certfp_) is not considered insecure.
+
+	- _allow_ (default): any user may use them
+	- _admin-only_: only networks belonging to admin users may use them
+	- _deny_: nobody may use them
+
+	The policy is checked when a network is created or updated (via
+	BouncerServ or the _soju.im/bouncer-networks_ extension), and again each
+	time nubbed connects to the upstream server. An update which keeps a
+	network's existing insecure connection type is accepted, so that such a
+	network can still be edited or disabled; nubbed refuses to connect to it
+	and reports the reason as the network's last error. The policy can be
+	changed with the HUP signal.
+
+	At startup, nubbed logs a warning for each saved network that uses an
+	insecure upstream connection.
+
+# SECURITY
+
+Prefer TLS upstream connections (the default). To connect to a server with a
+self-signed or otherwise untrusted certificate, pin its fingerprint with
+_-certfp_: the connection stays authenticated and fails if the certificate
+changes. _-tls-insecure-skip-verify_ accepts any certificate, so traffic can
+be intercepted by anyone on the network path; use it only as a last resort.
+Each connection made with verification disabled, and each plain-text
+connection, is logged as a warning. Administrators can restrict both with the
+_upstream-insecure_ directive.
+
+Plain-text listeners should only be bound to loopback addresses, typically
+behind a TLS-terminating reverse proxy.
+
 # IRC SERVICE
 
 Nubbe exposes an IRC service called *BouncerServ* to manage the bouncer.
@@ -391,6 +436,21 @@ character.
 		openssl s_client -connect irc.example.org:6697 -verify_quiet </dev/null | openssl x509 -fingerprint -sha512 -noout -in /dev/stdin
 		```
 
+		When set, the fingerprint check takes precedence over
+		_-tls-insecure-skip-verify_.
+
+	*-tls-insecure-skip-verify* true|false
+		Disable TLS certificate verification for an _ircs://_ network. This is
+		insecure: anyone able to intercept the connection can impersonate the
+		server and read or modify the traffic, including passwords. Prefer
+		pinning the server certificate with _-certfp_, which also works with
+		self-signed certificates. Ignored if _-certfp_ is set or if the address
+		isn't _ircs://_. By default, certificates are verified.
+
+		A warning is logged on every connection made with this option. The
+		server administrator may forbid it with the _upstream-insecure_
+		directive.
+
 	*-nick* <nickname>
 		Connect with the specified nickname. By default, the account's username
 		is used.
@@ -443,7 +503,9 @@ character.
 	If _name_ is not specified, the command is sent to the current network.
 
 *network status*
-	Show a list of saved networks and their current status.
+	Show a list of saved networks and their current status. Networks not using
+	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
+	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.

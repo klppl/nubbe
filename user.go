@@ -585,6 +585,9 @@ type user struct {
 	done   chan struct{}
 
 	numDownstreamConns atomic.Int64
+	// isAdmin mirrors User.Admin for goroutines other than the user
+	// goroutine (e.g. network connection goroutines).
+	isAdmin atomic.Bool
 
 	networks        []*network
 	downstreamConns []*downstreamConn
@@ -604,7 +607,7 @@ func newUser(srv *Server, record *database.User) *user {
 		msgStore = msgstore.NewMemoryStore()
 	}
 
-	return &user{
+	u := &user{
 		User:     *record,
 		srv:      srv,
 		logger:   logger,
@@ -612,6 +615,8 @@ func newUser(srv *Server, record *database.User) *user {
 		done:     make(chan struct{}),
 		msgStore: msgStore,
 	}
+	u.isAdmin.Store(record.Admin)
+	return u
 }
 
 func (u *user) forEachUpstream(f func(uc *upstreamConn)) {
@@ -1117,6 +1122,9 @@ func (u *user) createNetwork(ctx context.Context, record *database.Network, enfo
 	if err := u.checkNetwork(record); err != nil {
 		return nil, err
 	}
+	if err := checkUpstreamInsecurePolicy(u.srv.Config().UpstreamInsecure, u.Admin, record); err != nil {
+		return nil, err
+	}
 
 	network := newNetwork(u, record, nil)
 	err := u.srv.db.StoreNetwork(ctx, u.ID, &network.Network)
@@ -1159,6 +1167,10 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 	network := u.getNetworkByID(record.ID)
 	if network == nil {
 		panic("tried updating a non-existing network")
+	}
+
+	if err := checkUpstreamInsecurePolicyChange(u.srv.Config().UpstreamInsecure, u.Admin, &network.Network, record); err != nil {
+		return nil, err
 	}
 
 	if err := u.srv.db.StoreNetwork(ctx, u.ID, record); err != nil {
@@ -1258,6 +1270,7 @@ func (u *user) updateUser(ctx context.Context, update UserUpdateFunc) error {
 		return fmt.Errorf("failed to update user %q: %v", u.Username, err)
 	}
 	u.User = record
+	u.isAdmin.Store(record.Admin)
 
 	if nickUpdated {
 		for _, net := range u.networks {

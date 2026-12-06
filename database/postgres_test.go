@@ -88,4 +88,22 @@ func TestPostgresMigrations(t *testing.T) {
 	if err := db.upgrade(); err != nil {
 		t.Fatalf("PostgresDB.Upgrade() failed: %v", err)
 	}
+
+	// The migrated schema must support the latest columns.
+	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
+}
+
+func TestPostgresNetworkTLSInsecureSkipVerify(t *testing.T) {
+	source, ok := os.LookupEnv("NUBBE_TEST_POSTGRES")
+	if !ok {
+		t.Skip("set NUBBE_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
+	}
+
+	db, err := OpenTempPostgresDB(source)
+	if err != nil {
+		t.Fatalf("OpenTempPostgresDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }

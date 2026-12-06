@@ -58,4 +58,17 @@ func TestSqliteMigrations(t *testing.T) {
 	if err := db.upgrade(); err != nil {
 		t.Fatalf("SqliteDB.Upgrade() failed: %v", err)
 	}
+
+	// The migrated schema must support the latest columns.
+	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
+}
+
+func TestSqliteNetworkTLSInsecureSkipVerify(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }
