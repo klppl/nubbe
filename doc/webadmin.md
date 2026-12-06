@@ -26,7 +26,7 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
 ## Security model
 
 - **Disabled by default**: the web admin interface is only exposed when an
-  explicit admin listener is configured (see *Planned configuration* below).
+  explicit admin listener is configured (see *Configuration* below).
 - **Sessions**: backed by an in-memory store keyed by 32-byte `crypto/rand`
   tokens with configurable TTL (default `12h`). Session cookies are set with
   `HttpOnly`, `SameSite=Strict`, `Path=<BasePath>`, and `Secure` when
@@ -56,24 +56,41 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   `<script>` tags or inline styles (`htmx.config.includeIndicatorStyles=false`).
   Saved network passwords are never echoed back into edit forms.
 
-## Planned configuration
+## Configuration
 
-Core wiring will expose the web admin through `listen` directives in `nubbed`:
+`nubbed` exposes the web admin through `listen` directives (see
+`nubbed(1)`):
 
 ```scfg
-# Plaintext HTTP is only allowed on loopback addresses:
+# Plaintext HTTP, only allowed on loopback addresses (default port 8080):
 listen http+admin://localhost:8080
 
-# TLS listener reusing the server's configured TLS certificate:
+# HTTPS reusing the server's `tls` certificate (default port 8443):
 listen https+admin://0.0.0.0:8443
+
+# Plaintext HTTP on a Unix socket, for a TLS-terminating reverse proxy:
+listen http+admin+unix:///run/nubbe/webadmin.sock
 ```
 
-Unless an `http+admin://` or `https+admin://` listener is configured, the web
-admin UI is completely disabled. Plaintext `http+admin://` listeners will be
-restricted to loopback addresses so credentials and session cookies are not
-sent unencrypted over the network; remote exposure should use `https+admin://`
-(which enables `SecureCookies: true`) or a TLS-terminating reverse proxy in
-front of a loopback listener.
+Unless one of these listeners is configured, the web admin UI is completely
+disabled. `http+admin://` refuses non-loopback hosts so credentials and
+session cookies are not sent unencrypted over the network; remote exposure
+should use `https+admin://` or a reverse proxy in front of a loopback or Unix
+socket listener. `SecureCookies` is enabled for `https+admin://` and
+`http+admin+unix://` (the proxy must serve HTTPS and preserve the `Host`
+header, which the Origin check compares against). When the proxy's address is
+listed in `accept-proxy-ip` (or `accept-proxy-unix` is enabled), the client IP
+used for rate limiting is taken from the last `X-Forwarded-For` entry.
+
+Logins are checked against the configured `auth` backend, and the account must
+exist in the database and be enabled. Admin rights come from the user's admin
+flag (`user update <name> -admin true`, or `nubbedb create-user -admin`);
+non-admins can only manage their own account and networks.
+
+The core implementation of `adminapi.Service` lives in `admin_service.go`.
+Reads of live state and changes to running users are executed on the user's
+goroutine through an `eventUserCall`; users that are not loaded are served
+from the database.
 
 ## Local dev preview
 
