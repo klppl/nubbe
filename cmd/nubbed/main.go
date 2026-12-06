@@ -398,6 +398,8 @@ func main() {
 			httpServers = append(httpServers, httpSrv)
 		case "http+admin", "https+admin", "http+admin+unix":
 			httpServers = append(httpServers, listenAndServeWebAdmin(srv, listen, u, tlsCfg))
+		case "unix+adminapi":
+			httpServers = append(httpServers, listenAndServeAdminAPI(srv, listen, u))
 		default:
 			fatal("failed to listen: unsupported scheme", "listen", listen)
 		}

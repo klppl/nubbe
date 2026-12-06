@@ -11,8 +11,10 @@ RUNDIR ?= /run
 sharedstatedir := /var/lib
 config_path := $(SYSCONFDIR)/nubbe/config
 admin_socket_path := $(RUNDIR)/nubbe/admin
+admin_api_socket_path := $(RUNDIR)/nubbe/adminapi
 goldflags := -X 'github.com/klppl/nubbe/config.DefaultPath=$(config_path)' \
-	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminPath=$(admin_socket_path)'
+	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminPath=$(admin_socket_path)' \
+	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminAPIPath=$(admin_api_socket_path)'
 goflags := $(GOFLAGS) -ldflags="$(goldflags)"
 commands := nubbed nubbectl nubbedb
 man_pages := doc/nubbed.1 doc/nubbectl.1

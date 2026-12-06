@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	DefaultPath          string
-	DefaultUnixAdminPath = "/run/nubbe/admin"
+	DefaultPath             string
+	DefaultUnixAdminPath    = "/run/nubbe/admin"
+	DefaultUnixAdminAPIPath = "/run/nubbe/adminapi"
 )
 
 type IPSet []*net.IPNet
