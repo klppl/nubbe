@@ -33,5 +33,10 @@ jobs:
       - run: go test -race ./...
       - name: Pure-Go build
         run: CGO_ENABLED=0 go build -tags moderncsqlite ./...
+      - name: Cross-compile
+        run: |
+          for os in windows freebsd openbsd darwin; do
+            GOOS=$os CGO_ENABLED=0 go build -tags moderncsqlite ./...
+          done
       - name: Man pages
         run: sudo apt-get install -y scdoc && scdoc <doc/nubbed.1.scd >/dev/null && scdoc <doc/nubbectl.1.scd >/dev/null
