@@ -75,14 +75,6 @@ type eventBroadcast struct {
 
 type eventStop struct{}
 
-type eventUserUpdate struct {
-	password    *string
-	admin       *bool
-	enabled     *bool
-	maxNetworks *int
-	done        chan error
-}
-
 type eventTryRegainNick struct {
 	uc   *upstreamConn
 	nick string
@@ -893,30 +885,6 @@ func (u *user) run() {
 			msg := e.msg
 			for _, dc := range u.downstreamConns {
 				dc.SendMessage(ctx, msg)
-			}
-		case eventUserUpdate:
-			e.done <- u.updateUser(ctx, func(record *database.User) error {
-				if e.password != nil {
-					record.Password = *e.password
-				}
-				if e.admin != nil {
-					record.Admin = *e.admin
-				}
-				if e.enabled != nil {
-					record.Enabled = *e.enabled
-				}
-				if e.maxNetworks != nil {
-					record.MaxNetworks = *e.maxNetworks
-				}
-				return nil
-			})
-
-			// If the password was updated, kill all downstream connections to
-			// force them to re-authenticate with the new credentials.
-			if e.password != nil {
-				for _, dc := range u.downstreamConns {
-					dc.Close()
-				}
 			}
 		case eventTryRegainNick:
 			e.uc.tryRegainNick(ctx, e.nick)

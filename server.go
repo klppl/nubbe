@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/auth"
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
@@ -747,7 +748,7 @@ func (s *Server) disableInactiveUsers(ctx context.Context) error {
 	for _, username := range usernames {
 		u := s.users[username]
 		if u == nil {
-			// TODO: disable the user in the DB
+			// Deleted since the query ran
 			continue
 		}
 
@@ -764,30 +765,19 @@ func (s *Server) disableInactiveUsers(ctx context.Context) error {
 	}
 
 	s.Logger.Info("found inactive users", "count", len(users))
+	// Go through the admin service so the same rules apply as for manual
+	// changes; in particular the last enabled admin is never disabled.
+	svc := s.AdminService()
+	disabled := false
 	for _, u := range users {
-		done := make(chan error, 1)
-		enabled := false
-		event := eventUserUpdate{
-			enabled: &enabled,
-			done:    done,
+		err := svc.UpdateUser(ctx, u.Username, adminapi.UserParams{Enabled: &disabled})
+		if errors.Is(err, adminapi.ErrInvalid) {
+			s.Logger.Warn("not disabling inactive user", "user", u.Username, "err", err)
+			continue
+		} else if err != nil {
+			return fmt.Errorf("failed to disable inactive user %q: %w", u.Username, err)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case u.events <- event:
-			// Event was sent, let's wait for the reply
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case err := <-done:
-			if err != nil {
-				return err
-			} else {
-				s.Logger.Info("deleted inactive user", "user", u.Username)
-			}
-		}
+		s.Logger.Info("disabled inactive user", "user", u.Username)
 	}
 
 	return nil
