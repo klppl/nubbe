@@ -146,6 +146,8 @@ type Server struct {
 	}
 
 	webPush *database.WebPushConfig
+
+	startedAt time.Time // immutable
 }
 
 // SetLogging makes the server log through l. It must be called before Start.
@@ -161,6 +163,7 @@ func NewServer(db database.Database) *Server {
 		listeners: make(map[net.Listener]struct{}),
 		users:     make(map[string]*user),
 		stopCh:    make(chan struct{}),
+		startedAt: time.Now(),
 	}
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{

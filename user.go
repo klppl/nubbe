@@ -158,6 +158,8 @@ type network struct {
 	delivered deliveredStore
 	lastError error
 	casemap   xirc.CaseMapping
+	// connectedAt is the time conn was set, only meaningful if conn != nil
+	connectedAt time.Time
 
 	pushTargetsMutex sync.Mutex
 	pushTargets      xirc.CaseMappingMap[time.Time]
@@ -315,7 +317,7 @@ func (net *network) runConn(ctx context.Context) error {
 }
 
 func (net *network) run() {
-	if !net.user.Enabled || !net.Enabled {
+	if !net.user.isEnabled.Load() || !net.Enabled {
 		return
 	}
 
@@ -588,6 +590,8 @@ type user struct {
 	// isAdmin mirrors User.Admin for goroutines other than the user
 	// goroutine (e.g. network connection goroutines).
 	isAdmin atomic.Bool
+	// isEnabled mirrors User.Enabled, likewise
+	isEnabled atomic.Bool
 
 	networks        []*network
 	downstreamConns []*downstreamConn
@@ -616,6 +620,7 @@ func newUser(srv *Server, record *database.User) *user {
 		msgStore: msgStore,
 	}
 	u.isAdmin.Store(record.Admin)
+	u.isEnabled.Store(record.Enabled)
 	return u
 }
 
@@ -709,6 +714,7 @@ func (u *user) run() {
 			uc := e.uc
 
 			uc.network.conn = uc
+			uc.network.connectedAt = time.Now()
 
 			uc.updateAway(ctx)
 			uc.updateMonitor(ctx)
@@ -927,6 +933,8 @@ func (u *user) run() {
 			case <-ctx.Done():
 			case e.ch <- userRunMsg{err: err}:
 			}
+		case eventUserCall:
+			e.fn(ctx, u)
 		case eventStop:
 			for _, dc := range u.downstreamConns {
 				dc.Close()
@@ -1271,6 +1279,7 @@ func (u *user) updateUser(ctx context.Context, update UserUpdateFunc) error {
 	}
 	u.User = record
 	u.isAdmin.Store(record.Admin)
+	u.isEnabled.Store(record.Enabled)
 
 	if nickUpdated {
 		for _, net := range u.networks {

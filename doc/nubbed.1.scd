@@ -124,6 +124,15 @@ The following directives are supported:
 	  more information, see: <https://pkg.go.dev/net/http/pprof>.
 	- _unix+admin://[path]_ listens on a Unix domain socket for administrative
 	  connections, such as nubbectl (default path: /run/nubbe/admin)
+	- _http+admin://<loopback>[:port]_ serves the web administration UI over
+	  plain-text HTTP (default port: 8080, host must be loopback; there is no
+	  _+insecure_ variant)
+	- _https+admin://[host][:port]_ serves the web administration UI over
+	  HTTPS using the certificate from the *tls* directive (default port:
+	  8443, requires *tls*)
+	- _http+admin+unix://<path>_ serves the web administration UI over
+	  plain-text HTTP on a Unix domain socket (mode 0660), for use behind a
+	  TLS-terminating reverse proxy
 
 	If the scheme is omitted, "ircs" is assumed. If multiple *listen*
 	directives are specified, nubbed will listen on each of them.
@@ -137,6 +146,18 @@ The following directives are supported:
 	_http+insecure+prometheus_ listener bound to a non-loopback address
 	(including an empty host, which means all interfaces). Unix domain sockets
 	are not affected.
+
+	The web administration UI is only served if one of the _+admin_ HTTP
+	listeners above is configured. Users log in with their bouncer username
+	and password, checked by the configured *auth* backend; disabled users
+	cannot log in. Users with the admin flag can manage all users, their
+	networks and view daemon logs; other users can only edit their own
+	account and manage their own networks. Session cookies are marked
+	_Secure_ on _https+admin_ and _http+admin+unix_ listeners, so the reverse
+	proxy in front of a Unix socket must serve HTTPS and preserve the _Host_
+	header. If the proxy is trusted via *accept-proxy-ip* or
+	*accept-proxy-unix*, the client address is taken from the last
+	_X-Forwarded-For_ entry (used for login rate limiting).
 
 *hostname* <name>
 	Server hostname (default: system hostname).
