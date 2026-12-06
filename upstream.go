@@ -664,6 +664,12 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		msg.Tags["time"] = uc.user.FormatServerTime(t)
 	}
 
+	if uc.registered && uc.srv.plugins != nil {
+		if msg = uc.srv.dispatchUpstreamMessage(ctx, uc.user.Username, uc.network.GetName(), msg); msg == nil {
+			return nil
+		}
+	}
+
 	switch msg.Command {
 	case "PING":
 		uc.SendMessage(ctx, &irc.Message{
@@ -2190,6 +2196,11 @@ func (uc *upstreamConn) readMessages(ch chan<- event) error {
 }
 
 func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
+	if uc.registered && uc.srv.plugins != nil {
+		if msg = uc.srv.dispatchUpstreamSend(ctx, uc.user.Username, uc.network.GetName(), msg); msg == nil {
+			return
+		}
+	}
 	if !uc.caps.IsEnabled("message-tags") {
 		msg = msg.Copy()
 		msg.Tags = nil

@@ -731,6 +731,9 @@ func (u *user) run() {
 				"error": "",
 			})
 			uc.network.lastError = nil
+			if u.srv.plugins != nil {
+				u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName())
+			}
 		case eventUpstreamDisconnected:
 			u.handleUpstreamDisconnected(ctx, e.uc)
 		case eventUpstreamConnectionError:
@@ -837,13 +840,18 @@ func (u *user) run() {
 			if !dc.impersonating {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
+			if u.srv.plugins != nil {
+				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName())
+			}
 		case eventDownstreamDisconnected:
 			dc := e.dc
 
+			removed := false
 			for i := range u.downstreamConns {
 				if u.downstreamConns[i] == dc {
 					u.downstreamConns = append(u.downstreamConns[:i], u.downstreamConns[i+1:]...)
 					u.numDownstreamConns.Add(-1)
+					removed = true
 					break
 				}
 			}
@@ -860,6 +868,9 @@ func (u *user) run() {
 
 			if !dc.impersonating {
 				u.bumpDownstreamInteractionTime(ctx)
+			}
+			if removed && u.srv.plugins != nil {
+				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName())
 			}
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc
@@ -927,6 +938,8 @@ func (u *user) run() {
 			case <-ctx.Done():
 			case e.ch <- userRunMsg{err: err}:
 			}
+		case eventPluginSend:
+			u.handlePluginSend(ctx, e)
 		case eventStop:
 			for _, dc := range u.downstreamConns {
 				dc.Close()
@@ -946,6 +959,12 @@ func (u *user) run() {
 }
 
 func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn) {
+	defer func() {
+		if u.srv.plugins != nil {
+			u.srv.dispatchUpstreamDisconnected(ctx, u.Username, uc.network.GetName(), uc.network.lastError)
+		}
+	}()
+
 	uc.network.conn = nil
 
 	uc.stopRegainNickTimer()
