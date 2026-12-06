@@ -182,7 +182,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 
 	rows, err := db.db.QueryContext(ctx,
 		`SELECT id, username, password, admin, nick, realname, enabled,
-			downstream_interacted_at, max_networks
+			downstream_interacted_at, max_networks, created_at
 		FROM "User"`)
 	if err != nil {
 		return nil, err
@@ -194,7 +194,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 		var user User
 		var password, nick, realname sql.NullString
 		var downstreamInteractedAt sql.NullTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
 			return nil, err
 		}
 		user.Password = password.String
@@ -219,11 +219,11 @@ func (db *PostgresDB) GetUser(ctx context.Context, username string) (*User, erro
 	var password, nick, realname sql.NullString
 	var downstreamInteractedAt sql.NullTime
 	row := db.db.QueryRowContext(ctx,
-		`SELECT id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks
+		`SELECT id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, created_at
 		FROM "User"
 		WHERE username = $1`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks); err != nil {
+	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
 		return nil, err
 	}
 	user.Password = password.String
@@ -291,9 +291,9 @@ func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
 			INSERT INTO "User" (username, password, admin, nick, realname,
 				enabled, downstream_interacted_at, max_networks)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			RETURNING id`,
+			RETURNING id, created_at`,
 			user.Username, password, user.Admin, nick, realname, user.Enabled,
-			downstreamInteractedAt, user.MaxNetworks).Scan(&user.ID)
+			downstreamInteractedAt, user.MaxNetworks).Scan(&user.ID, &user.CreatedAt)
 	} else {
 		_, err = db.db.ExecContext(ctx, `
 			UPDATE "User"

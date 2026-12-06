@@ -164,7 +164,7 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 
 	rows, err := db.db.QueryContext(ctx,
 		`SELECT id, username, password, admin, nick, realname, enabled,
-			downstream_interacted_at, max_networks
+			downstream_interacted_at, max_networks, created_at
 		FROM User`)
 	if err != nil {
 		return nil, err
@@ -175,10 +175,11 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var user User
 		var password, nick, realname sql.NullString
-		var downstreamInteractedAt sqliteTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks); err != nil {
+		var downstreamInteractedAt, createdAt sqliteTime
+		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
 			return nil, err
 		}
+		user.CreatedAt = createdAt.Time
 		user.Password = password.String
 		user.Nick = nick.String
 		user.Realname = realname.String
@@ -199,16 +200,17 @@ func (db *SqliteDB) GetUser(ctx context.Context, username string) (*User, error)
 	user := &User{Username: username}
 
 	var password, nick, realname sql.NullString
-	var downstreamInteractedAt sqliteTime
+	var downstreamInteractedAt, createdAt sqliteTime
 	row := db.db.QueryRowContext(ctx,
 		`SELECT id, password, admin, nick, realname, enabled,
-			downstream_interacted_at, max_networks
+			downstream_interacted_at, max_networks, created_at
 		FROM User
 		WHERE username = ?`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks); err != nil {
+	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
 		return nil, err
 	}
+	user.CreatedAt = createdAt.Time
 	user.Password = password.String
 	user.Nick = nick.String
 	user.Realname = realname.String
@@ -263,6 +265,7 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()
 
+	now := time.Now()
 	args := []interface{}{
 		sql.Named("username", user.Username),
 		sql.Named("password", toNullString(user.Password)),
@@ -270,7 +273,7 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 		sql.Named("nick", toNullString(user.Nick)),
 		sql.Named("realname", toNullString(user.Realname)),
 		sql.Named("enabled", user.Enabled),
-		sql.Named("now", sqliteTime{time.Now()}),
+		sql.Named("now", sqliteTime{now}),
 		sql.Named("downstream_interacted_at", sqliteTime{user.DownstreamInteractedAt}),
 		sql.Named("max_networks", user.MaxNetworks),
 	}
@@ -298,6 +301,7 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 			return err
 		}
 		user.ID, err = res.LastInsertId()
+		user.CreatedAt = now
 	}
 
 	return err

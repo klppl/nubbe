@@ -72,3 +72,13 @@ func TestSqliteNetworkTLSInsecureSkipVerify(t *testing.T) {
 
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }
+
+func TestSqliteUserCreatedAt(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testUserCreatedAt(t, db)
+}

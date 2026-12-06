@@ -117,6 +117,7 @@ type User struct {
 	Enabled                bool
 	DownstreamInteractedAt time.Time
 	MaxNetworks            int
+	CreatedAt              time.Time // set by the database, read-only
 }
 
 func NewUser(username string) *User {

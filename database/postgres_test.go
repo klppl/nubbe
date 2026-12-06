@@ -107,3 +107,18 @@ func TestPostgresNetworkTLSInsecureSkipVerify(t *testing.T) {
 
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }
+
+func TestPostgresUserCreatedAt(t *testing.T) {
+	source, ok := os.LookupEnv("NUBBE_TEST_POSTGRES")
+	if !ok {
+		t.Skip("set NUBBE_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
+	}
+
+	db, err := OpenTempPostgresDB(source)
+	if err != nil {
+		t.Fatalf("OpenTempPostgresDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testUserCreatedAt(t, db)
+}

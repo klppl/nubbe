@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // testNetworkTLSInsecureSkipVerifyRoundTrip checks that the
@@ -58,4 +59,40 @@ func testNetworkTLSInsecureSkipVerifyRoundTrip(t *testing.T, db Database) {
 	}
 
 	check(map[string]bool{"default": true, "insecure": false})
+}
+
+// testUserCreatedAt checks that the creation time is set on insert, returned
+// by GetUser and ListUsers, and left alone by updates.
+func testUserCreatedAt(t *testing.T, db Database) {
+	t.Helper()
+	ctx := context.Background()
+
+	before := time.Now().Add(-time.Minute)
+	user := &User{Username: "carol", Enabled: true}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatalf("StoreUser() failed: %v", err)
+	}
+	if user.CreatedAt.Before(before) {
+		t.Fatalf("CreatedAt not set on insert: %v", user.CreatedAt)
+	}
+
+	got, err := db.GetUser(ctx, "carol")
+	if err != nil {
+		t.Fatalf("GetUser() failed: %v", err)
+	}
+	if d := got.CreatedAt.Sub(user.CreatedAt); d < -time.Second || d > time.Second {
+		t.Errorf("GetUser() CreatedAt = %v, want ~%v", got.CreatedAt, user.CreatedAt)
+	}
+
+	got.Realname = "Carol"
+	if err := db.StoreUser(ctx, got); err != nil {
+		t.Fatalf("StoreUser() update failed: %v", err)
+	}
+	users, err := db.ListUsers(ctx)
+	if err != nil {
+		t.Fatalf("ListUsers() failed: %v", err)
+	}
+	if len(users) != 1 || !users[0].CreatedAt.Equal(got.CreatedAt) {
+		t.Errorf("ListUsers() CreatedAt changed after update: %+v", users)
+	}
 }
