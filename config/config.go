@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path"
@@ -14,6 +15,7 @@ import (
 	"github.com/klppl/nubbe/auth"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/fileupload"
+	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
 )
 
@@ -71,6 +73,15 @@ type MsgStore struct {
 	Source string
 }
 
+// Log configures daemon logging (not chat history, see MsgStore).
+type Log struct {
+	Level      slog.Level
+	Format     logging.Format
+	File       string // empty means stderr
+	MaxSizeMiB int
+	MaxBackups int
+}
+
 type Auth struct {
 	Driver auth.Driver
 	Source string
@@ -108,6 +119,7 @@ type Server struct {
 	DB         DB
 	Auth       []Auth
 	FileUpload *FileUpload
+	Log        Log
 }
 
 func Defaults() *Server {
@@ -131,6 +143,12 @@ func Defaults() *Server {
 		Auth: []Auth{{
 			Driver: auth.DriverInternal,
 		}},
+		Log: Log{
+			Level:      slog.LevelInfo,
+			Format:     logging.FormatText,
+			MaxSizeMiB: logging.DefaultMaxSizeMiB,
+			MaxBackups: logging.DefaultMaxBackups,
+		},
 	}
 }
 
@@ -146,7 +164,10 @@ func Load(filename string) (*Server, error) {
 		TLS          *[2]string `scfg:"tls"`
 		DB           *[2]string `scfg:"db"`
 		MessageStore []string   `scfg:"message-store"`
-		Log          []string   `scfg:"log"`
+		Log          []string   `scfg:"log"` // alias for message-store
+		LogLevel     string     `scfg:"log-level"`
+		LogFormat    string     `scfg:"log-format"`
+		LogFile      []string   `scfg:"log-file"`
 		Auth         []struct {
 			Params []string `scfg:",param"`
 		} `scfg:"auth"`
@@ -339,6 +360,44 @@ func Load(filename string) (*Server, error) {
 			return nil, fmt.Errorf("directive client-cert-auth: %v", err)
 		}
 		srv.ClientCertAuth = b
+	}
+
+	if raw.LogLevel != "" {
+		level, err := logging.ParseLevel(raw.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("directive log-level: %v", err)
+		}
+		srv.Log.Level = level
+	}
+	if raw.LogFormat != "" {
+		format, err := logging.ParseFormat(raw.LogFormat)
+		if err != nil {
+			return nil, fmt.Errorf("directive log-format: %v", err)
+		}
+		srv.Log.Format = format
+	}
+	if raw.LogFile != nil {
+		if len(raw.LogFile) < 1 || len(raw.LogFile) > 3 {
+			return nil, fmt.Errorf("directive log-file: expected 1 to 3 parameters (path [max-size-mib [max-backups]])")
+		}
+		if raw.LogFile[0] == "" {
+			return nil, fmt.Errorf("directive log-file: path must not be empty")
+		}
+		srv.Log.File = raw.LogFile[0]
+		if len(raw.LogFile) >= 2 {
+			n, err := strconv.Atoi(raw.LogFile[1])
+			if err != nil || n <= 0 {
+				return nil, fmt.Errorf("directive log-file: max size must be a positive integer (MiB), got %q", raw.LogFile[1])
+			}
+			srv.Log.MaxSizeMiB = n
+		}
+		if len(raw.LogFile) == 3 {
+			n, err := strconv.Atoi(raw.LogFile[2])
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("directive log-file: max backups must be a non-negative integer, got %q", raw.LogFile[2])
+			}
+			srv.Log.MaxBackups = n
+		}
 	}
 
 	return srv, nil

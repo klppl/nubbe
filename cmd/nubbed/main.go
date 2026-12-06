@@ -74,11 +74,6 @@ func loadConfig() (*config.Server, *nubbe.Config, error) {
 		raw = config.Defaults()
 	}
 
-	// A hostname without a dot can confuse clients
-	if !strings.Contains(raw.Hostname, ".") {
-		logger.Warn("hostname is not a fully qualified domain name", "hostname", raw.Hostname)
-	}
-
 	var motd string
 	if raw.MOTDPath != "" {
 		b, err := ioutil.ReadFile(raw.MOTDPath)
@@ -156,6 +151,28 @@ func loadConfig() (*config.Server, *nubbe.Config, error) {
 	return raw, cfg, nil
 }
 
+// warnConfig logs warnings about questionable but valid configuration.
+func warnConfig(raw *config.Server) {
+	// A hostname without a dot can confuse clients
+	if !strings.Contains(raw.Hostname, ".") {
+		logger.Warn("hostname is not a fully qualified domain name", "hostname", raw.Hostname)
+	}
+}
+
+func logOptions(cfg config.Log) logging.Options {
+	opts := logging.Options{
+		Level:      cfg.Level,
+		Format:     cfg.Format,
+		File:       cfg.File,
+		MaxSizeMiB: cfg.MaxSizeMiB,
+		MaxBackups: cfg.MaxBackups,
+	}
+	if opts.MaxBackups == 0 {
+		opts.MaxBackups = -1 // explicit zero: keep no backups
+	}
+	return opts
+}
+
 func main() {
 	var listen []string
 	flag.Var((*stringSliceFlag)(&listen), "listen", "listening address")
@@ -168,7 +185,7 @@ func main() {
 		fatal("failed to load configuration", "err", err)
 	}
 
-	logs, err := logging.New(logging.Options{})
+	logs, err := logging.New(logOptions(cfg.Log))
 	if err != nil {
 		fatal("failed to set up logging", "err", err)
 	}
@@ -177,6 +194,7 @@ func main() {
 	}
 	logger = logs.Logger()
 	defer logs.Close()
+	warnConfig(cfg)
 
 	cfg.Listen = append(cfg.Listen, listen...)
 	if len(cfg.Listen) == 0 {
@@ -395,10 +413,14 @@ func main() {
 			if err := logs.Reopen(); err != nil {
 				logger.Error("failed to reopen log file", "err", err)
 			}
-			_, serverCfg, err := loadConfig()
+			raw, serverCfg, err := loadConfig()
 			if err != nil {
 				logger.Error("failed to reload configuration", "err", err)
 			} else {
+				if err := logs.Apply(logOptions(raw.Log)); err != nil {
+					logger.Warn("failed to apply log configuration", "err", err)
+				}
+				warnConfig(raw)
 				srv.SetConfig(serverCfg)
 			}
 		case syscall.SIGINT, syscall.SIGTERM:
