@@ -1,0 +1,192 @@
+// Command webadmin-preview runs the Nubbe web administration interface backed
+// by an in-memory adminapi.Service seeded with sample users, networks, and logs.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/adminapi/memory"
+	"github.com/klppl/nubbe/webadmin"
+)
+
+func strPtr(s string) *string    { return &s }
+func boolPtr(b bool) *bool       { return &b }
+func intPtr(i int) *int          { return &i }
+func slPtr(s []string) *[]string { return &s }
+
+func main() {
+	listenAddr := flag.String("listen", "127.0.0.1:8099", "address to listen on")
+	password := flag.String("password", "", "password for the seeded admin user (required)")
+	basePath := flag.String("base-path", "/", "URL base path for the web admin UI")
+	flag.Parse()
+
+	if *password == "" {
+		fmt.Fprintln(os.Stderr, "error: -password is required")
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	svc := memory.New(memory.Options{
+		Hostname:  "nubbe-preview.local",
+		Version:   "preview-dev",
+		StartedAt: time.Now().UTC().Add(-3*time.Hour - 14*time.Minute),
+	})
+
+	if err := seed(context.Background(), svc, *password); err != nil {
+		logger.Error("seed preview data", "err", err)
+		os.Exit(1)
+	}
+
+	handler, err := webadmin.New(svc, webadmin.Options{
+		Logger:   logger,
+		BasePath: *basePath,
+	})
+	if err != nil {
+		logger.Error("initialize webadmin", "err", err)
+		os.Exit(1)
+	}
+
+	srv := &http.Server{
+		Addr:              *listenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	logger.Info("webadmin preview listening", "addr", *listenAddr, "base_path", *basePath, "admin_user", "admin")
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("server error", "err", err)
+		os.Exit(1)
+	}
+}
+
+func seed(ctx context.Context, svc *memory.Service, adminPassword string) error {
+	now := time.Now().UTC()
+
+	if _, err := svc.CreateUser(ctx, "admin", adminapi.UserParams{
+		Password: strPtr(adminPassword),
+		Admin:    boolPtr(true),
+		Enabled:  boolPtr(true),
+		Nick:     strPtr("admin"),
+		Realname: strPtr("Nubbe Administrator"),
+	}); err != nil {
+		return err
+	}
+	adminNet, err := svc.CreateNetwork(ctx, "admin", adminapi.NetworkParams{
+		Name:            strPtr("Libera.Chat"),
+		Addr:            strPtr("ircs://irc.libera.chat:6697"),
+		Nick:            strPtr("nubbe_admin"),
+		Username:        strPtr("admin"),
+		Realname:        strPtr("Nubbe Administrator"),
+		ConnectCommands: slPtr([]string{"JOIN #nubbe", "JOIN #ircv3"}),
+		AutoAway:        boolPtr(true),
+		Enabled:         boolPtr(true),
+	})
+	if err != nil {
+		return err
+	}
+	_ = svc.SetNetworkState("admin", adminNet.ID, adminapi.Connected, "", 5, now.Add(-2*time.Hour))
+	_ = svc.SetDownstreamCount("admin", 2)
+
+	if _, err := svc.CreateUser(ctx, "alice", adminapi.UserParams{
+		Password:    strPtr("alice-preview"),
+		Admin:       boolPtr(false),
+		Enabled:     boolPtr(true),
+		Nick:        strPtr("alice"),
+		Realname:    strPtr("Alice Example"),
+		MaxNetworks: intPtr(5),
+	}); err != nil {
+		return err
+	}
+	aliceLibera, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
+		Name:     strPtr("Libera.Chat"),
+		Addr:     strPtr("ircs://irc.libera.chat:6697"),
+		Nick:     strPtr("alice_"),
+		AutoAway: boolPtr(true),
+		Enabled:  boolPtr(true),
+	})
+	if err != nil {
+		return err
+	}
+	_ = svc.SetNetworkState("alice", aliceLibera.ID, adminapi.Connected, "", 3, now.Add(-45*time.Minute))
+
+	aliceOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
+		Name:    strPtr("OFTC"),
+		Addr:    strPtr("ircs://irc.oftc.net:6697"),
+		Nick:    strPtr("alice"),
+		Enabled: boolPtr(true),
+	})
+	if err != nil {
+		return err
+	}
+	_ = svc.SetNetworkState("alice", aliceOFTC.ID, adminapi.Disconnected, "dial tcp: i/o timeout", 0, time.Time{})
+	_ = svc.SetDownstreamCount("alice", 1)
+
+	if _, err := svc.CreateUser(ctx, "bob", adminapi.UserParams{
+		Password:    strPtr("bob-preview"),
+		Admin:       boolPtr(false),
+		Enabled:     boolPtr(true),
+		Nick:        strPtr("bob"),
+		Realname:    strPtr("Bob Example"),
+		MaxNetworks: intPtr(3),
+	}); err != nil {
+		return err
+	}
+	bobNet, err := svc.CreateNetwork(ctx, "bob", adminapi.NetworkParams{
+		Name:    strPtr("LocalTest"),
+		Addr:    strPtr("ircs://127.0.0.1:6697"),
+		Nick:    strPtr("bob"),
+		Enabled: boolPtr(false),
+	})
+	if err != nil {
+		return err
+	}
+	_ = svc.SetNetworkState("bob", bobNet.ID, adminapi.Disabled, "", 0, time.Time{})
+
+	svc.AppendLog(adminapi.LogRecord{
+		Time:    now.Add(-20 * time.Minute),
+		Level:   slog.LevelInfo,
+		Message: "bouncer started",
+		Attrs:   map[string]string{"hostname": "nubbe-preview.local"},
+	})
+	svc.AppendLog(adminapi.LogRecord{
+		Time:    now.Add(-12 * time.Minute),
+		Level:   slog.LevelDebug,
+		Message: "downstream client attached",
+		Attrs:   map[string]string{"user": "alice", "client": "halloy"},
+	})
+	svc.AppendLog(adminapi.LogRecord{
+		Time:    now.Add(-5 * time.Minute),
+		Level:   slog.LevelWarn,
+		Message: "upstream reconnect scheduled",
+		Attrs:   map[string]string{"user": "alice", "network": "OFTC"},
+	})
+	svc.AppendLog(adminapi.LogRecord{
+		Time:    now.Add(-1 * time.Minute),
+		Level:   slog.LevelError,
+		Message: "upstream dial failed",
+		Attrs:   map[string]string{"user": "alice", "network": "OFTC", "err": "i/o timeout"},
+	})
+	return nil
+}
