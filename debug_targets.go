@@ -48,3 +48,33 @@ func (s *Server) setDebugTarget(ctx context.Context, username, network string, e
 	}
 	return s.Logging.DisableDebug(username, network), nil
 }
+
+// renameDebugTarget moves a network debug target along when the network's
+// name changes, since targets match on the network name in log records.
+// Failures are logged, not returned: the rename itself already succeeded.
+func (s *Server) renameDebugTarget(ctx context.Context, u *user, oldName, newName string) {
+	if s.Logging == nil || !s.Logging.DisableDebug(u.Username, oldName) {
+		return
+	}
+	s.Logging.EnableDebug(u.Username, newName)
+	if err := s.db.DeleteDebugTarget(ctx, u.ID, oldName); err != nil {
+		s.Logger.Error("failed to delete renamed debug target", "user", u.Username, "network", oldName, "err", err)
+	}
+	if err := s.db.StoreDebugTarget(ctx, u.ID, newName); err != nil {
+		s.Logger.Error("failed to save renamed debug target", "user", u.Username, "network", newName, "err", err)
+	}
+	s.Logger.Info("moved debug logging target to renamed network", "user", u.Username, "old_network", oldName, "network", newName)
+}
+
+// forgetDebugTargets drops the in-memory debug targets of a deleted user.
+// The database rows are removed together with the user.
+func (s *Server) forgetDebugTargets(username string) {
+	if s.Logging == nil {
+		return
+	}
+	for _, t := range s.Logging.DebugTargets() {
+		if t.User == username {
+			s.Logging.DisableDebug(t.User, t.Network)
+		}
+	}
+}

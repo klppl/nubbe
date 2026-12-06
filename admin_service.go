@@ -452,6 +452,7 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 	if err := s.srv.db.DeleteUser(ctx, record.ID); err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
+	s.srv.forgetDebugTargets(username)
 	s.logger().Info("user deleted via admin API", "user", username)
 	return nil
 }
@@ -478,6 +479,7 @@ func (s *adminService) deleteSelf(ctx context.Context) error {
 			logger.Error("failed to delete user", "user", u.Username, "err", err)
 			return
 		}
+		s.srv.forgetDebugTargets(u.Username)
 		logger.Info("user deleted itself", "user", u.Username)
 	}()
 	return nil

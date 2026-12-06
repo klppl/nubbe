@@ -1174,6 +1174,10 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 		return nil, err
 	}
 
+	if oldName, newName := network.GetName(), record.GetName(); oldName != newName {
+		u.srv.renameDebugTarget(ctx, u, oldName, newName)
+	}
+
 	// Most network changes require us to re-connect to the upstream server
 
 	channels := make([]database.Channel, 0, network.channels.Len())
