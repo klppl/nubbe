@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -94,5 +95,51 @@ func testUserCreatedAt(t *testing.T, db Database) {
 	}
 	if len(users) != 1 || !users[0].CreatedAt.Equal(got.CreatedAt) {
 		t.Errorf("ListUsers() CreatedAt changed after update: %+v", users)
+	}
+}
+
+// testDebugTargets checks storing, listing, deleting and cascading removal
+// of debug targets.
+func testDebugTargets(t *testing.T, db Database) {
+	t.Helper()
+	ctx := context.Background()
+
+	alice := &User{Username: "alice"}
+	bob := &User{Username: "bob"}
+	for _, u := range []*User{alice, bob} {
+		if err := db.StoreUser(ctx, u); err != nil {
+			t.Fatalf("StoreUser() failed: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		id      int64
+		network string
+	}{{alice.ID, ""}, {alice.ID, ""}, {bob.ID, "libera"}, {bob.ID, ""}} {
+		if err := db.StoreDebugTarget(ctx, tc.id, tc.network); err != nil {
+			t.Fatalf("StoreDebugTarget() failed: %v", err)
+		}
+	}
+
+	want := []DebugTarget{{"alice", ""}, {"bob", ""}, {"bob", "libera"}}
+	got, err := db.ListDebugTargets(ctx)
+	if err != nil {
+		t.Fatalf("ListDebugTargets() failed: %v", err)
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("ListDebugTargets() = %v, want %v", got, want)
+	}
+
+	if err := db.DeleteDebugTarget(ctx, bob.ID, ""); err != nil {
+		t.Fatalf("DeleteDebugTarget() failed: %v", err)
+	}
+	if err := db.DeleteUser(ctx, alice.ID); err != nil {
+		t.Fatalf("DeleteUser() failed: %v", err)
+	}
+	got, err = db.ListDebugTargets(ctx)
+	if err != nil {
+		t.Fatalf("ListDebugTargets() failed: %v", err)
+	}
+	if want := []DebugTarget{{"bob", "libera"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("after delete: ListDebugTargets() = %v, want %v", got, want)
 	}
 }

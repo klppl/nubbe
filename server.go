@@ -205,6 +205,10 @@ func (s *Server) Start() error {
 
 	s.warnInsecureNetworks(context.TODO(), users)
 
+	if err := s.loadDebugTargets(context.TODO()); err != nil {
+		return err
+	}
+
 	s.lock.Lock()
 	for i := range users {
 		s.addUserLocked(&users[i])

@@ -82,3 +82,13 @@ func TestSqliteUserCreatedAt(t *testing.T) {
 
 	testUserCreatedAt(t, db)
 }
+
+func TestSqliteDebugTargets(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testDebugTargets(t, db)
+}

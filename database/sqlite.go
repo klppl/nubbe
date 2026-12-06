@@ -368,6 +368,12 @@ func (db *SqliteDB) DeleteUser(ctx context.Context, id int64) error {
 		return err
 	}
 
+	_, err = tx.ExecContext(ctx, `DELETE FROM DebugTarget
+		WHERE user = ?`, id)
+	if err != nil {
+		return err
+	}
+
 	_, err = tx.ExecContext(ctx, `DELETE FROM DeviceCertificate
 		WHERE user = ?`, id)
 	if err != nil {
@@ -1379,4 +1385,47 @@ func quoteFTSQuery(query string) string {
 		sb.WriteRune('"')
 	}
 	return sb.String()
+}
+
+func (db *SqliteDB) ListDebugTargets(ctx context.Context) ([]DebugTarget, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	rows, err := db.db.QueryContext(ctx, `
+		SELECT User.username, DebugTarget.network
+		FROM DebugTarget, User
+		WHERE DebugTarget.user = User.id
+		ORDER BY User.username, DebugTarget.network`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []DebugTarget
+	for rows.Next() {
+		var t DebugTarget
+		if err := rows.Scan(&t.Username, &t.Network); err != nil {
+			return nil, err
+		}
+		targets = append(targets, t)
+	}
+	return targets, rows.Err()
+}
+
+func (db *SqliteDB) StoreDebugTarget(ctx context.Context, userID int64, network string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		INSERT INTO DebugTarget(user, network) VALUES (?, ?)
+		ON CONFLICT DO NOTHING`, userID, network)
+	return err
+}
+
+func (db *SqliteDB) DeleteDebugTarget(ctx context.Context, userID int64, network string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `DELETE FROM DebugTarget WHERE user = ? AND network = ?`, userID, network)
+	return err
 }

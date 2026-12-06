@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/logging"
 )
 
@@ -63,7 +64,13 @@ func TestServiceServerDebug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &Server{}
+	db := createTempSqliteDB(t)
+	for _, name := range []string{"alice", "bob"} {
+		if err := db.StoreUser(context.Background(), &database.User{Username: name, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := NewServer(db)
 	srv.SetLogging(logs)
 
 	var out []string
@@ -103,5 +110,22 @@ func TestServiceServerDebug(t *testing.T) {
 	}
 	if err := run("maybe"); err == nil {
 		t.Errorf("invalid argument should fail")
+	}
+	if err := run("on", "nobody"); err == nil {
+		t.Errorf("unknown user should fail")
+	}
+
+	// Targets survive a restart: a fresh server on the same DB restores them.
+	logs2, err := logging.New(logging.Options{Writer: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv2 := NewServer(db)
+	srv2.SetLogging(logs2)
+	if err := srv2.loadDebugTargets(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs2.DebugTargets(); len(got) != 1 || got[0] != (logging.DebugTarget{User: "bob", Network: "libera"}) {
+		t.Errorf("restored targets = %v", got)
 	}
 }

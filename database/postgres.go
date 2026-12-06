@@ -1198,3 +1198,46 @@ func (c *postgresMetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(postgresNetworksTotalDesc, prometheus.GaugeValue, float64(grouped), "*")
 	}
 }
+
+func (db *PostgresDB) ListDebugTargets(ctx context.Context) ([]DebugTarget, error) {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	rows, err := db.db.QueryContext(ctx, `
+		SELECT u.username, t.network
+		FROM "DebugTarget" t
+		JOIN "User" u ON t."user" = u.id
+		ORDER BY u.username, t.network`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []DebugTarget
+	for rows.Next() {
+		var t DebugTarget
+		if err := rows.Scan(&t.Username, &t.Network); err != nil {
+			return nil, err
+		}
+		targets = append(targets, t)
+	}
+	return targets, rows.Err()
+}
+
+func (db *PostgresDB) StoreDebugTarget(ctx context.Context, userID int64, network string) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		INSERT INTO "DebugTarget" ("user", network) VALUES ($1, $2)
+		ON CONFLICT DO NOTHING`, userID, network)
+	return err
+}
+
+func (db *PostgresDB) DeleteDebugTarget(ctx context.Context, userID int64, network string) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE "user" = $1 AND network = $2`, userID, network)
+	return err
+}
