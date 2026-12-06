@@ -91,6 +91,7 @@ type eventTryRegainNick struct {
 type eventUserRun struct {
 	params []string
 	ch     chan userRunMsg
+	busy   []*user // users blocked waiting for the command to complete
 }
 
 type deliveredClientMap map[string]string // client name -> msg ID
@@ -924,6 +925,7 @@ func (u *user) run() {
 				Context: ctx,
 				user:    u,
 				srv:     u.srv,
+				busy:    e.busy,
 				// Here we are setting an admin context on any user run command
 				// that is run.
 				// As a reminder, user run can only be run by an admin.

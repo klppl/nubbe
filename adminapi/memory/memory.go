@@ -186,7 +186,10 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 	if err := validateUsername(username); err != nil {
 		return nil, err
 	}
-	if p.Password == nil || *p.Password == "" {
+	if err := checkPasswordParams(p); err != nil {
+		return nil, err
+	}
+	if !p.DisablePassword && (p.Password == nil || *p.Password == "") {
 		return nil, adminapi.InvalidError("password is required")
 	}
 	maxNet := -1
@@ -197,9 +200,12 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 		maxNet = *p.MaxNetworks
 	}
 
-	hash, err := hashPassword(*p.Password, s.bcryptCost)
-	if err != nil {
-		return nil, err
+	var hash []byte
+	if !p.DisablePassword {
+		var err error
+		if hash, err = hashPassword(*p.Password, s.bcryptCost); err != nil {
+			return nil, err
+		}
 	}
 
 	enabled := true
@@ -250,8 +256,11 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 		return adminapi.InvalidError("max networks must be -1 or greater")
 	}
 
+	if err := checkPasswordParams(p); err != nil {
+		return err
+	}
 	var newHash []byte
-	if p.Password != nil {
+	if p.Password != nil && !p.DisablePassword {
 		if *p.Password == "" {
 			return adminapi.InvalidError("password cannot be empty")
 		}
@@ -269,7 +278,7 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 	if !ok {
 		return adminapi.ErrNotFound
 	}
-	if newHash != nil {
+	if newHash != nil || p.DisablePassword {
 		entry.passwordHash = newHash
 	}
 	if p.Admin != nil {
@@ -355,7 +364,7 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 	if !ok {
 		return nil, adminapi.ErrNotFound
 	}
-	if entry.user.MaxNetworks >= 0 && len(entry.networks) >= entry.user.MaxNetworks {
+	if !p.IgnoreLimit && entry.user.MaxNetworks >= 0 && len(entry.networks) >= entry.user.MaxNetworks {
 		return nil, adminapi.InvalidError("maximum number of networks reached")
 	}
 
@@ -519,6 +528,13 @@ func validateUsername(username string) error {
 		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' {
 			return adminapi.InvalidError("username contains invalid characters")
 		}
+	}
+	return nil
+}
+
+func checkPasswordParams(p adminapi.UserParams) error {
+	if p.DisablePassword && p.Password != nil && *p.Password != "" {
+		return adminapi.InvalidError("password and disable-password are mutually exclusive")
 	}
 	return nil
 }

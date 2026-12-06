@@ -88,12 +88,16 @@ type LogRecord struct {
 // UserParams holds optional fields for creating or partially updating a user.
 // Nil pointer fields are left unchanged on update or defaulted on create.
 type UserParams struct {
-	Password    *string
-	Admin       *bool
-	Enabled     *bool
-	Nick        *string
-	Realname    *string
-	MaxNetworks *int
+	Password *string
+	// DisablePassword clears the password, so that the user can only log
+	// in with other mechanisms (e.g. client certificates). It is mutually
+	// exclusive with a non-empty Password.
+	DisablePassword bool
+	Admin           *bool
+	Enabled         *bool
+	Nick            *string
+	Realname        *string
+	MaxNetworks     *int
 }
 
 // NetworkParams holds optional fields for creating or partially updating a
@@ -111,6 +115,10 @@ type NetworkParams struct {
 	TLSInsecureSkipVerify *bool
 	AutoAway              *bool
 	Enabled               *bool
+
+	// IgnoreLimit skips the maximum number of enabled networks check. It is
+	// an operation flag, not a stored field.
+	IgnoreLimit bool
 }
 
 // Service is the transport-neutral administration contract implemented by the

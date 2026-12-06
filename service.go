@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io/ioutil"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +22,7 @@ import (
 
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 )
 
@@ -43,9 +46,12 @@ type serviceContext struct {
 	network *network        // optional
 	user    *user           // optional
 	dc      *downstreamConn // optional
-	srv     *Server
-	admin   bool
-	print   func(string)
+	// busy lists users whose goroutines are blocked waiting for this
+	// command to complete (nested "user run" commands).
+	busy  []*user
+	srv   *Server
+	admin bool
+	print func(string)
 }
 
 type serviceCommandSet map[string]*serviceCommand
@@ -571,77 +577,45 @@ func newNetworkFlagSet() *networkFlagSet {
 	return fs
 }
 
-func (fs *networkFlagSet) update(network *database.Network) error {
-	if fs.Addr != nil {
-		if addrParts := strings.SplitN(*fs.Addr, "://", 2); len(addrParts) == 2 {
-			scheme := addrParts[0]
-			switch scheme {
-			case "ircs", "irc+insecure", "irc+unix":
-			default:
-				return fmt.Errorf("unknown scheme %q (supported schemes: ircs, irc+insecure, irc+unix)", scheme)
-			}
-		}
-		network.Addr = *fs.Addr
-	}
-	if fs.Name != nil {
-		if *fs.Name == "*" {
-			return fmt.Errorf("the network name %q is reserved", *fs.Name)
-		}
-		network.Name = *fs.Name
-	}
-	if fs.Nick != nil {
-		network.Nick = *fs.Nick
-	}
-	if fs.Username != nil {
-		network.Username = *fs.Username
-	}
-	if fs.Pass != nil {
-		network.Pass = *fs.Pass
-	}
-	if fs.Realname != nil {
-		network.Realname = *fs.Realname
-	}
-	if fs.CertFP != nil {
-		certFP := strings.ToLower(strings.ReplaceAll(*fs.CertFP, ":", ""))
-		if _, err := hex.DecodeString(certFP); err != nil {
-			return fmt.Errorf("the certificate fingerprint must be hex-encoded")
-		}
-		if len(certFP) == 0 {
-			network.CertFP = ""
-		} else if len(certFP) == 64 {
-			network.CertFP = "sha-256:" + certFP
-		} else if len(certFP) == 128 {
-			network.CertFP = "sha-512:" + certFP
-		} else {
-			return fmt.Errorf("the certificate fingerprint must be a SHA256 or SHA512 hash")
-		}
-	}
-	if fs.TLSInsecureSkipVerify != nil {
-		network.TLSInsecureSkipVerify = *fs.TLSInsecureSkipVerify
-	}
-	if fs.AutoAway != nil {
-		network.AutoAway = *fs.AutoAway
-	}
-	if fs.Enabled != nil {
-		network.Enabled = *fs.Enabled
+// params returns the network parameters set by the flags.
+func (fs *networkFlagSet) params() adminapi.NetworkParams {
+	p := adminapi.NetworkParams{
+		Name:                  fs.Name,
+		Addr:                  fs.Addr,
+		Nick:                  fs.Nick,
+		Username:              fs.Username,
+		Realname:              fs.Realname,
+		Pass:                  fs.Pass,
+		CertFP:                fs.CertFP,
+		TLSInsecureSkipVerify: fs.TLSInsecureSkipVerify,
+		AutoAway:              fs.AutoAway,
+		Enabled:               fs.Enabled,
+		IgnoreLimit:           fs.IgnoreLimit,
 	}
 	if fs.ConnectCommands != nil {
-		if len(fs.ConnectCommands) == 1 && fs.ConnectCommands[0] == "" {
-			network.ConnectCommands = nil
-		} else {
-			if len(fs.ConnectCommands) > 20 {
-				return fmt.Errorf("too many -connect-command flags supplied")
-			}
-			for _, command := range fs.ConnectCommands {
-				_, err := irc.ParseMessage(command)
-				if err != nil {
-					return fmt.Errorf("flag -connect-command must be a valid raw irc command string: %q: %v", command, err)
-				}
-			}
-			network.ConnectCommands = fs.ConnectCommands
-		}
+		p.ConnectCommands = &fs.ConnectCommands
 	}
-	return nil
+	return p
+}
+
+// adminService returns the shared user and network management layer, set up
+// for the goroutine this command runs on.
+func (ctx *serviceContext) adminService() *adminService {
+	return &adminService{
+		srv:    ctx.srv,
+		self:   ctx.user,
+		selfDC: ctx.dc,
+		busy:   ctx.busy,
+	}
+}
+
+// serviceError formats an error returned by the admin service. Validation
+// errors are returned as-is, so that they are identical across interfaces.
+func serviceError(err error, format string, args ...any) error {
+	if errors.Is(err, adminapi.ErrInvalid) || errors.Is(err, adminapi.ErrForbidden) {
+		return err
+	}
+	return fmt.Errorf(format+": %v", append(args, err)...)
 }
 
 func handleServiceNetworkCreate(ctx *serviceContext, params []string) error {
@@ -659,17 +633,12 @@ func handleServiceNetworkCreate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("you must be an admin to use the flag -ignore-limit")
 	}
 
-	record := database.NewNetwork(*fs.Addr)
-	if err := fs.update(record); err != nil {
-		return err
-	}
-
-	network, err := ctx.user.createNetwork(ctx, record, !fs.IgnoreLimit)
+	record, err := ctx.adminService().createNetwork(ctx, ctx.user.Username, fs.params())
 	if err != nil {
-		return fmt.Errorf("could not create network: %v", err)
+		return serviceError(err, "could not create network")
 	}
 
-	ctx.print(fmt.Sprintf("created network %q", network.GetName()))
+	ctx.print(fmt.Sprintf("created network %q", record.GetName()))
 	return nil
 }
 
@@ -745,18 +714,12 @@ func handleServiceNetworkUpdate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("you must be an admin to use the flag -ignore-limit")
 	}
 
-	record := net.Network // copy network record because we'll mutate it
-	wasEnabled := record.Enabled
-	if err := fs.update(&record); err != nil {
-		return err
-	}
-
-	network, err := ctx.user.updateNetwork(ctx, &record, !fs.IgnoreLimit && !wasEnabled)
+	record, err := ctx.adminService().updateNetwork(ctx, ctx.user.Username, net.ID, fs.params())
 	if err != nil {
-		return fmt.Errorf("could not update network: %v", err)
+		return serviceError(err, "could not update network")
 	}
 
-	ctx.print(fmt.Sprintf("updated network %q", network.GetName()))
+	ctx.print(fmt.Sprintf("updated network %q", record.GetName()))
 	return nil
 }
 
@@ -769,7 +732,7 @@ func handleServiceNetworkDelete(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	if err := ctx.user.deleteNetwork(ctx, net.ID); err != nil {
+	if err := ctx.adminService().DeleteNetwork(ctx, ctx.user.Username, net.ID); err != nil {
 		return err
 	}
 
@@ -990,56 +953,72 @@ func handleServiceSASLReset(ctx *serviceContext, params []string) error {
 	return nil
 }
 
+// serviceUserError formats an error returned by the admin service for an
+// operation on username.
+func serviceUserError(err error, username string) error {
+	if errors.Is(err, adminapi.ErrNotFound) {
+		return fmt.Errorf("unknown username %q", username)
+	}
+	return err
+}
+
 func handleUserStatus(ctx *serviceContext, params []string) error {
 	if len(params) > 1 {
 		return fmt.Errorf("expected 0 or 1 argument")
 	}
 
+	svc := ctx.adminService()
+
 	// Limit to a small amount of users to avoid sending
 	// thousands of messages on large instances.
-	users := make([]database.User, 0, 50)
+	const maxUsers = 50
+	var users []database.User
 	var n int
 
 	if len(params) == 0 {
-		ctx.srv.lock.Lock()
-		n = len(ctx.srv.users)
-		for _, user := range ctx.srv.users {
-			if len(users) == cap(users) {
-				break
-			}
-			users = append(users, user.User)
+		var err error
+		users, err = ctx.srv.db.ListUsers(ctx)
+		if err != nil {
+			return fmt.Errorf("could not list users: %v", err)
 		}
-		ctx.srv.lock.Unlock()
+		sort.Slice(users, func(i, j int) bool {
+			return users[i].Username < users[j].Username
+		})
+		n = len(users)
+		if len(users) > maxUsers {
+			users = users[:maxUsers]
+		}
 	} else {
 		username := params[0]
-		u := ctx.srv.getUser(username)
-		if u == nil {
-			return fmt.Errorf("unknown username %q", username)
+		record, err := svc.getUserRecord(ctx, username)
+		if err != nil {
+			return serviceUserError(err, username)
 		}
-		users = append(users, u.User)
+		users = append(users, *record)
 		n = 1
 	}
 
-	for _, user := range users {
+	for i := range users {
+		st, err := svc.userStatus(ctx, &users[i])
+		if err != nil {
+			return fmt.Errorf("could not get status of user %q: %v", users[i].Username, err)
+		}
+
 		var attrs []string
-		if user.Admin {
+		if st.Admin {
 			attrs = append(attrs, "admin")
 		}
-		if !user.Enabled {
+		if !st.Enabled {
 			attrs = append(attrs, "disabled")
 		}
 
-		line := user.Username
+		line := st.Username
 		if len(attrs) > 0 {
 			line += " (" + strings.Join(attrs, ", ") + ")"
 		}
-		networks, err := ctx.srv.db.ListNetworks(ctx, user.ID)
-		if err != nil {
-			return fmt.Errorf("could not get networks of user %q: %v", user.Username, err)
-		}
-		line += fmt.Sprintf(": %d networks", len(networks))
-		if user.MaxNetworks >= 0 {
-			line += fmt.Sprintf(" (%d max)", user.MaxNetworks)
+		line += fmt.Sprintf(": %d networks", len(st.Networks))
+		if st.MaxNetworks >= 0 {
+			line += fmt.Sprintf(" (%d max)", st.MaxNetworks)
 		}
 		ctx.print(line)
 	}
@@ -1077,19 +1056,19 @@ func handleUserCreate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("flag -password is required")
 	}
 
-	user := database.NewUser(*username)
-	user.Nick = *nick
-	user.Realname = *realname
-	user.Admin = *admin
-	user.Enabled = *enabled
-	user.MaxNetworks = *maxNetworks
-	if !*disablePassword {
-		if err := user.SetPassword(*password); err != nil {
-			return err
-		}
+	p := adminapi.UserParams{
+		DisablePassword: *disablePassword,
+		Admin:           admin,
+		Enabled:         enabled,
+		Nick:            nick,
+		Realname:        realname,
+		MaxNetworks:     maxNetworks,
 	}
-	if _, err := ctx.srv.createUser(ctx, user); err != nil {
-		return fmt.Errorf("could not create user: %v", err)
+	if !*disablePassword {
+		p.Password = password
+	}
+	if _, err := ctx.adminService().CreateUser(ctx, *username, p); err != nil {
+		return serviceError(err, "could not create user")
 	}
 
 	ctx.print(fmt.Sprintf("created user %q", *username))
@@ -1136,51 +1115,8 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 		if !ctx.admin {
 			return fmt.Errorf("you must be an admin to update other users")
 		}
-		if nick != nil {
-			return fmt.Errorf("cannot update -nick of other user")
-		}
-		if realname != nil {
-			return fmt.Errorf("cannot update -realname of other user")
-		}
-
-		var hashed *string
-		if password != nil {
-			var passwordRecord database.User
-			if err := passwordRecord.SetPassword(*password); err != nil {
-				return err
-			}
-			hashed = &passwordRecord.Password
-		}
-		if disablePassword {
-			hashedStr := ""
-			hashed = &hashedStr
-		}
-
-		u := ctx.srv.getUser(username)
-		if u == nil {
-			return fmt.Errorf("unknown username %q", username)
-		}
-
-		done := make(chan error, 1)
-		event := eventUserUpdate{
-			password:    hashed,
-			admin:       admin,
-			enabled:     enabled,
-			maxNetworks: maxNetworks,
-			done:        done,
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case u.events <- event:
-		}
-		// TODO: send context to the other side
-		if err := <-done; err != nil {
-			return err
-		}
-
-		ctx.print(fmt.Sprintf("updated user %q", username))
 	} else {
+		username = ctx.user.Username
 		if admin != nil {
 			return fmt.Errorf("cannot update -admin of own user")
 		}
@@ -1190,34 +1126,22 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 		if maxNetworks != nil && !ctx.admin {
 			return fmt.Errorf("cannot update -max-networks of own user")
 		}
-
-		err := ctx.user.updateUser(ctx, func(record *database.User) error {
-			if password != nil {
-				if err := record.SetPassword(*password); err != nil {
-					return err
-				}
-			}
-			if disablePassword {
-				record.Password = ""
-			}
-			if nick != nil {
-				record.Nick = *nick
-			}
-			if realname != nil {
-				record.Realname = *realname
-			}
-			if maxNetworks != nil {
-				record.MaxNetworks = *maxNetworks
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-
-		ctx.print(fmt.Sprintf("updated user %q", ctx.user.Username))
 	}
 
+	err := ctx.adminService().UpdateUser(ctx, username, adminapi.UserParams{
+		Password:        password,
+		DisablePassword: disablePassword,
+		Admin:           admin,
+		Enabled:         enabled,
+		Nick:            nick,
+		Realname:        realname,
+		MaxNetworks:     maxNetworks,
+	})
+	if err != nil {
+		return serviceUserError(err, username)
+	}
+
+	ctx.print(fmt.Sprintf("updated user %q", username))
 	return nil
 }
 
@@ -1236,9 +1160,9 @@ func handleUserDelete(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("only admins may delete other users")
 	}
 
-	u := ctx.srv.getUser(username)
-	if u == nil {
-		return fmt.Errorf("unknown username %q", username)
+	svc := ctx.adminService()
+	if _, err := svc.getUserRecord(ctx, username); err != nil {
+		return serviceUserError(err, username)
 	}
 
 	if len(params) < 2 {
@@ -1250,23 +1174,14 @@ func handleUserDelete(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("provided confirmation token doesn't match user")
 	}
 
-	var deleteCtx context.Context = ctx
+	// Deleting ourselves completes once this command returns
+	if err := svc.DeleteUser(ctx, username); err != nil {
+		return serviceUserError(err, username)
+	}
+
 	if self {
 		ctx.print(fmt.Sprintf("Goodbye %s, deleting your account. There will be no further confirmation.", username))
-		// We can't use ctx here, because it'll be cancelled once we close the
-		// downstream connection
-		deleteCtx = context.TODO()
-	}
-
-	if err := u.stop(deleteCtx); err != nil {
-		return fmt.Errorf("failed to stop user: %v", err)
-	}
-
-	if err := ctx.srv.db.DeleteUser(deleteCtx, u.ID); err != nil {
-		return fmt.Errorf("failed to delete user: %v", err)
-	}
-
-	if !self {
+	} else {
 		ctx.print(fmt.Sprintf("deleted user %q", username))
 	}
 
@@ -1293,11 +1208,21 @@ func handleUserRun(ctx *serviceContext, params []string) error {
 	if u == nil {
 		return fmt.Errorf("unknown username %q", username)
 	}
+	if slices.Contains(ctx.busy, u) {
+		return fmt.Errorf("cannot run a command as %q: it is waiting for this command to complete", username)
+	}
+
+	// While u runs the command, our own goroutine is blocked
+	busy := ctx.busy
+	if ctx.user != nil {
+		busy = append(slices.Clip(busy), ctx.user)
+	}
 
 	msgCh := make(chan userRunMsg, 1)
 	ev := eventUserRun{
 		params: params,
 		ch:     msgCh,
+		busy:   busy,
 	}
 	select {
 	case <-ctx.Done():
