@@ -42,9 +42,9 @@ marked as away by default.
 
 nubbed will reload the configuration file, the TLS certificate/key and the MOTD
 file when it receives the HUP signal. The configuration options _listen_, _db_,
-_message-store_ and the path of _log-file_ cannot be reloaded. On HUP, the log
-file is also reopened, so that it can be rotated by external tools such as
-logrotate.
+_message-store_, _plugin_ and the path of _log-file_ cannot be reloaded. On HUP,
+the log file is also reopened, so that it can be rotated by external tools such
+as logrotate.
 
 Administrators can broadcast a message to all bouncer users via _/notice
 $<hostname> <text>_, or via _/notice $\* <text>_ if the connection isn't bound
@@ -360,6 +360,26 @@ The following directives are supported:
 
 	At startup, nubbed logs a warning for each saved network that uses an
 	insecure upstream connection.
+
+*plugin* <name> [{ ... }]
+	Enable a compiled-in plugin. Can be specified multiple times; plugins are
+	invoked in the order they appear in the configuration file. Plugin names
+	must be non-empty, unique, and match a plugin compiled into nubbed.
+
+	Child directives inside the block are passed as key-value configuration to
+	the plugin. Repeated keys and multiple parameters are combined in order.
+
+	Example:
+
+	```
+	plugin highlight {
+		keyword alert
+		keyword "production down"
+	}
+	```
+
+	Changes to _plugin_ directives require a restart of nubbed. On HUP, nubbed
+	logs a warning if the plugin configuration has changed.
 
 # SECURITY
 
