@@ -2,13 +2,9 @@ package nubbe
 
 import (
 	"context"
-	"crypto"
 	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -256,6 +252,17 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 		return nil, err
 	}
 
+	transport, err := networkUpstreamTransport(&network.Network)
+	if err != nil {
+		return nil, err
+	}
+	// Re-check the policy on every connect: it may have changed (SIGHUP)
+	// since the network was saved.
+	policy := network.user.srv.Config().UpstreamInsecure
+	if err := checkUpstreamInsecurePolicy(policy, network.user.Admin, &network.Network); err != nil {
+		return nil, fmt.Errorf("refused by server policy: %v", err)
+	}
+
 	var netConn net.Conn
 	switch u.Scheme {
 	case "ircs":
@@ -266,59 +273,23 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 			addr = u.Host + ":6697"
 		}
 
-		tlsConfig := &tls.Config{ServerName: host, NextProtos: []string{"irc"}}
+		tlsConfig, err := upstreamTLSConfig(&network.Network, host)
+		if err != nil {
+			return nil, err
+		}
 		if network.SASL.Mechanism == "EXTERNAL" {
-			if network.SASL.External.CertBlob == nil {
-				return nil, fmt.Errorf("missing certificate for authentication")
-			}
-			if network.SASL.External.PrivKeyBlob == nil {
-				return nil, fmt.Errorf("missing private key for authentication")
-			}
-			key, err := x509.ParsePKCS8PrivateKey(network.SASL.External.PrivKeyBlob)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse private key: %v", err)
-			}
-			tlsConfig.Certificates = []tls.Certificate{
-				{
-					Certificate: [][]byte{network.SASL.External.CertBlob},
-					PrivateKey:  key.(crypto.PrivateKey),
-				},
-			}
 			logger.Info("using TLS client certificate", "sha256", fmt.Sprintf("%x", sha256.Sum256(network.SASL.External.CertBlob)))
 		}
 
-		if network.CertFP != "" {
-			tlsConfig.InsecureSkipVerify = true
-			tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-				if len(rawCerts) == 0 {
-					return fmt.Errorf("the server didn't present any TLS certificate")
-				}
-
-				parts := strings.SplitN(network.CertFP, ":", 2)
-				algo, localCertFP := parts[0], parts[1]
-
-				for _, rawCert := range rawCerts {
-					var remoteCertFP string
-					switch algo {
-					case "sha-512":
-						sum := sha512.Sum512(rawCert)
-						remoteCertFP = hex.EncodeToString(sum[:])
-					case "sha-256":
-						sum := sha256.Sum256(rawCert)
-						remoteCertFP = hex.EncodeToString(sum[:])
-					}
-
-					if remoteCertFP == localCertFP {
-						return nil // fingerprints match
-					}
-				}
-
-				// Fingerprints don't match, let's give the user a fingerprint
-				// they can use to connect
-				sum := sha512.Sum512(rawCerts[0])
-				remoteCertFP := hex.EncodeToString(sum[:])
-				return fmt.Errorf("the configured TLS certificate fingerprint doesn't match the server's - %s", remoteCertFP)
+		switch transport {
+		case upstreamTransportPinned:
+			if network.TLSInsecureSkipVerify {
+				logger.Info("using TLS certificate pinning, ignoring tls-insecure-skip-verify", "addr", addr, "certfp", network.CertFP)
+			} else {
+				logger.Info("using TLS certificate pinning", "addr", addr, "certfp", network.CertFP)
 			}
+		case upstreamTransportUnverified:
+			logger.Warn("TLS certificate verification disabled for this network", "addr", addr, "policy", policy)
 		}
 
 		logger.Info("connecting to TLS server", "addr", addr)
@@ -337,7 +308,7 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 			addr = u.Host + ":6667"
 		}
 
-		logger.Info("connecting to plain-text server", "addr", addr)
+		logger.Warn("connecting to upstream over plain-text, traffic is unencrypted", "addr", addr, "policy", policy)
 		netConn, err = dialTCP(ctx, network.user, addr)
 		if err != nil {
 			return nil, err

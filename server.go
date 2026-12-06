@@ -164,8 +164,9 @@ func NewServer(db database.Database) *Server {
 	}
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{
-			Hostname:        "localhost",
-			MaxUserNetworks: -1,
+			Hostname:         "localhost",
+			MaxUserNetworks:  -1,
+			UpstreamInsecure: config.UpstreamInsecureAllow,
 		},
 		Auth: auth.NewInternal(),
 	})

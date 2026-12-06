@@ -1117,6 +1117,9 @@ func (u *user) createNetwork(ctx context.Context, record *database.Network, enfo
 	if err := u.checkNetwork(record); err != nil {
 		return nil, err
 	}
+	if err := checkUpstreamInsecurePolicy(u.srv.Config().UpstreamInsecure, u.Admin, record); err != nil {
+		return nil, err
+	}
 
 	network := newNetwork(u, record, nil)
 	err := u.srv.db.StoreNetwork(ctx, u.ID, &network.Network)
@@ -1159,6 +1162,10 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 	network := u.getNetworkByID(record.ID)
 	if network == nil {
 		panic("tried updating a non-existing network")
+	}
+
+	if err := checkUpstreamInsecurePolicyChange(u.srv.Config().UpstreamInsecure, u.Admin, &network.Network, record); err != nil {
+		return nil, err
 	}
 
 	if err := u.srv.db.StoreNetwork(ctx, u.ID, record); err != nil {
