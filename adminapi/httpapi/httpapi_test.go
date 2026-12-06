@@ -475,3 +475,31 @@ func TestRequestValidation(t *testing.T) {
 		}
 	})
 }
+
+// Operation flags that aren't stored fields must still cross the wire.
+func TestOperationFlags(t *testing.T) {
+	svc := memory.New(memory.Options{BcryptCost: bcrypt.MinCost})
+	_, client := startUnixServer(t, svc, nil)
+	ctx := context.Background()
+
+	pw := "secret"
+	zero := 0
+	if _, err := client.CreateUser(ctx, "alice", adminapi.UserParams{Password: &pw, MaxNetworks: &zero}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	addr := "ircs://irc.example.org"
+	if _, err := client.CreateNetwork(ctx, "alice", adminapi.NetworkParams{Addr: &addr}); !errors.Is(err, adminapi.ErrInvalid) {
+		t.Fatalf("CreateNetwork over limit: want ErrInvalid, got %v", err)
+	}
+	if _, err := client.CreateNetwork(ctx, "alice", adminapi.NetworkParams{Addr: &addr, IgnoreLimit: true}); err != nil {
+		t.Fatalf("CreateNetwork with IgnoreLimit: %v", err)
+	}
+
+	if err := client.UpdateUser(ctx, "alice", adminapi.UserParams{DisablePassword: true}); err != nil {
+		t.Fatalf("UpdateUser DisablePassword: %v", err)
+	}
+	if _, err := client.Authenticate(ctx, "alice", pw); !errors.Is(err, adminapi.ErrUnauthorized) {
+		t.Errorf("Authenticate after DisablePassword: want ErrUnauthorized, got %v", err)
+	}
+}

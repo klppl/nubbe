@@ -83,7 +83,8 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user update* <name> [options...]
 	Update an existing user account. Accepts the same flags as *api user
 	create*, plus *-password-prompt* to prompt interactively for a new
-	password.
+	password, and *-disable-password* to clear the password so the user can
+	only log in with other mechanisms such as client certificates.
 
 *api user delete* <name>
 	Delete a user account.
@@ -122,7 +123,8 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		times. Pass an empty string on update to clear all commands.
 
 	*-certfp* <fingerprint>
-		Pinned SHA-512 TLS certificate fingerprint.
+		Pinned SHA-256 or SHA-512 TLS certificate fingerprint. An empty value
+		clears it.
 
 	*-tls-insecure-skip-verify* [true|false]
 		Disable TLS certificate verification (insecure; prefer *-certfp*).
@@ -132,6 +134,9 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 	*-enabled* [true|false]
 		Enable or disable the network.
+
+	*-ignore-limit*
+		Skip the user's maximum enabled networks check for this request.
 
 *api network update* <user> <id> [options...]
 	Update an existing network. Accepts the same flags as *api network create*.

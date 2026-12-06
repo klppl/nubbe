@@ -440,6 +440,7 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 	var (
 		passwordStdin  bool
 		passwordPrompt bool
+		noPassword     bool
 		admin          optionalBool
 		enabled        optionalBool
 		nick           optionalString
@@ -450,6 +451,7 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 	opts.addCommonFlags(fs)
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "read new user password from stdin")
 	fs.BoolVar(&passwordPrompt, "password-prompt", false, "prompt interactively for a new password")
+	fs.BoolVar(&noPassword, "disable-password", false, "clear the password (password-less login only, e.g. client certificates)")
 	fs.Var(&admin, "admin", "grant or revoke administrator privileges (true|false)")
 	fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
 	fs.Var(&nick, "nick", "default nickname")
@@ -461,13 +463,16 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin] [-password-prompt] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]")
+		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]")
 	}
 	if err := opts.validateOutput(); err != nil {
 		return err
 	}
 	if passwordStdin && passwordPrompt {
 		return fmt.Errorf("cannot specify both -password-stdin and -password-prompt")
+	}
+	if noPassword && (passwordStdin || passwordPrompt) {
+		return fmt.Errorf("cannot combine -disable-password with a new password")
 	}
 
 	var pwPtr *string
@@ -486,8 +491,10 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		Nick:        nick.ptr(),
 		Realname:    realname.ptr(),
 		MaxNetworks: maxNetworks.ptr(),
+
+		DisablePassword: noPassword,
 	}
-	if params.Password == nil && params.Admin == nil && params.Enabled == nil &&
+	if params.Password == nil && !params.DisablePassword && params.Admin == nil && params.Enabled == nil &&
 		params.Nick == nil && params.Realname == nil && params.MaxNetworks == nil {
 		return fmt.Errorf("no fields specified to update")
 	}
@@ -627,6 +634,7 @@ type networkFlagValues struct {
 	tlsInsecureSkipVerify optionalBool
 	autoAway              optionalBool
 	enabled               optionalBool
+	ignoreLimit           bool
 }
 
 func (f *networkFlagValues) register(fs *flag.FlagSet) {
@@ -637,10 +645,11 @@ func (f *networkFlagValues) register(fs *flag.FlagSet) {
 	fs.Var(&f.realname, "realname", "IRC realname")
 	fs.Var(&f.pass, "pass", "upstream server password")
 	fs.Var(&f.connectCommands, "connect-command", "raw IRC command to send on connect (repeatable; empty string clears)")
-	fs.Var(&f.certfp, "certfp", "pinned SHA-512 TLS certificate fingerprint")
+	fs.Var(&f.certfp, "certfp", "pinned SHA-256 or SHA-512 TLS certificate fingerprint (empty string clears)")
 	fs.Var(&f.tlsInsecureSkipVerify, "tls-insecure-skip-verify", "disable TLS certificate verification (true|false)")
 	fs.Var(&f.autoAway, "auto-away", "automatically mark away when detached (true|false)")
 	fs.Var(&f.enabled, "enabled", "enable or disable network (true|false)")
+	fs.BoolVar(&f.ignoreLimit, "ignore-limit", false, "skip the user's maximum enabled networks check")
 }
 
 func (f *networkFlagValues) toParams() adminapi.NetworkParams {
@@ -656,6 +665,7 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 		TLSInsecureSkipVerify: f.tlsInsecureSkipVerify.ptr(),
 		AutoAway:              f.autoAway.ptr(),
 		Enabled:               f.enabled.ptr(),
+		IgnoreLimit:           f.ignoreLimit,
 	}
 }
 

@@ -101,6 +101,8 @@ type UserParams struct {
 	Nick        *string `json:"nick,omitempty"`
 	Realname    *string `json:"realname,omitempty"`
 	MaxNetworks *int    `json:"max_networks,omitempty"`
+	// DisablePassword clears the password (password-less login only).
+	DisablePassword bool `json:"disable_password,omitempty"`
 }
 
 // CreateUserRequest is the JSON body for POST /v1/users.
@@ -128,6 +130,8 @@ type NetworkParams struct {
 	TLSInsecureSkipVerify *bool     `json:"tls_insecure_skip_verify,omitempty"`
 	AutoAway              *bool     `json:"auto_away,omitempty"`
 	Enabled               *bool     `json:"enabled,omitempty"`
+	// IgnoreLimit skips the max-networks check for this request.
+	IgnoreLimit bool `json:"ignore_limit,omitempty"`
 }
 
 // FromServerStatus converts an adminapi.ServerStatus to its JSON DTO.
@@ -286,6 +290,8 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		Nick:        p.Nick,
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
+
+		DisablePassword: p.DisablePassword,
 	}
 }
 
@@ -297,6 +303,8 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		Nick:        p.Nick,
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
+
+		DisablePassword: p.DisablePassword,
 	}
 }
 
@@ -313,6 +321,7 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
+		IgnoreLimit:           p.IgnoreLimit,
 	}
 }
 
@@ -329,5 +338,6 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
+		IgnoreLimit:           p.IgnoreLimit,
 	}
 }
