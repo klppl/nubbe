@@ -139,6 +139,11 @@ func handleServicePRIVMSG(ctx *serviceContext, text string) error {
 func handleServiceCommand(ctx *serviceContext, words []string) error {
 	cmd, params, err := serviceCommands.Get(words)
 	if err != nil {
+		if ctx.srv != nil && ctx.srv.plugins != nil && len(words) > 0 {
+			if handled, pluginErr := ctx.srv.handlePluginServiceCommand(ctx, words); handled {
+				return pluginErr
+			}
+		}
 		return fmt.Errorf(`%v (type "help" for a list of commands)`, err)
 	}
 	if cmd.admin && !ctx.admin {
@@ -416,6 +421,11 @@ func handleServiceHelp(ctx *serviceContext, params []string) error {
 	if len(params) > 0 {
 		cmd, rest, err := serviceCommands.Get(params)
 		if err != nil {
+			if ctx.srv != nil && ctx.srv.plugins != nil {
+				if ctx.srv.handlePluginServiceHelp(ctx, params) {
+					return nil
+				}
+			}
 			return err
 		}
 		words := params[:len(params)-len(rest)]
@@ -436,6 +446,9 @@ func handleServiceHelp(ctx *serviceContext, params []string) error {
 	} else {
 		var l []string
 		appendServiceCommandSetHelp(serviceCommands, nil, ctx.admin, ctx.user == nil, &l)
+		if ctx.srv != nil && ctx.srv.plugins != nil {
+			ctx.srv.appendPluginCommandHelp(ctx.admin, &l)
+		}
 		ctx.print("available commands: " + strings.Join(l, ", "))
 	}
 	return nil

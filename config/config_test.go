@@ -4,11 +4,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/plugin"
 )
 
 func loadString(t *testing.T, s string) (*Server, error) {
@@ -98,6 +100,66 @@ func TestUpstreamInsecurePolicyAllows(t *testing.T) {
 		}
 		if got := tc.policy.Allows(false); got != tc.nonAdmin {
 			t.Errorf("%q.Allows(non-admin) = %v, want %v", tc.policy, got, tc.nonAdmin)
+		}
+	}
+}
+
+func TestPluginDirectives(t *testing.T) {
+	srv, err := loadString(t, `
+hostname irc.example.org
+
+plugin highlight {
+	keyword alert
+	keyword "production down"
+	extra a b
+	flag
+}
+
+plugin bare
+
+plugin empty {
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.Hostname != "irc.example.org" {
+		t.Errorf("Hostname = %q, want irc.example.org", srv.Hostname)
+	}
+
+	want := []plugin.PluginConfig{
+		{
+			Name: "highlight",
+			Config: map[string][]string{
+				"keyword": {"alert", "production down"},
+				"extra":   {"a", "b"},
+				"flag":    {},
+			},
+		},
+		{
+			Name: "bare",
+		},
+		{
+			Name: "empty",
+		},
+	}
+	if !reflect.DeepEqual(srv.Plugins, want) {
+		t.Errorf("Plugins = %#v, want %#v", srv.Plugins, want)
+	}
+}
+
+func TestPluginDirectivesInvalid(t *testing.T) {
+	for _, tc := range []struct{ cfg, err string }{
+		{"plugin\n", "requires exactly one parameter"},
+		{"plugin a b\n", "requires exactly one parameter"},
+		{"plugin \"\"\n", "must not be empty"},
+		{"plugin \"  \"\n", "must not be empty"},
+		{"plugin dup\nplugin dup\n", "duplicate plugin"},
+		{"plugin foo {\n\tbar {\n\t\tbaz 1\n\t}\n}\n", "does not accept nested blocks"},
+	} {
+		_, err := loadString(t, tc.cfg)
+		if err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%q: got error %v, want %q", tc.cfg, err, tc.err)
 		}
 	}
 }

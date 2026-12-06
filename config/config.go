@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/klppl/nubbe/fileupload"
 	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/plugin"
 )
 
 var (
@@ -156,6 +158,7 @@ type Server struct {
 	Auth       []Auth
 	FileUpload *FileUpload
 	Log        Log
+	Plugins    []plugin.PluginConfig
 }
 
 func Defaults() *Server {
@@ -230,7 +233,26 @@ func Load(filename string) (*Server, error) {
 	}
 	defer f.Close()
 
-	if err := scfg.NewDecoder(f).Decode(&raw); err != nil {
+	block, err := scfg.Read(f)
+	if err != nil {
+		return nil, err
+	}
+
+	var remaining scfg.Block
+	var pluginDirs []*scfg.Directive
+	for _, dir := range block {
+		if dir.Name == "plugin" {
+			pluginDirs = append(pluginDirs, dir)
+		} else {
+			remaining = append(remaining, dir)
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := scfg.Write(&buf, remaining); err != nil {
+		return nil, err
+	}
+	if err := scfg.NewDecoder(&buf).Decode(&raw); err != nil {
 		return nil, err
 	}
 
@@ -445,7 +467,56 @@ func Load(filename string) (*Server, error) {
 		}
 	}
 
+	if len(pluginDirs) > 0 {
+		plugins, err := parsePlugins(pluginDirs)
+		if err != nil {
+			return nil, err
+		}
+		srv.Plugins = plugins
+	}
+
 	return srv, nil
+}
+
+func parsePlugins(dirs []*scfg.Directive) ([]plugin.PluginConfig, error) {
+	seen := make(map[string]struct{}, len(dirs))
+	out := make([]plugin.PluginConfig, 0, len(dirs))
+	for _, dir := range dirs {
+		if len(dir.Params) != 1 {
+			return nil, fmt.Errorf("directive plugin: requires exactly one parameter (plugin name)")
+		}
+		name := dir.Params[0]
+		if strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("directive plugin: plugin name must not be empty")
+		}
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("directive plugin: duplicate plugin %q", name)
+		}
+		seen[name] = struct{}{}
+
+		var cfg map[string][]string
+		if len(dir.Children) > 0 {
+			cfg = make(map[string][]string, len(dir.Children))
+			for _, child := range dir.Children {
+				if len(child.Children) > 0 {
+					return nil, fmt.Errorf("directive plugin %q: key %q does not accept nested blocks", name, child.Name)
+				}
+				if len(child.Params) == 0 {
+					if _, exists := cfg[child.Name]; !exists {
+						cfg[child.Name] = []string{}
+					}
+					continue
+				}
+				cfg[child.Name] = append(cfg[child.Name], child.Params...)
+			}
+		}
+
+		out = append(out, plugin.PluginConfig{
+			Name:   name,
+			Config: cfg,
+		})
+	}
+	return out, nil
 }
 
 func parseDriverSource(name string, params []string) (driver, source string, err error) {

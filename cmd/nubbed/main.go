@@ -210,6 +210,12 @@ func main() {
 	srv.SetConfig(serverCfg)
 	srv.SetLogging(logs)
 
+	pluginMgr, err := initPlugins(cfg.Plugins, logger)
+	if err != nil {
+		fatal("failed to initialize plugins", "err", err)
+	}
+	srv.SetPlugins(pluginMgr)
+
 	var tlsCfg *tls.Config
 	if cfg.TLS != nil {
 		tlsCfg = &tls.Config{
@@ -425,6 +431,9 @@ func main() {
 			} else {
 				if err := logs.Apply(logOptions(raw.Log)); err != nil {
 					logger.Warn("failed to apply log configuration", "err", err)
+				}
+				if !pluginConfigsEqual(cfg.Plugins, raw.Plugins) {
+					logger.Warn("plugin configuration changed; restart required to apply changes")
 				}
 				warnConfig(raw)
 				srv.SetConfig(serverCfg)

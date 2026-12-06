@@ -539,8 +539,15 @@ func (dc *downstreamConn) sendMessage(ctx context.Context, msg *irc.Message) {
 
 // SendMessage sends an outgoing message.
 //
+// Plugin DownstreamSend hooks run before per-downstream capability filtering.
+//
 // This can only called from the user goroutine.
 func (dc *downstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
+	if dc.registered && dc.user != nil && dc.srv.plugins != nil {
+		if msg = dc.srv.dispatchDownstreamSend(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
+			return
+		}
+	}
 	if !dc.caps.IsEnabled("message-tags") {
 		if msg.Command == "TAGMSG" {
 			return
@@ -1984,6 +1991,11 @@ func (dc *downstreamConn) runUntilRegistered() error {
 }
 
 func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.Message) error {
+	if dc.user != nil && dc.srv.plugins != nil {
+		if msg = dc.srv.dispatchDownstreamMessage(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
+			return nil
+		}
+	}
 	switch msg.Command {
 	case "CAP":
 		return dc.handleCap(ctx, msg)

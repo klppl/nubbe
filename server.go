@@ -29,6 +29,7 @@ import (
 	"github.com/klppl/nubbe/identd"
 	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/plugin"
 )
 
 var (
@@ -145,7 +146,9 @@ type Server struct {
 		workerPanicsTotal          prometheus.Counter
 	}
 
-	webPush *database.WebPushConfig
+	webPush    *database.WebPushConfig
+	plugins    *plugin.Manager
+	pluginHost plugin.Host
 
 	startedAt time.Time // immutable
 }
