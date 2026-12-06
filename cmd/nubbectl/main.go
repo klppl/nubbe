@@ -5,24 +5,42 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"gopkg.in/irc.v4"
 	"log"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/term"
+	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/config"
 )
 
-const usage = `usage: nubbectl [-config path] <command>
+const usage = `usage: nubbectl [-config path] <bouncerserv command...>
+       nubbectl [-config path] [-socket path] [-o text|json] api <subcommand> [args...]
+
+API subcommands:
+  api status
+  api users
+  api user show <name>
+  api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
+  api user update <name> [-password-stdin] [-password-prompt] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
+  api user delete <name>
+  api networks <user>
+  api network show <user> <id>
+  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
+  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
+  api network delete <user> <id>
+  api logs [-n 100] [-level info]
 `
 
 func init() {
 	log.SetFlags(0)
 
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), usage)
+		fmt.Fprint(flag.CommandLine.Output(), usage)
 	}
 }
 
@@ -77,24 +95,65 @@ func run(ctx context.Context, cfg *config.Server, words []string) error {
 	}
 }
 
+func loadConfigFile(configPath string) (*config.Server, error) {
+	if configPath != "" {
+		cfg, err := config.Load(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load config file: %v", err)
+		}
+		return cfg, nil
+	}
+	return config.Defaults(), nil
+}
+
 func main() {
-	var configPath string
+	var (
+		configPath string
+		socketPath string
+		outputFmt  string
+	)
 	flag.StringVar(&configPath, "config", config.DefaultPath, "path to configuration file")
+	flag.StringVar(&socketPath, "socket", "", "path to unix+adminapi socket (overrides config)")
+	flag.StringVar(&outputFmt, "o", "text", "output format for api commands: text or json")
 	flag.Parse()
 
-	var cfg *config.Server
-	if configPath != "" {
-		var err error
-		cfg, err = config.Load(configPath)
-		if err != nil {
-			log.Fatalf("failed to load config file: %v", err)
+	ctx := context.Background()
+	args := flag.Args()
+	if len(args) > 0 && args[0] == "api" {
+		opts := &apiOptions{
+			output: outputFmt,
+			socket: socketPath,
+			stdout: os.Stdout,
+			stderr: os.Stderr,
+			stdin:  os.Stdin,
+			isTTY: func() bool {
+				return term.IsTerminal(int(os.Stdin.Fd()))
+			},
+			readPassword: func() ([]byte, error) {
+				return term.ReadPassword(int(os.Stdin.Fd()))
+			},
+			discoverSocket: func() (string, error) {
+				cfg, err := loadConfigFile(configPath)
+				if err != nil {
+					return "", err
+				}
+				return discoverAdminAPISocket(cfg)
+			},
 		}
-	} else {
-		cfg = config.Defaults()
+		if err := runAPI(ctx, opts, args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return
+			}
+			log.Fatalln(err)
+		}
+		return
 	}
 
-	ctx := context.Background()
-	if err := run(ctx, cfg, flag.Args()); err != nil {
+	cfg, err := loadConfigFile(configPath)
+	if err != nil {
+		log.Fatalln(err)
+	}
+	if err := run(ctx, cfg, args); err != nil {
 		log.Fatalln(err)
 	}
 }
