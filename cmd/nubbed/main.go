@@ -390,6 +390,8 @@ func main() {
 				logger.Warn("failed to chmod Unix HTTP socket", "err", err)
 			}
 			httpServers = append(httpServers, httpSrv)
+		case "http+admin", "https+admin", "http+admin+unix":
+			httpServers = append(httpServers, listenAndServeWebAdmin(srv, listen, u, tlsCfg))
 		default:
 			fatal("failed to listen: unsupported scheme", "listen", listen)
 		}
