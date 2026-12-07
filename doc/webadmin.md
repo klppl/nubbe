@@ -22,6 +22,8 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   explicitly warned `TLSInsecureSkipVerify` toggle).
 - **Channel management (`/users/{username}/networks/{id}/channels`)**: see
   *Channels* below.
+- **Plugins (`/users/{username}/plugins`, `/users/{username}/networks/{id}/plugins`)**:
+  see *Plugins* below.
 - **Daemon logs (`/logs`)** *(admins only)*: view recent structured logs with
   minimum level filtering (`DEBUG`, `INFO`, `WARN`, `ERROR`) and htmx refresh.
 - **Server operations (`/server`)** *(admins only)*: tabbed overview of daemon
@@ -88,6 +90,36 @@ as `nubbectl api channel list|show|create|update|delete`:
 Channel names in paths must be URL-escaped (`#chan` is `%23chan`). Responses
 report `has_key` instead of the key. Channels of users that are in the
 database but not loaded by the running bouncer can be listed but not changed.
+
+## Plugins
+
+The *Plugins* page (top navigation, and linked from the account page) lists
+the plugins loaded on the server for the user's networks as a whole; each
+network has its own page, linked from the network edit page, like ZNC's user
+and network modules. One card per plugin shows its description, its effective
+state and a selector: *inherit* (the plugin default for the user-wide page,
+the user-wide choice for a network page), *enabled* or *disabled*.
+
+Below it, a form generated from the plugin's declared settings of that scope:
+text and number inputs, a checkbox for booleans, a select for choices (with a
+*Default* entry), a textarea for lists (one entry per line) and a password
+input for secrets. Secrets are never sent back to the browser: the page only
+shows whether one is set, an empty field keeps the stored value and *Clear*
+removes it. Untouched fields are not stored, so settings keep following the
+plugin defaults until changed.
+
+The same operations are available as BouncerServ `plugin
+list|show|enable|disable|inherit|set|reset`, as `nubbectl api plugin
+list|enable|disable|inherit|set`, and in the JSON API:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/v1/users/{u}/plugins[?network=ID]` | plugins with effective state, override and settings of the scope |
+| `PUT` | `/v1/users/{u}/plugins/{name}/enabled[?network=ID]` | `{"enabled": true}`, `false` or `null` (inherit) |
+| `PATCH` | `/v1/users/{u}/plugins/{name}/settings[?network=ID]` | `{"key": "value", ...}`; `""` resets; all or none are stored |
+
+Secret settings are returned with an empty `value` and `is_set`. When no
+plugins are loaded, the API answers `400 invalid` and the page says so.
 
 ## Security model
 

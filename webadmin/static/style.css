@@ -556,3 +556,53 @@ tbody tr:last-child td {
 .table-spacer {
 	margin-bottom: 1.25rem;
 }
+
+/* --- Per-user plugins (userplugins.go, plugins.html) --- */
+
+.plugin-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.5rem;
+}
+
+.plugin-head h2 {
+	margin: 0;
+}
+
+.plugin-state {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 1rem;
+}
+
+.plugin-state label {
+	font-weight: 500;
+}
+
+.plugin-state select {
+	padding: 0.3rem 0.5rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+}
+
+.plugin-settings {
+	border-top: 1px solid var(--border);
+	padding-top: 1rem;
+}
+
+.plugin-secret {
+	display: flex;
+	gap: 0.5rem;
+	align-items: center;
+}
+
+.plugin-secret input[type="password"] {
+	flex: 1;
+}

@@ -21,6 +21,7 @@
 			<a href="{{url "/server"}}"{{if eq .Nav "server"}} class="active"{{end}}>Server</a>
 			{{end}}
 			<a href="{{url (printf "/users/%s/networks" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "networks"}} class="active"{{end}}>My networks</a>
+			<a href="{{url (printf "/users/%s/plugins" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "plugins"}} class="active"{{end}}>Plugins</a>
 			<a href="{{url (printf "/users/%s/edit" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "account"}} class="active"{{end}}>Account</a>
 		</nav>
 		<div class="user-menu">

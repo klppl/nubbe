@@ -46,6 +46,9 @@ API subcommands:
   api channel create <user> <network-id> <name> [-key K] [-detached] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
   api channel update <user> <network-id> <name> [-key K] [-detached true|false] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
   api channel delete <user> <network-id> <name>
+  api plugin list <user> [-network ID]
+  api plugin enable|disable|inherit <user> <plugin> [-network ID]
+  api plugin set <user> <plugin> [key=value...] [-stdin KEY] [-network ID]
   api logs [-n 100] [-level info]
   api server info
   api server plugins
