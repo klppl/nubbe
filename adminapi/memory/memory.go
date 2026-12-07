@@ -37,6 +37,7 @@ type userEntry struct {
 	networks        map[int64]*adminapi.NetworkStatus
 	auth            map[int64]networkAuth
 	devices         []adminapi.DeviceCertificate
+	channels        map[int64][]*adminapi.ChannelStatus // by network ID, see channels.go
 }
 
 // Service is a concurrency-safe in-memory adminapi.Service.

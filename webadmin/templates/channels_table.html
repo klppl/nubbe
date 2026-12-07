@@ -1,0 +1,61 @@
+{{define "channels_table"}}
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>Name</th>
+				<th>State</th>
+				<th>Topic</th>
+				<th>Members</th>
+				<th>Options</th>
+				<th>Actions</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Channels}}
+			{{$path := printf "/users/%s/networks/%d/channels/%s" (pathEscape $.TargetUser) $.NetworkID (pathEscape .Name)}}
+			<tr>
+				<td><strong class="mono">{{.Name}}</strong></td>
+				<td>
+					{{if .Joined}}<span class="badge badge-connected">joined</span>{{else}}<span class="badge badge-disconnected">not joined</span>{{end}}
+					{{if .Detached}}<span class="badge badge-disabled">detached</span>{{end}}
+				</td>
+				<td>{{if .Topic}}{{.Topic}}{{else}}<span class="muted">—</span>{{end}}</td>
+				<td>{{if .Joined}}{{.Members}}{{else}}<span class="muted">—</span>{{end}}</td>
+				<td>
+					{{if .Key}}<span class="badge badge-info">key</span>{{end}}
+					{{if .DetachAfter}}<div class="muted">detach after {{.DetachAfter}}</div>{{end}}
+					{{if ne .RelayDetached "default"}}<div class="muted">relay: {{.RelayDetached}}</div>{{end}}
+					{{if ne .ReattachOn "default"}}<div class="muted">reattach: {{.ReattachOn}}</div>{{end}}
+					{{if ne .DetachOn "default"}}<div class="muted">detach on: {{.DetachOn}}</div>{{end}}
+				</td>
+				<td>
+					<div class="actions">
+						<a class="btn btn-sm" href="{{url (printf "%s/edit" $path)}}">Edit</a>
+						{{if .Detached}}
+						<form class="inline-form" method="post" action="{{url (printf "%s/attach" $path)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-sm">Attach</button>
+						</form>
+						{{else}}
+						<form class="inline-form" method="post" action="{{url (printf "%s/detach" $path)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-sm">Detach</button>
+						</form>
+						{{end}}
+						<form class="inline-form" method="post" action="{{url (printf "%s/delete" $path)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-danger btn-sm">Delete</button>
+						</form>
+					</div>
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="6" class="muted">No channels saved.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

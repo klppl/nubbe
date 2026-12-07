@@ -581,6 +581,10 @@ character.
 		useful to e.g. collect logs and highlights in low-interest or
 		high-traffic channels.
 
+	*-key* <key>
+		Set the channel key used when joining the channel. An empty value
+		clears it.
+
 	*-relay-detached* <mode>
 		Set when to relay messages from detached channels to the user with a BouncerServ NOTICE.
 

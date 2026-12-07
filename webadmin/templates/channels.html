@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Channels on {{.NetworkName}} ({{.TargetUser}})</h1>
+	<div class="actions">
+		<a class="btn" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}">Edit network</a>
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
+	</div>
+</div>
+
+<div class="card">
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+	<form method="post" action="{{url (printf "/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="name">Add channel</label>
+			<input id="name" name="name" type="text" class="mono" value="{{.NewName}}" placeholder="#channel" required>
+		</div>
+		<div class="form-group">
+			<label for="key">Channel key</label>
+			<input id="key" name="key" type="password" autocomplete="off">
+			<div class="help">Only needed for channels protected by a key (mode +k).</div>
+		</div>
+		<div class="checkbox-row">
+			<input id="detached" name="detached" type="checkbox">
+			<label for="detached">Join detached (hidden from clients, still logged)</label>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">Add channel</button>
+			{{if not .Connected}}<span class="muted">The network is not connected: the channel will be joined on the next connection.</span>{{end}}
+		</div>
+	</form>
+</div>
+
+<div class="page-header">
+	<h2>Saved channels</h2>
+	<span class="muted">Auto-refreshes every 10s</span>
+</div>
+
+<div id="channels-panel" hx-get="{{url (printf "/fragments/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}" hx-trigger="every 10s" hx-swap="innerHTML">
+{{template "channels_table" .}}
+</div>
+{{end}}

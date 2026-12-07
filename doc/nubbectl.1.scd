@@ -144,6 +144,40 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api network delete* <user> <id>
 	Disconnect and delete network _id_ belonging to _user_.
 
+*api channel list* <user> <network-id>
+	List the saved channels of a network with their live state (joined,
+	detached, member count, topic). Channel keys are never shown, only
+	whether one is set.
+
+*api channel show* <user> <network-id> <name>
+	Show the settings and live state of a saved channel. Quote channel names
+	starting with *#* in the shell.
+
+*api channel create* <user> <network-id> <name> [options...]
+	Save a channel and join it if the network is connected.
+
+	Options are:
+
+	*-key* <key>
+		Channel key used when joining (empty string clears).
+
+	*-detached* true|false
+		Detach or attach the channel.
+
+	*-relay-detached*, *-reattach-on*, *-detach-on* default|none|highlight|message
+		Message filters, as for the BouncerServ *channel* commands.
+
+	*-detach-after* <duration>
+		Automatically detach after this duration without activity (*0*
+		disables).
+
+*api channel update* <user> <network-id> <name> [options...]
+	Update a saved channel. Accepts the same flags as *api channel create*;
+	*-detached* takes effect immediately.
+
+*api channel delete* <user> <network-id> <name>
+	Part and forget a channel.
+
 *api logs* [options...]
 	Show recent daemon log entries, newest first.
 

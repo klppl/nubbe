@@ -140,6 +140,7 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 	}}); err != nil {
 		return err
 	}
+	seedChannels(ctx, svc, "alice", aliceLibera.ID)
 
 	aliceOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
 		Name:    strPtr("OFTC"),
@@ -199,4 +200,26 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 		Attrs:   map[string]string{"user": "alice", "network": "OFTC", "err": "i/o timeout"},
 	})
 	return nil
+}
+
+// seedChannels adds sample saved channels with live state to a network.
+func seedChannels(ctx context.Context, svc *memory.Service, username string, networkID int64) {
+	detachAfter := 2 * time.Hour
+	for _, ch := range []struct {
+		name    string
+		p       adminapi.ChannelParams
+		topic   string
+		members int
+	}{
+		{"#nubbe", adminapi.ChannelParams{}, "Nubbe IRC bouncer | https://github.com/klppl/nubbe", 42},
+		{"#go-nuts", adminapi.ChannelParams{DetachAfter: &detachAfter, RelayDetached: strPtr("highlight")}, "The Go programming language", 1204},
+		{"#libera", adminapi.ChannelParams{Detached: boolPtr(true), ReattachOn: strPtr("message")}, "Welcome to Libera.Chat", 3150},
+		{"#private", adminapi.ChannelParams{Key: strPtr("preview-key")}, "", 0},
+	} {
+		if err := svc.CreateChannel(ctx, username, networkID, ch.name, ch.p); err != nil {
+			fmt.Fprintf(os.Stderr, "error: seed channel %s: %v\n", ch.name, err)
+			os.Exit(1)
+		}
+		_ = svc.SetChannelState(username, networkID, ch.name, ch.members > 0, ch.topic, ch.members)
+	}
 }

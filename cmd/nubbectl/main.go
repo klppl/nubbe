@@ -41,6 +41,11 @@ API subcommands:
   api cert fingerprint <user> <id>
   api device-cert list <user>
   api device-cert delete <user> <id>
+  api channel list <user> <network-id>
+  api channel show <user> <network-id> <name>
+  api channel create <user> <network-id> <name> [-key K] [-detached] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
+  api channel update <user> <network-id> <name> [-key K] [-detached true|false] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
+  api channel delete <user> <network-id> <name>
   api logs [-n 100] [-level info]
 `
 
