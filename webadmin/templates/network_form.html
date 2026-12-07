@@ -9,41 +9,92 @@
 	</div>
 </div>
 
-<div class="card">
+<form id="network-form" method="post" action="{{if .IsNew}}{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}{{else}}{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}{{end}}">
+	<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
 	{{if .Error}}
 	<div class="alert alert-error" role="alert">{{.Error}}</div>
 	{{end}}
-	<form method="post" action="{{if .IsNew}}{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}{{else}}{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}{{end}}">
-		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+	<div class="card">
+		<h2 class="section-title">Server</h2>
+
+		{{if .IsNew}}
+		<div class="form-group">
+			<label for="preset">Popular networks</label>
+			<select id="preset" name="preset">
+				<option value="">Pick one, or enter a server below…</option>
+				{{range .Presets}}
+				<option value="{{.ID}}" data-name="{{.Name}}" data-host="{{.Host}}" data-port="{{.Port}}" data-conn="{{.Conn}}"{{if eq $.Preset .ID}} selected{{end}}>{{.Name}} — {{.Host}}{{if .Note}} ({{.Note}}){{end}}</option>
+				{{end}}
+			</select>
+		</div>
+		{{end}}
+
+		<div class="server-row">
+			<div class="form-group">
+				<label for="host"><span class="if-tcp">Server address</span><span class="if-unix">Socket path</span></label>
+				<input id="host" name="host" type="text" value="{{.Host}}" placeholder="irc.libera.chat" autocomplete="off" spellcheck="false"{{if not .IsNew}} required{{end}}>
+				<div class="help if-tcp">The host name of the IRC server, without <code>ircs://</code> or a port.</div>
+				<div class="help if-unix">Absolute path, like <code>/run/ircd/ircd.sock</code>.</div>
+			</div>
+			<div class="form-group port-field if-tcp">
+				<label for="port">Port</label>
+				<input id="port" name="port" type="text" inputmode="numeric" value="{{.Port}}" placeholder="{{if eq .Conn "plain"}}6667{{else}}6697{{end}}">
+			</div>
+		</div>
+
+		<fieldset class="form-group conn-choice">
+			<legend>Connection</legend>
+			<label class="choice">
+				<input type="radio" name="conn" value="tls"{{if eq .Conn "tls"}} checked{{end}}>
+				<span><strong>Encrypted (TLS)</strong> <span class="badge badge-connected">recommended</span><br>
+				<span class="help">Works with almost every network. Usually port 6697.</span></span>
+			</label>
+			<label class="choice">
+				<input type="radio" name="conn" value="plain"{{if eq .Conn "plain"}} checked{{end}}>
+				<span><strong>Unencrypted</strong><br>
+				<span class="help">Only for networks without TLS, such as QuakeNet. Anyone on the path can read your messages and password. Usually port 6667.</span>
+				{{if .PlainNote}}<span class="help warn-text">{{.PlainNote}}</span>{{end}}</span>
+			</label>
+			<label class="choice">
+				<input type="radio" name="conn" value="unix"{{if eq .Conn "unix"}} checked{{end}}>
+				<span><strong>Unix socket</strong><br>
+				<span class="help">An IRC server running on this machine.</span></span>
+			</label>
+		</fieldset>
 
 		<div class="form-group">
 			<label for="name">Name</label>
 			<input id="name" name="name" type="text" value="{{.Name}}" placeholder="e.g. Libera.Chat">
+			<div class="help">How the network shows up in your clients. Leave empty to use the server address.</div>
 		</div>
 
-		<div class="form-group">
-			<label for="addr">Server address</label>
-			<input id="addr" name="addr" type="text" value="{{.Addr}}" placeholder="ircs://irc.libera.chat:6697" required>
-		</div>
+		<p class="help addr-preview" hidden>Nubbe will connect to <code id="addr-preview"></code></p>
+	</div>
 
-		<div class="form-group">
-			<label for="nick">Nick</label>
-			<input id="nick" name="nick" type="text" value="{{.Nick}}">
-		</div>
-
-		<div class="form-group">
-			<label for="username">Username</label>
-			<input id="username" name="username" type="text" value="{{.Username}}">
-		</div>
-
-		<div class="form-group">
-			<label for="realname">Realname</label>
-			<input id="realname" name="realname" type="text" value="{{.Realname}}">
+	<div class="card">
+		<h2 class="section-title">Your identity on this network</h2>
+		<p class="help">Leave these empty to use your account defaults{{if .DefaultNick}} (nick <strong>{{.DefaultNick}}</strong>){{end}}.</p>
+		<div class="form-grid">
+			<div class="form-group">
+				<label for="nick">Nick</label>
+				<input id="nick" name="nick" type="text" value="{{.Nick}}" placeholder="{{.DefaultNick}}">
+			</div>
+			<div class="form-group">
+				<label for="username">Username (ident)</label>
+				<input id="username" name="username" type="text" value="{{.Username}}">
+			</div>
+			<div class="form-group">
+				<label for="realname">Real name</label>
+				<input id="realname" name="realname" type="text" value="{{.Realname}}">
+			</div>
 		</div>
 
 		<div class="form-group">
 			<label for="pass">Server password</label>
 			<input id="pass" name="pass" type="password" autocomplete="new-password">
+			<div class="help">Only if the server itself asks for one. To log in to your NickServ account, use SASL under <strong>Authentication</strong>{{if .IsNew}} after saving{{end}}.</div>
 			{{if .HasPass}}
 			<div class="help">A server password is saved. Leave blank to keep it.</div>
 			<div class="checkbox-row">
@@ -53,40 +104,43 @@
 			{{end}}
 		</div>
 
-		<div class="form-group">
-			<label for="connect_commands">Connect commands</label>
-			<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="One IRC command per line">{{.ConnectCommands}}</textarea>
-			<div class="help">Enter one raw IRC command per line (e.g. <code>JOIN #nubbe</code>).</div>
-		</div>
-
-		<div class="form-group">
-			<label for="certfp">Client certificate fingerprint (CertFP)</label>
-			<input id="certfp" name="certfp" type="text" class="mono" value="{{.CertFP}}">
-		</div>
-
-		<div class="checkbox-row">
-			<input id="auto_away" name="auto_away" type="checkbox"{{if .AutoAway}} checked{{end}}>
-			<label for="auto_away">Auto-away when no clients are attached</label>
-		</div>
-
 		<div class="checkbox-row">
 			<input id="enabled" name="enabled" type="checkbox"{{if .Enabled}} checked{{end}}>
-			<label for="enabled">Network enabled</label>
+			<label for="enabled">Connect to this network</label>
 		</div>
+		<div class="checkbox-row">
+			<input id="auto_away" name="auto_away" type="checkbox"{{if .AutoAway}} checked{{end}}>
+			<label for="auto_away">Mark me away when no client is connected</label>
+		</div>
+	</div>
 
-		<div class="form-group">
+	<details class="card help-box"{{if .ShowAdvanced}} open{{end}}>
+		<summary>Advanced</summary>
+		<div class="advanced-body">
+			<div class="form-group">
+				<label for="connect_commands">Commands to send after connecting</label>
+				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE mynick +x">{{.ConnectCommands}}</textarea>
+				<div class="help">One raw IRC command per line. Channels you join are remembered automatically, so you don't need <code>JOIN</code> here.</div>
+			</div>
+
+			<div class="form-group">
+				<label for="certfp">Expected server certificate fingerprint</label>
+				<input id="certfp" name="certfp" type="text" class="mono" value="{{.CertFP}}" placeholder="SHA-256 fingerprint">
+				<div class="help">Pins the server's TLS certificate. Leave empty to verify it the normal way. Your own client certificate is under <strong>Authentication</strong>.</div>
+			</div>
+
 			<div class="checkbox-row">
 				<input id="tls_insecure_skip_verify" name="tls_insecure_skip_verify" type="checkbox"{{if .TLSInsecureSkipVerify}} checked{{end}}>
-				<label for="tls_insecure_skip_verify">Skip TLS certificate verification (insecure)</label>
+				<label for="tls_insecure_skip_verify">Don't verify the server's TLS certificate</label>
 			</div>
-			<div class="alert alert-warn" role="note">
-				Warning: Skipping TLS certificate verification exposes this IRC connection to man-in-the-middle attacks. Only enable this for trusted self-signed servers.
-			</div>
+			<div class="help">Only for a server you trust that uses a self-signed certificate. Anyone in between could read and change your traffic.</div>
 		</div>
+	</details>
 
-		<div class="actions">
-			<button type="submit" class="btn btn-primary">{{if .IsNew}}Create network{{else}}Save changes{{end}}</button>
-		</div>
-	</form>
-</div>
+	<div class="actions form-footer">
+		<button type="submit" class="btn btn-primary">{{if .IsNew}}Add network{{else}}Save changes{{end}}</button>
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Cancel</a>
+	</div>
+</form>
+<script src="{{asset "network-form.js"}}" defer></script>
 {{end}}

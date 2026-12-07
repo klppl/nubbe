@@ -567,7 +567,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 	if strings.Contains(netEditRec.Body.String(), "supersecret") {
 		t.Errorf("network edit page leaked server password into HTML")
 	}
-	if !strings.Contains(netEditRec.Body.String(), "man-in-the-middle") {
+	if !strings.Contains(netEditRec.Body.String(), "Anyone in between could read and change your traffic") {
 		t.Errorf("network edit page missing visible TLS insecure warning")
 	}
 
@@ -726,5 +726,75 @@ func TestSessionExpiryAndDefaultCookieFlags(t *testing.T) {
 	hxRec := env.do(hxReq)
 	if hxRec.Code != http.StatusUnauthorized || hxRec.Header().Get("HX-Redirect") != "/login" {
 		t.Fatalf("expired htmx fragment: code=%d HX-Redirect=%q", hxRec.Code, hxRec.Header().Get("HX-Redirect"))
+	}
+}
+
+func TestNetworkFormFields(t *testing.T) {
+	env := newTestEnv(t, webadmin.Options{})
+	sess, csrf := env.login(t, "/", "alice", "alicepass")
+
+	page := httptest.NewRequest(http.MethodGet, "/users/alice/networks/new", nil)
+	page.AddCookie(sess)
+	body := env.do(page).Body.String()
+	for _, want := range []string{`name="host"`, `name="port"`, `value="plain"`, "Libera.Chat — irc.libera.chat", "network-form.js", "nick <strong>ali</strong>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("new network page missing %q", want)
+		}
+	}
+
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		form.Set("csrf_token", csrf)
+		req := httptest.NewRequest(http.MethodPost, "/users/alice/networks", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sess)
+		return env.do(req)
+	}
+	addrOf := func(name string) string {
+		nets, err := env.svc.ListNetworks(context.Background(), "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nets {
+			if n.Name == name {
+				return n.Addr
+			}
+		}
+		return ""
+	}
+
+	// Host, port and connection kind.
+	if rec := post(url.Values{"name": {"Quake"}, "host": {"irc.quakenet.org"}, "conn": {"plain"}, "enabled": {"on"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("create plain = %d", rec.Code)
+	}
+	if got := addrOf("Quake"); got != "irc+insecure://irc.quakenet.org:6667" {
+		t.Errorf("plain addr = %q", got)
+	}
+
+	// A preset without JavaScript fills host, port and name.
+	if rec := post(url.Values{"preset": {"oftc"}, "conn": {"tls"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("create preset = %d", rec.Code)
+	}
+	if got := addrOf("OFTC"); got != "ircs://irc.oftc.net:6697" {
+		t.Errorf("preset addr = %q", got)
+	}
+
+	// A bad port redisplays the form with a clear message and the input kept.
+	rec := post(url.Values{"name": {"Bad"}, "host": {"irc.example.org"}, "port": {"http"}, "conn": {"tls"}})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "is not a valid port") || !strings.Contains(rec.Body.String(), `value="irc.example.org"`) {
+		t.Errorf("bad port = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// The edit page splits the stored address back into fields.
+	nets, _ := env.svc.ListNetworks(context.Background(), "alice")
+	for _, n := range nets {
+		if n.Name != "Quake" {
+			continue
+		}
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/users/alice/networks/%d/edit", n.ID), nil)
+		req.AddCookie(sess)
+		body := env.do(req).Body.String()
+		if !strings.Contains(body, `value="irc.quakenet.org"`) || !strings.Contains(body, `value="6667"`) || !strings.Contains(body, `value="plain" checked`) {
+			t.Errorf("edit page does not show host, port and connection")
+		}
 	}
 }

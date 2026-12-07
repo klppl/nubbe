@@ -911,3 +911,86 @@ tbody tr:last-child td {
 .plugin-more-body .plugin-panel {
 	margin-bottom: 1rem;
 }
+
+/* --- Network form (network_form.html) --- */
+
+.server-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 7rem;
+	gap: 0 1rem;
+}
+
+.conn-unix .server-row {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.if-unix,
+.conn-unix .if-tcp {
+	display: none;
+}
+
+.conn-unix .if-unix {
+	display: block;
+}
+
+.conn-unix label .if-unix {
+	display: inline;
+}
+
+.conn-choice {
+	border: 0;
+	padding: 0;
+	margin: 0 0 1rem;
+}
+
+.conn-choice legend {
+	font-weight: 500;
+	margin-bottom: 0.4rem;
+}
+
+.choice {
+	display: flex;
+	gap: 0.6rem;
+	align-items: flex-start;
+	padding: 0.6rem 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	margin-bottom: 0.4rem;
+	cursor: pointer;
+}
+
+.choice:has(input:checked) {
+	border-color: var(--accent);
+	background: var(--surface-alt);
+}
+
+.choice input {
+	margin-top: 0.3rem;
+}
+
+.choice .help {
+	display: block;
+	margin-top: 0.15rem;
+}
+
+.warn-text {
+	color: var(--warn-text);
+}
+
+.addr-preview {
+	margin: 0;
+}
+
+.advanced-body {
+	margin-top: 1rem;
+}
+
+.form-footer {
+	margin-top: 0.5rem;
+}
+
+@media (max-width: 560px) {
+	.server-row {
+		grid-template-columns: 1fr;
+	}
+}

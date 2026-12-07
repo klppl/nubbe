@@ -445,7 +445,10 @@ type networkFormData struct {
 	TargetUser            string
 	NetworkID             int64
 	Name                  string
-	Addr                  string
+	Conn                  string
+	Host                  string
+	Port                  string
+	Preset                string
 	Nick                  string
 	Username              string
 	Realname              string
@@ -455,6 +458,98 @@ type networkFormData struct {
 	TLSInsecureSkipVerify bool
 	AutoAway              bool
 	Enabled               bool
+	ShowAdvanced          bool
+
+	// Presets, defaults and policy hints shown on the form.
+	Presets     []popularNetwork
+	DefaultNick string
+	PlainNote   string
+}
+
+// fillNetworkFormHints adds the presets, the user's default nick and the
+// upstream-insecure policy note to d.
+func (s *server) fillNetworkFormHints(r *http.Request, d *networkFormData) {
+	d.Presets = popularNetworks
+	u, err := s.svc.GetUser(r.Context(), d.TargetUser)
+	if err == nil {
+		d.DefaultNick = u.Nick
+		if d.DefaultNick == "" {
+			d.DefaultNick = u.Username
+		}
+	}
+	info, err := s.svc.ServerInfo(r.Context())
+	if err != nil {
+		return
+	}
+	switch info.UpstreamTLSPolicy {
+	case "deny":
+		d.PlainNote = "This server doesn't allow unencrypted connections."
+	case "admin-only":
+		if u == nil || !u.Admin {
+			d.PlainNote = "On this server only admins can add unencrypted connections."
+		}
+	}
+}
+
+// parseNetworkForm reads the network form. It returns the form data to
+// redisplay and the parameters to save; err is a message for the user.
+func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams, error) {
+	f := r.PostForm
+	d := networkFormData{
+		Name:                  strings.TrimSpace(f.Get("name")),
+		Conn:                  f.Get("conn"),
+		Host:                  strings.TrimSpace(f.Get("host")),
+		Port:                  strings.TrimSpace(f.Get("port")),
+		Preset:                f.Get("preset"),
+		Nick:                  strings.TrimSpace(f.Get("nick")),
+		Username:              strings.TrimSpace(f.Get("username")),
+		Realname:              strings.TrimSpace(f.Get("realname")),
+		ConnectCommands:       f.Get("connect_commands"),
+		CertFP:                strings.TrimSpace(f.Get("certfp")),
+		TLSInsecureSkipVerify: f.Get("tls_insecure_skip_verify") == "on",
+		AutoAway:              f.Get("auto_away") == "on",
+		Enabled:               f.Get("enabled") == "on",
+	}
+	if d.Conn != connPlain && d.Conn != connUnix {
+		d.Conn = connTLS
+	}
+	d.ShowAdvanced = d.ConnectCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify
+
+	// A preset fills in whatever the user left empty, so the form also
+	// works without JavaScript.
+	if pn := findPopularNetwork(d.Preset); pn != nil && d.Host == "" {
+		d.Host, d.Port, d.Conn = pn.Host, pn.Port, pn.Conn
+		if d.Name == "" {
+			d.Name = pn.Name
+		}
+	}
+
+	var addr string
+	if raw := strings.TrimSpace(f.Get("addr")); raw != "" && d.Host == "" {
+		// Raw address, as older forms and scripts post it.
+		addr = raw
+		d.Conn, d.Host, d.Port = splitNetworkAddr(raw)
+	} else {
+		var err error
+		if addr, err = joinNetworkAddr(d.Conn, d.Host, d.Port); err != nil {
+			return d, adminapi.NetworkParams{}, err
+		}
+	}
+
+	cmds := parseConnectCommands(d.ConnectCommands)
+	params := adminapi.NetworkParams{
+		Name:                  &d.Name,
+		Addr:                  &addr,
+		Nick:                  &d.Nick,
+		Username:              &d.Username,
+		Realname:              &d.Realname,
+		ConnectCommands:       &cmds,
+		CertFP:                &d.CertFP,
+		TLSInsecureSkipVerify: &d.TLSInsecureSkipVerify,
+		AutoAway:              &d.AutoAway,
+		Enabled:               &d.Enabled,
+	}
+	return d, params, nil
 }
 
 func (s *server) handleNetworkNewGet(w http.ResponseWriter, r *http.Request) {
@@ -477,8 +572,11 @@ func (s *server) handleNetworkNewGet(w http.ResponseWriter, r *http.Request) {
 		basePageData: s.newBaseData(r, "New network — Nubbe admin", nav),
 		IsNew:        true,
 		TargetUser:   target,
+		Conn:         connTLS,
+		AutoAway:     true,
 		Enabled:      true,
 	}
+	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusOK, "network_form", d)
 }
 
@@ -506,57 +604,30 @@ func (s *server) handleNetworkCreatePost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	name := strings.TrimSpace(r.PostForm.Get("name"))
-	addr := strings.TrimSpace(r.PostForm.Get("addr"))
-	nick := strings.TrimSpace(r.PostForm.Get("nick"))
-	username := strings.TrimSpace(r.PostForm.Get("username"))
-	realname := strings.TrimSpace(r.PostForm.Get("realname"))
+	nav := "users"
+	if target == ac.user.Username {
+		nav = "networks"
+	}
+	d, params, formErr := parseNetworkForm(r)
 	pass := r.PostForm.Get("pass")
-	cmdsRaw := r.PostForm.Get("connect_commands")
-	cmds := parseConnectCommands(cmdsRaw)
-	certfp := strings.TrimSpace(r.PostForm.Get("certfp"))
-	tlsInsecure := r.PostForm.Get("tls_insecure_skip_verify") == "on"
-	autoAway := r.PostForm.Get("auto_away") == "on"
-	enabled := r.PostForm.Get("enabled") == "on"
-
-	params := adminapi.NetworkParams{
-		Name:                  &name,
-		Addr:                  &addr,
-		Nick:                  &nick,
-		Username:              &username,
-		Realname:              &realname,
-		Pass:                  &pass,
-		ConnectCommands:       &cmds,
-		CertFP:                &certfp,
-		TLSInsecureSkipVerify: &tlsInsecure,
-		AutoAway:              &autoAway,
-		Enabled:               &enabled,
+	params.Pass = &pass
+	showForm := func(msg string) {
+		d.basePageData = s.newBaseData(r, "New network — Nubbe admin", nav)
+		d.IsNew = true
+		d.TargetUser = target
+		d.Error = msg
+		s.fillNetworkFormHints(r, &d)
+		s.renderPage(w, http.StatusBadRequest, "network_form", d)
+	}
+	if formErr != nil {
+		showForm(formErr.Error())
+		return
 	}
 
 	if _, err := s.svc.CreateNetwork(r.Context(), target, params); err != nil {
 		if errors.Is(err, adminapi.ErrInvalid) {
-			nav := "users"
-			if target == ac.user.Username {
-				nav = "networks"
-			}
 			_, msg := mapServiceError(err)
-			d := networkFormData{
-				basePageData:          s.newBaseData(r, "New network — Nubbe admin", nav),
-				IsNew:                 true,
-				TargetUser:            target,
-				Name:                  name,
-				Addr:                  addr,
-				Nick:                  nick,
-				Username:              username,
-				Realname:              realname,
-				ConnectCommands:       cmdsRaw,
-				CertFP:                certfp,
-				TLSInsecureSkipVerify: tlsInsecure,
-				AutoAway:              autoAway,
-				Enabled:               enabled,
-			}
-			d.Error = msg
-			s.renderPage(w, http.StatusBadRequest, "network_form", d)
+			showForm(msg)
 			return
 		}
 		s.handleServiceError(w, r, err)
@@ -596,7 +667,6 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		TargetUser:            target,
 		NetworkID:             ns.ID,
 		Name:                  ns.Name,
-		Addr:                  ns.Addr,
 		Nick:                  ns.Nick,
 		Username:              ns.Username,
 		Realname:              ns.Realname,
@@ -607,6 +677,9 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		AutoAway:              ns.AutoAway,
 		Enabled:               ns.Enabled,
 	}
+	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
+	d.ShowAdvanced = d.ConnectCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify
+	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusOK, "network_form", d)
 }
 
@@ -629,64 +702,37 @@ func (s *server) handleNetworkEditPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name := strings.TrimSpace(r.PostForm.Get("name"))
-	addr := strings.TrimSpace(r.PostForm.Get("addr"))
-	nick := strings.TrimSpace(r.PostForm.Get("nick"))
-	username := strings.TrimSpace(r.PostForm.Get("username"))
-	realname := strings.TrimSpace(r.PostForm.Get("realname"))
-	pass := r.PostForm.Get("pass")
-	clearPass := r.PostForm.Get("clear_pass") == "on"
-	cmdsRaw := r.PostForm.Get("connect_commands")
-	cmds := parseConnectCommands(cmdsRaw)
-	certfp := strings.TrimSpace(r.PostForm.Get("certfp"))
-	tlsInsecure := r.PostForm.Get("tls_insecure_skip_verify") == "on"
-	autoAway := r.PostForm.Get("auto_away") == "on"
-	enabled := r.PostForm.Get("enabled") == "on"
-
-	params := adminapi.NetworkParams{
-		Name:                  &name,
-		Addr:                  &addr,
-		Nick:                  &nick,
-		Username:              &username,
-		Realname:              &realname,
-		ConnectCommands:       &cmds,
-		CertFP:                &certfp,
-		TLSInsecureSkipVerify: &tlsInsecure,
-		AutoAway:              &autoAway,
-		Enabled:               &enabled,
+	nav := "users"
+	if target == ac.user.Username {
+		nav = "networks"
 	}
-	if clearPass {
+	d, params, formErr := parseNetworkForm(r)
+	if r.PostForm.Get("clear_pass") == "on" {
 		empty := ""
 		params.Pass = &empty
-	} else if pass != "" {
+	} else if pass := r.PostForm.Get("pass"); pass != "" {
 		params.Pass = &pass
+	}
+	showForm := func(msg string) {
+		d.basePageData = s.newBaseData(r, "Edit network — Nubbe admin", nav)
+		d.TargetUser = target
+		d.NetworkID = id
+		d.Error = msg
+		if ns, err := s.svc.GetNetwork(r.Context(), target, id); err == nil {
+			d.HasPass = ns.Pass != ""
+		}
+		s.fillNetworkFormHints(r, &d)
+		s.renderPage(w, http.StatusBadRequest, "network_form", d)
+	}
+	if formErr != nil {
+		showForm(formErr.Error())
+		return
 	}
 
 	if err := s.svc.UpdateNetwork(r.Context(), target, id, params); err != nil {
 		if errors.Is(err, adminapi.ErrInvalid) {
-			nav := "users"
-			if target == ac.user.Username {
-				nav = "networks"
-			}
 			_, msg := mapServiceError(err)
-			d := networkFormData{
-				basePageData:          s.newBaseData(r, "Edit network — Nubbe admin", nav),
-				IsNew:                 false,
-				TargetUser:            target,
-				NetworkID:             id,
-				Name:                  name,
-				Addr:                  addr,
-				Nick:                  nick,
-				Username:              username,
-				Realname:              realname,
-				ConnectCommands:       cmdsRaw,
-				CertFP:                certfp,
-				TLSInsecureSkipVerify: tlsInsecure,
-				AutoAway:              autoAway,
-				Enabled:               enabled,
-			}
-			d.Error = msg
-			s.renderPage(w, http.StatusBadRequest, "network_form", d)
+			showForm(msg)
 			return
 		}
 		s.handleServiceError(w, r, err)
