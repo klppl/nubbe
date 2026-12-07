@@ -213,4 +213,6 @@ then enable, disable and configure it from the web admin UI, BouncerServ
 
 | Plugin | What it does |
 | --- | --- |
+| [`fail2ban`](plugins/fail2ban.md) | Temporarily refuses IRC connections after repeated failed logins. |
+| [`fish`](plugins/fish.md) | Encrypts and decrypts IRC messages and topics using FiSH. |
 | `highlight` | Notifies clients when upstream messages match configured keywords. |

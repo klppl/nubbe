@@ -673,7 +673,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 	}
 
 	if uc.registered && uc.srv.plugins != nil {
-		if msg = uc.srv.dispatchUpstreamMessage(ctx, uc.user.Username, uc.network.GetName(), msg); msg == nil {
+		if msg = uc.dispatchUpstreamMessage(ctx, msg); msg == nil {
 			return nil
 		}
 	}
@@ -2205,7 +2205,7 @@ func (uc *upstreamConn) readMessages(ch chan<- event) error {
 
 func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
 	if uc.registered && uc.srv.plugins != nil {
-		if msg = uc.srv.dispatchUpstreamSend(ctx, uc.user.Username, uc.network.GetName(), msg); msg == nil {
+		if msg = uc.dispatchUpstreamSend(ctx, msg); msg == nil {
 			return
 		}
 	}
