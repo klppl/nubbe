@@ -257,6 +257,8 @@ type upstreamConn struct {
 	// resumeBuffered counts the buffered lines still to be handled after a
 	// resume, see finishResume.
 	resumeBuffered int
+	// awayGraceUntil delays auto-away after a resume, see startAwayGrace.
+	awayGraceUntil time.Time
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
@@ -2434,6 +2436,17 @@ func (uc *upstreamConn) produce(ctx context.Context, target string, msg *irc.Mes
 
 func (uc *upstreamConn) updateAway(ctx context.Context) {
 	if !uc.network.AutoAway {
+		return
+	}
+	// Clients disconnecting because nubbed is shutting down shouldn't mark
+	// the user away: with nubbe-engine the IRC connection outlives the
+	// restart, and without it the connection is about to close anyway.
+	if uc.user.srv.isShuttingDown() {
+		return
+	}
+	// After a resume, give clients time to reconnect before marking the
+	// user away, so a nubbed restart isn't visible as away and back.
+	if !uc.away && time.Now().Before(uc.awayGraceUntil) {
 		return
 	}
 

@@ -29,6 +29,7 @@ const (
 	streamTimeout      = 60 * time.Second
 )
 
+// Options configure an Engine. Zero buffer limits mean the defaults.
 type Options struct {
 	BufferLines int
 	BufferBytes int
@@ -90,6 +91,12 @@ func New(options Options) *Engine {
 	}
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.BufferLines <= 0 {
+		options.BufferLines = DefaultBufferLines
+	}
+	if options.BufferBytes <= 0 {
+		options.BufferBytes = DefaultBufferBytes
 	}
 	return &Engine{
 		options:    options,

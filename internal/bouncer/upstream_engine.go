@@ -185,3 +185,25 @@ func (uc *upstreamConn) finishResume(ctx context.Context) {
 		uc.SendMessage(ctx, msg)
 	}
 }
+
+// resumeAwayGrace is how long auto-away waits after a resume for clients to
+// reconnect.
+var resumeAwayGrace = 2 * time.Minute
+
+// startAwayGrace delays auto-away on a resumed connection and re-checks it
+// once the grace period ends.
+func (uc *upstreamConn) startAwayGrace() {
+	uc.awayGraceUntil = time.Now().Add(resumeAwayGrace)
+	time.AfterFunc(resumeAwayGrace, func() {
+		e := eventUserCall{fn: func(ctx context.Context, u *user) {
+			if uc.network.conn == uc {
+				uc.updateAway(ctx)
+			}
+		}}
+		select {
+		case uc.network.user.events <- e:
+		default:
+			uc.logger.Warn("skipping auto-away check: event queue is full")
+		}
+	})
+}

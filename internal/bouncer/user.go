@@ -801,6 +801,7 @@ func (u *user) run() {
 
 			if e.resumed {
 				uc.applyResumeState(ctx)
+				uc.startAwayGrace()
 			}
 
 			uc.network.conn = uc

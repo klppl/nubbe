@@ -114,6 +114,9 @@ connected IRC network.
   track IRC state. When `nubbed` resumes the session, users receive a
   *"may have missed messages"* notice and the session is marked with a gap
   in admin status.
+- **Auto-away waits after a restart.** A resumed `nubbed` gives clients two
+  minutes to reconnect before marking you away, so a restart doesn't show up
+  as away and back.
 - **Detach timeout.** If `nubbed` does not reconnect within `-max-detach`,
   the engine closes the session.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP

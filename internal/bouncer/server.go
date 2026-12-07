@@ -396,6 +396,13 @@ func (s *Server) sendWebPush(ctx context.Context, sub *webpush.Subscription, vap
 	return nil
 }
 
+// isShuttingDown reports whether Shutdown has been called.
+func (s *Server) isShuttingDown() bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	return s.shutdown
+}
+
 func (s *Server) Shutdown() {
 	s.Logger.Info("shutting down server")
 
