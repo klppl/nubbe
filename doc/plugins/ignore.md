@@ -60,6 +60,16 @@ to), another network with `-network name`, or the user-wide list with
 
 The commands write the same settings as the web UI, so both stay in sync.
 
+## Web UI
+
+On each network's plugin page (`ScopeNetwork`, per-network masks) and on the
+user plugins page (`ScopeUser`, global masks), `ignore` exposes:
+
+- **Ignored masks** panel: lists the masks active at that scope with a
+  **Remove** row action.
+- **Ignore** action: add one or more nicks or `nick!user@host` masks (one per
+  line) to that scope's ignore list.
+
 ## Caveats
 
 - **Case mapping.** Masks are compared with RFC 1459 case folding (ASCII

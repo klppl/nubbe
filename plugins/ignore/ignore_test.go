@@ -262,3 +262,79 @@ func TestMaskCacheBounded(t *testing.T) {
 		t.Fatalf("cache size = %d", len(p.compiled))
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+
+	// Server scope has no panels or actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeServer, Admin: true}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("server UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Test both network scope and user (global) scope.
+	for _, tc := range []struct {
+		name    string
+		req     plugin.UIRequest
+		setting string
+		network string
+	}{
+		{"network", plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}, KeyMasks, "libera"},
+		{"user", plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}, KeyGlobalMasks, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			panels, actions, err := env.Manager.PluginUI(ctx, pluginName, tc.req)
+			if err != nil || len(panels) != 1 || panels[0].Title != "Ignored masks" || len(panels[0].Rows) != 0 || len(actions) != 2 {
+				t.Fatalf("empty UI = %+v, %+v, %v", panels, actions, err)
+			}
+
+			// Ignore two masks via action.
+			addReq := tc.req
+			addReq.Values = map[string]string{"masks": "Troll\n*!*@*.spam.example"}
+			res, err := env.Manager.RunAction(ctx, pluginName, "ignore", addReq)
+			if err != nil || !strings.Contains(res.Message, "Troll") {
+				t.Fatalf("ignore action = %v, %v", res, err)
+			}
+			if got := env.Host.Setting("alice", tc.network, tc.setting); got != "Troll\n*!*@*.spam.example" {
+				t.Fatalf("setting = %q", got)
+			}
+
+			panels, _, err = env.Manager.PluginUI(ctx, pluginName, tc.req)
+			if err != nil || len(panels[0].Rows) != 2 {
+				t.Fatalf("panels = %+v, %v", panels, err)
+			}
+			if panels[0].Rows[0].Cells[0] != "Troll" || len(panels[0].Rows[0].Actions) != 1 || panels[0].Rows[0].Actions[0].Action != "remove" {
+				t.Fatalf("row 0 = %+v", panels[0].Rows[0])
+			}
+
+			// Remove via row action.
+			rmAct := panels[0].Rows[0].Actions[0]
+			rmReq := tc.req
+			rmReq.Values = rmAct.Values
+			if _, err := env.Manager.RunAction(ctx, pluginName, rmAct.Action, rmReq); err != nil {
+				t.Fatalf("remove action: %v", err)
+			}
+			if got := env.Host.Setting("alice", tc.network, tc.setting); got != "*!*@*.spam.example" {
+				t.Fatalf("setting after remove = %q", got)
+			}
+
+			// Error paths.
+			for _, bad := range []struct {
+				action string
+				values map[string]string
+			}{
+				{"ignore", map[string]string{"masks": ""}},
+				{"ignore", map[string]string{"masks": "bad mask"}},
+				{"ignore", map[string]string{"masks": "a!b!c"}},
+				{"remove", map[string]string{"mask": ""}},
+				{"remove", map[string]string{"mask": "nobody"}},
+			} {
+				badReq := tc.req
+				badReq.Values = bad.values
+				if _, err := env.Manager.RunAction(ctx, pluginName, bad.action, badReq); err == nil {
+					t.Errorf("RunAction(%s, %v) succeeded, want error", bad.action, bad.values)
+				}
+			}
+		})
+	}
+}

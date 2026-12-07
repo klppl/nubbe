@@ -93,3 +93,111 @@ func TestTrackingCap(t *testing.T) {
 		t.Fatalf("%d expired entries remain", len(g.tracked))
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	var g *guard
+	env := plugintest.New(t, func() plugin.Plugin {
+		g = New().(*guard)
+		return g
+	}, map[string][]string{
+		"count": {"3"}, "timeout": {"10m"}, "window": {"5m"},
+		"allow": {"192.0.2.1"},
+	})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	g.now = func() time.Time { return now }
+
+	// Non-admin server request rejected.
+	if _, _, err := env.Manager.PluginUI(ctx, "fail2ban", plugin.UIRequest{Scope: plugin.ScopeServer}); err == nil {
+		t.Fatal("non-admin server UI allowed")
+	}
+	// User scope has no panels or actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, "fail2ban", plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+
+	serverReq := plugin.UIRequest{Scope: plugin.ScopeServer, Admin: true}
+	panels, actions, err := env.Manager.PluginUI(ctx, "fail2ban", serverReq)
+	if err != nil || len(panels) != 2 || len(actions) != 2 {
+		t.Fatalf("initial server UI = %v, %v, %v", panels, actions, err)
+	}
+	if panels[0].Title != "Bans" || len(panels[0].Rows) != 0 || panels[1].Title != "Recent failures" || len(panels[1].Rows) != 0 {
+		t.Fatalf("unexpected empty panels: %+v", panels)
+	}
+
+	// Trigger 2 failures for one IP (recent failures) and 3 for another (banned).
+	fail := func(ip string) {
+		env.Manager.AuthResult(ctx, &plugin.AuthEvent{RemoteIP: ip, Err: errors.New("bad")})
+	}
+	fail("198.51.100.10")
+	fail("198.51.100.10")
+	for range 3 {
+		fail("203.0.113.20")
+	}
+
+	panels, _, err = env.Manager.PluginUI(ctx, "fail2ban", serverReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if len(panels[0].Rows) != 1 || panels[0].Rows[0].Cells[0] != "203.0.113.20" || panels[0].Rows[0].Cells[1] != "3" || panels[0].Rows[0].Cells[2] != "2026-12-07T12:10:00Z" {
+		t.Fatalf("bans rows = %+v", panels[0].Rows)
+	}
+	if len(panels[0].Rows[0].Actions) != 1 || panels[0].Rows[0].Actions[0].Action != "unban" {
+		t.Fatalf("ban row actions = %+v", panels[0].Rows[0].Actions)
+	}
+	if len(panels[1].Rows) != 1 || panels[1].Rows[0].Cells[0] != "198.51.100.10" || panels[1].Rows[0].Cells[1] != "2" || panels[1].Rows[0].Cells[2] != "2026-12-07T12:05:00Z" {
+		t.Fatalf("failures rows = %+v", panels[1].Rows)
+	}
+
+	// Manual ban via Ban IP action.
+	res, err := env.Manager.RunAction(ctx, "fail2ban", "ban", plugin.UIRequest{
+		Scope: plugin.ScopeServer, Admin: true,
+		Values: map[string]string{"ip": "198.51.100.50", "minutes": "30"},
+	})
+	if err != nil || !strings.Contains(res.Message, "198.51.100.50") {
+		t.Fatalf("ban = %v, %v", res, err)
+	}
+	if got := env.Manager.ConnectionAttempt(ctx, &plugin.AuthEvent{RemoteIP: "198.51.100.50"}); got != plugin.Drop {
+		t.Fatalf("manually banned IP verdict = %v, want Drop", got)
+	}
+
+	panels, _, err = env.Manager.PluginUI(ctx, "fail2ban", serverReq)
+	if err != nil || len(panels[0].Rows) != 2 {
+		t.Fatalf("bans after manual ban = %+v, %v", panels, err)
+	}
+	if panels[0].Rows[0].Cells[0] != "198.51.100.50" || panels[0].Rows[0].Cells[1] != "manual" || panels[0].Rows[0].Cells[2] != "2026-12-07T12:30:00Z" {
+		t.Fatalf("manual ban row = %+v", panels[0].Rows[0])
+	}
+
+	// Unban via row action.
+	unbanAct := panels[0].Rows[0].Actions[0]
+	if _, err := env.Manager.RunAction(ctx, "fail2ban", unbanAct.Action, plugin.UIRequest{
+		Scope: plugin.ScopeServer, Admin: true, Values: unbanAct.Values,
+	}); err != nil {
+		t.Fatalf("unban: %v", err)
+	}
+	if got := env.Manager.ConnectionAttempt(ctx, &plugin.AuthEvent{RemoteIP: "198.51.100.50"}); got != plugin.Continue {
+		t.Fatalf("unbanned IP verdict = %v, want Continue", got)
+	}
+
+	// Error paths.
+	for _, tc := range []struct {
+		action string
+		values map[string]string
+	}{
+		{"ban", map[string]string{"ip": "not-an-ip"}},
+		{"ban", map[string]string{"ip": "127.0.0.1"}},
+		{"ban", map[string]string{"ip": "192.0.2.1"}}, // allowlisted
+		{"ban", map[string]string{"ip": "198.51.100.99", "minutes": "0"}},
+		{"ban", map[string]string{"ip": "198.51.100.99", "minutes": "-5"}},
+		{"ban", map[string]string{"ip": "198.51.100.99", "minutes": "abc"}},
+		{"unban", map[string]string{"ip": "not-an-ip"}},
+		{"unban", map[string]string{"ip": ""}},
+	} {
+		if _, err := env.Manager.RunAction(ctx, "fail2ban", tc.action, plugin.UIRequest{
+			Scope: plugin.ScopeServer, Admin: true, Values: tc.values,
+		}); err == nil {
+			t.Errorf("RunAction(%s, %v) succeeded, want error", tc.action, tc.values)
+		}
+	}
+}

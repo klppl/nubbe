@@ -36,6 +36,15 @@ From BouncerServ, on a connection bound to the network (or with
 
 Run `qauth set` in a query with BouncerServ: never type a password in a channel.
 
+## Web UI
+
+On each network's plugin page (`ScopeNetwork`), `qauth` exposes:
+
+- **Status** panel: shows the configured/confirmed Q account, authentication
+  method, whether you are logged in (and whether `+x` is applied), and the last
+  result with timestamp. The password is never shown.
+- **Log in now** action: immediately starts a Q login on the connected network.
+
 ## How it works
 
 1. On connect, joins are held and `PRIVMSG Q@CServe.quakenet.org :CHALLENGE` is sent.

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ const maxTracked = 4096
 type attempt struct {
 	failures    []time.Time
 	bannedUntil time.Time
+	banFailures int
 }
 
 type guard struct {
@@ -30,6 +32,16 @@ type guard struct {
 	tracked   map[netip.Addr]attempt
 	nextPrune time.Time
 }
+
+var (
+	_ plugin.Plugin          = (*guard)(nil)
+	_ plugin.Describer       = (*guard)(nil)
+	_ plugin.Configurable    = (*guard)(nil)
+	_ plugin.AuthHook        = (*guard)(nil)
+	_ plugin.CommandProvider = (*guard)(nil)
+	_ plugin.PanelProvider   = (*guard)(nil)
+	_ plugin.ActionProvider  = (*guard)(nil)
+)
 
 func New() plugin.Plugin {
 	return &guard{
@@ -156,7 +168,7 @@ func (g *guard) OnAuthResult(_ context.Context, ev *plugin.AuthEvent) {
 	})
 	a.failures = append(a.failures, now)
 	if len(a.failures) >= g.count {
-		a = attempt{bannedUntil: now.Add(g.timeout)}
+		a = attempt{bannedUntil: now.Add(g.timeout), banFailures: len(a.failures)}
 	}
 	g.tracked[ip] = a
 }
@@ -192,16 +204,191 @@ func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []st
 			cmd.Reply(entry)
 		}
 	case len(args) == 2 && args[0] == "unban":
-		ip, err := netip.ParseAddr(args[1])
+		msg, err := g.unbanIP(args[1])
 		if err != nil {
-			return fmt.Errorf("invalid IP address")
+			return err
 		}
-		g.mu.Lock()
-		delete(g.tracked, ip.WithZone("").Unmap())
-		g.mu.Unlock()
-		cmd.Reply("Cleared login failures and any ban for " + ip.String())
+		cmd.Reply(msg)
 	default:
 		return fmt.Errorf("usage: fail2ban list | unban <ip>")
 	}
 	return nil
+}
+
+func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
+	ip, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+	if err != nil {
+		return "", fmt.Errorf("invalid IP address")
+	}
+	ip = ip.WithZone("").Unmap()
+	if !g.trackedIP(ip.String()).IsValid() {
+		return "", fmt.Errorf("IP address %s is exempt (loopback or allowlisted)", ip)
+	}
+	dur := g.timeout
+	if strings.TrimSpace(rawMinutes) != "" {
+		m, err := strconv.ParseInt(strings.TrimSpace(rawMinutes), 10, 64)
+		if err != nil || m <= 0 || m > 525600 {
+			return "", fmt.Errorf("minutes must be between 1 and 525600")
+		}
+		dur = time.Duration(m) * time.Minute
+	}
+	g.mu.Lock()
+	now := g.now()
+	g.prune(now)
+	cutoff := now.Add(-g.window)
+	prev := g.tracked[ip]
+	activeFailures := prev.banFailures
+	if !now.Before(prev.bannedUntil) {
+		activeFailures = 0
+		for _, t := range prev.failures {
+			if t.After(cutoff) {
+				activeFailures++
+			}
+		}
+	}
+	until := now.Add(dur)
+	g.tracked[ip] = attempt{bannedUntil: until, banFailures: activeFailures}
+	g.mu.Unlock()
+	return fmt.Sprintf("Banned %s until %s", ip.String(), until.UTC().Format(time.RFC3339)), nil
+}
+
+func (g *guard) unbanIP(rawIP string) (string, error) {
+	ip, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+	if err != nil {
+		return "", fmt.Errorf("invalid IP address")
+	}
+	ip = ip.WithZone("").Unmap()
+	g.mu.Lock()
+	delete(g.tracked, ip)
+	g.mu.Unlock()
+	return "Cleared login failures and any ban for " + ip.String(), nil
+}
+
+func (g *guard) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeServer {
+		return nil, nil
+	}
+	type banEntry struct {
+		ip       netip.Addr
+		failures int
+		until    time.Time
+	}
+	type failEntry struct {
+		ip         netip.Addr
+		count      int
+		windowEnds time.Time
+	}
+
+	g.mu.Lock()
+	now := g.now()
+	g.prune(now)
+	cutoff := now.Add(-g.window)
+	var bans []banEntry
+	var failures []failEntry
+	for ip, a := range g.tracked {
+		if now.Before(a.bannedUntil) {
+			bans = append(bans, banEntry{ip: ip, failures: a.banFailures, until: a.bannedUntil})
+			continue
+		}
+		var count int
+		var latest time.Time
+		for _, t := range a.failures {
+			if t.After(cutoff) {
+				count++
+				if t.After(latest) {
+					latest = t
+				}
+			}
+		}
+		if count > 0 {
+			failures = append(failures, failEntry{ip: ip, count: count, windowEnds: latest.Add(g.window)})
+		}
+	}
+	g.mu.Unlock()
+
+	slices.SortFunc(bans, func(a, b banEntry) int { return a.ip.Compare(b.ip) })
+	slices.SortFunc(failures, func(a, b failEntry) int { return a.ip.Compare(b.ip) })
+
+	banRows := make([]plugin.PanelRow, 0, len(bans))
+	for _, b := range bans {
+		failStr := "manual"
+		if b.failures > 0 {
+			failStr = strconv.Itoa(b.failures)
+		}
+		banRows = append(banRows, plugin.PanelRow{
+			Cells: []string{b.ip.String(), failStr, b.until.UTC().Format(time.RFC3339)},
+			Actions: []plugin.RowAction{{
+				Action: "unban",
+				Label:  "Unban",
+				Values: map[string]string{"ip": b.ip.String()},
+			}},
+		})
+	}
+
+	failRows := make([]plugin.PanelRow, 0, len(failures))
+	for _, f := range failures {
+		failRows = append(failRows, plugin.PanelRow{
+			Cells: []string{f.ip.String(), strconv.Itoa(f.count), f.windowEnds.UTC().Format(time.RFC3339)},
+		})
+	}
+
+	return []plugin.Panel{
+		{
+			Key:     "bans",
+			Title:   "Bans",
+			Columns: []string{"IP", "Failures", "Banned until"},
+			Rows:    banRows,
+			Empty:   "No active bans.",
+		},
+		{
+			Key:     "failures",
+			Title:   "Recent failures",
+			Columns: []string{"IP", "Count", "Window ends"},
+			Rows:    failRows,
+			Empty:   "No recent login failures.",
+		},
+	}, nil
+}
+
+func (*guard) Actions() []plugin.Action {
+	return []plugin.Action{
+		{
+			Key:   "ban",
+			Label: "Ban IP",
+			Help:  "Temporarily ban an IP address from connecting.",
+			Scope: plugin.ScopeServer,
+			Fields: []plugin.Setting{
+				{Key: "ip", Label: "IP address", Type: plugin.SettingText},
+				{Key: "minutes", Label: "Minutes", Help: "Ban duration in minutes (default: configured timeout)", Type: plugin.SettingNumber},
+			},
+		},
+		{
+			Key:   "unban",
+			Label: "Unban IP",
+			Help:  "Clear login failures and any ban for an IP address.",
+			Scope: plugin.ScopeServer,
+			Fields: []plugin.Setting{
+				{Key: "ip", Label: "IP address", Type: plugin.SettingText},
+			},
+		},
+	}
+}
+
+func (g *guard) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	switch key {
+	case "ban":
+		msg, err := g.banIP(req.Values["ip"], req.Values["minutes"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "unban":
+		msg, err := g.unbanIP(req.Values["ip"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }

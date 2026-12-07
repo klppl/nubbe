@@ -50,7 +50,8 @@ type nickKey struct {
 
 // Plugin implements the ignore list. A single instance serves every user.
 type Plugin struct {
-	mu sync.Mutex
+	mu   sync.Mutex
+	host plugin.Host
 	// nicks tracks the user's current nick on each connected network, so
 	// that the user's own messages (echo-message) are never dropped.
 	nicks map[nickKey]string
@@ -62,9 +63,12 @@ var (
 	_ plugin.Plugin              = (*Plugin)(nil)
 	_ plugin.Describer           = (*Plugin)(nil)
 	_ plugin.SettingsProvider    = (*Plugin)(nil)
+	_ plugin.Initializer         = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
 	_ plugin.ConnectionHook      = (*Plugin)(nil)
 	_ plugin.CommandProvider     = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 // New returns a new ignore plugin.
@@ -77,6 +81,21 @@ func New() plugin.Plugin {
 
 // Name returns "ignore".
 func (p *Plugin) Name() string { return pluginName }
+
+// Init implements plugin.Initializer.
+func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.Lock()
+	h := p.host
+	p.mu.Unlock()
+	return h
+}
 
 // Description implements plugin.Describer.
 func (p *Plugin) Description() string {
@@ -337,34 +356,70 @@ func validateMask(m string) error {
 	return nil
 }
 
-func (p *Plugin) handleAdd(ctx context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	t, masks, err := parseArgs(cmdCtx, args)
-	if err != nil {
-		return err
-	}
+func (p *Plugin) addMasks(ctx context.Context, host plugin.Host, user string, t target, masks []string) (added, skipped []string, err error) {
 	if len(masks) == 0 {
-		return fmt.Errorf("expected at least one mask")
+		return nil, nil, fmt.Errorf("expected at least one mask")
 	}
 	for _, m := range masks {
 		if err := validateMask(m); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	list := p.current(cmdCtx, t)
-	var added []string
+	list := splitList(host.Setting(user, t.network, t.key()))
 	for _, m := range masks {
 		if slices.ContainsFunc(list, func(e string) bool { return foldEqual(e, m) }) {
-			cmdCtx.Reply(fmt.Sprintf("already ignoring %s on %s", m, t))
+			skipped = append(skipped, m)
 			continue
 		}
 		list = append(list, m)
 		added = append(added, m)
 	}
 	if len(added) == 0 {
-		return nil
+		return nil, skipped, nil
 	}
-	if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, t.network, t.key(), strings.Join(list, "\n")); err != nil {
-		return fmt.Errorf("failed to save ignore list: %v", err)
+	if err := host.SetSetting(ctx, user, t.network, t.key(), strings.Join(list, "\n")); err != nil {
+		return nil, nil, fmt.Errorf("failed to save ignore list: %v", err)
+	}
+	return added, skipped, nil
+}
+
+func (p *Plugin) removeMasks(ctx context.Context, host plugin.Host, user string, t target, masks []string) (removed, missing []string, err error) {
+	if len(masks) == 0 {
+		return nil, nil, fmt.Errorf("expected at least one mask")
+	}
+	list := splitList(host.Setting(user, t.network, t.key()))
+	for _, m := range masks {
+		i := slices.IndexFunc(list, func(e string) bool { return foldEqual(e, m) })
+		if i < 0 {
+			missing = append(missing, m)
+			continue
+		}
+		removed = append(removed, list[i])
+		list = slices.Delete(list, i, i+1)
+	}
+	if len(removed) == 0 {
+		return nil, missing, nil
+	}
+	if err := host.SetSetting(ctx, user, t.network, t.key(), strings.Join(list, "\n")); err != nil {
+		return nil, nil, fmt.Errorf("failed to save ignore list: %v", err)
+	}
+	return removed, missing, nil
+}
+
+func (p *Plugin) handleAdd(ctx context.Context, cmdCtx *plugin.CommandContext, args []string) error {
+	t, masks, err := parseArgs(cmdCtx, args)
+	if err != nil {
+		return err
+	}
+	added, skipped, err := p.addMasks(ctx, cmdCtx.Host, cmdCtx.User, t, masks)
+	if err != nil {
+		return err
+	}
+	for _, m := range skipped {
+		cmdCtx.Reply(fmt.Sprintf("already ignoring %s on %s", m, t))
+	}
+	if len(added) == 0 {
+		return nil
 	}
 	cmdCtx.Reply(fmt.Sprintf("now ignoring %s on %s", strings.Join(added, ", "), t))
 	return nil
@@ -375,28 +430,139 @@ func (p *Plugin) handleDel(ctx context.Context, cmdCtx *plugin.CommandContext, a
 	if err != nil {
 		return err
 	}
-	if len(masks) == 0 {
-		return fmt.Errorf("expected at least one mask")
+	removed, missing, err := p.removeMasks(ctx, cmdCtx.Host, cmdCtx.User, t, masks)
+	if err != nil {
+		return err
 	}
-	list := p.current(cmdCtx, t)
-	var removed []string
-	for _, m := range masks {
-		i := slices.IndexFunc(list, func(e string) bool { return foldEqual(e, m) })
-		if i < 0 {
-			cmdCtx.Reply(fmt.Sprintf("%s was not ignored on %s", m, t))
-			continue
-		}
-		removed = append(removed, list[i])
-		list = slices.Delete(list, i, i+1)
+	for _, m := range missing {
+		cmdCtx.Reply(fmt.Sprintf("%s was not ignored on %s", m, t))
 	}
 	if len(removed) == 0 {
 		return nil
 	}
-	if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, t.network, t.key(), strings.Join(list, "\n")); err != nil {
-		return fmt.Errorf("failed to save ignore list: %v", err)
-	}
 	cmdCtx.Reply(fmt.Sprintf("no longer ignoring %s on %s", strings.Join(removed, ", "), t))
 	return nil
+}
+
+func targetForUI(req *plugin.UIRequest) (target, bool) {
+	switch req.Scope {
+	case plugin.ScopeNetwork:
+		return target{network: req.Network}, true
+	case plugin.ScopeUser:
+		return target{global: true}, true
+	default:
+		return target{}, false
+	}
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	t, ok := targetForUI(req)
+	if !ok {
+		return nil, nil
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, nil
+	}
+	masks := splitList(h.Setting(req.User, t.network, t.key()))
+	rows := make([]plugin.PanelRow, 0, len(masks))
+	for _, m := range masks {
+		rows = append(rows, plugin.PanelRow{
+			Cells: []string{m},
+			Actions: []plugin.RowAction{{
+				Action: "remove",
+				Label:  "Remove",
+				Values: map[string]string{"mask": m},
+			}},
+		})
+	}
+	panel := plugin.Panel{
+		Key:     "masks",
+		Title:   "Ignored masks",
+		Help:    "Masks ignored on this network.",
+		Columns: []string{"Mask"},
+		Rows:    rows,
+		Empty:   "No masks ignored on this network.",
+	}
+	if t.global {
+		panel.Key = "global-masks"
+		panel.Help = "Masks ignored on all networks."
+		panel.Empty = "No global ignore masks."
+	}
+	return []plugin.Panel{panel}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	var actions []plugin.Action
+	for _, scope := range []plugin.Scope{plugin.ScopeNetwork, plugin.ScopeUser} {
+		help := "Add one or more nicks or nick!user@host masks to ignore on this network."
+		if scope == plugin.ScopeUser {
+			help = "Add one or more nicks or nick!user@host masks to ignore on all networks."
+		}
+		actions = append(actions,
+			plugin.Action{
+				Key:   "ignore",
+				Label: "Ignore",
+				Help:  help,
+				Scope: scope,
+				Fields: []plugin.Setting{
+					{Key: "masks", Label: "Masks", Help: "One nick or nick!user@host mask per line (* and ? are wildcards)", Type: plugin.SettingList},
+				},
+			},
+			plugin.Action{
+				Key:    "remove",
+				Label:  "Remove mask",
+				Help:   "Stop ignoring a mask.",
+				Scope:  scope,
+				Danger: true,
+				Fields: []plugin.Setting{
+					{Key: "mask", Label: "Mask", Type: plugin.SettingText},
+				},
+			},
+		)
+	}
+	return actions
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	t, ok := targetForUI(req)
+	if !ok {
+		return nil, plugin.ErrUnknownAction
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, fmt.Errorf("plugin not initialized")
+	}
+	switch key {
+	case "ignore":
+		masks := splitList(req.Values["masks"])
+		added, _, err := p.addMasks(ctx, h, req.User, t, masks)
+		if err != nil {
+			return nil, err
+		}
+		if len(added) == 0 {
+			return &plugin.ActionResult{Message: fmt.Sprintf("Already ignoring those masks on %s", t)}, nil
+		}
+		return &plugin.ActionResult{Message: fmt.Sprintf("Now ignoring %s on %s", strings.Join(added, ", "), t)}, nil
+	case "remove":
+		mask := strings.TrimSpace(req.Values["mask"])
+		if mask == "" {
+			return nil, fmt.Errorf("mask is required")
+		}
+		removed, _, err := p.removeMasks(ctx, h, req.User, t, []string{mask})
+		if err != nil {
+			return nil, err
+		}
+		if len(removed) == 0 {
+			return nil, fmt.Errorf("%s is not ignored on %s", mask, t)
+		}
+		return &plugin.ActionResult{Message: fmt.Sprintf("No longer ignoring %s on %s", strings.Join(removed, ", "), t)}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }
 
 // mask is a compiled, case-folded ignore mask.

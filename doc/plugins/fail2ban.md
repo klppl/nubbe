@@ -22,6 +22,20 @@ successful login clears the address's state.
 Administrators can use `fail2ban list` in BouncerServ to see active bans and
 their expiration times, or `fail2ban unban <ip>` to clear a ban and its count.
 
+## Web UI
+
+On the server plugins page (`ScopeServer`, administrators only), `fail2ban`
+exposes:
+
+- **Bans** panel: active IP bans, failure counts (or `manual`), and expiration
+  times, with an **Unban** row action.
+- **Recent failures** panel: IPs with failed logins inside the current sliding
+  window, failure counts, and when the window ends.
+- **Ban IP** action: temporarily ban an IP address for a given number of minutes
+  (defaulting to the configured `timeout`). Loopback and allowlisted addresses
+  cannot be banned.
+- **Unban IP** action: clear login failures and any active ban for an IP.
+
 The plugin uses the remote IP reported by the IRC listener. If multiple clients
 share a source IP, they share the failure count and ban. Bans apply to new IRC
 connections. State expires in memory and is cleared on restart. At the

@@ -101,6 +101,15 @@ type userRateState struct {
 	lastURL     string
 }
 
+type userStats struct {
+	sent        int64
+	failed      int64
+	dropped     int64
+	rateLimited int64
+	lastErrAt   time.Time
+	lastErrMsg  string
+}
+
 // Plugin delivers highlight and private message notifications to user-configured
 // webhooks.
 type Plugin struct {
@@ -122,6 +131,9 @@ type Plugin struct {
 	client  *http.Client
 	queue   chan deliveryJob
 	dropped atomic.Int64
+
+	statsMu sync.Mutex
+	stats   map[string]*userStats
 }
 
 var (
@@ -133,6 +145,8 @@ var (
 	_ plugin.ConnectionHook      = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
 	_ plugin.CommandProvider     = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 // New returns a new webhook plugin instance with default settings.
@@ -147,6 +161,7 @@ func New() plugin.Plugin {
 		nowFn:         time.Now,
 		nicks:         make(map[userNet]string),
 		queue:         make(chan deliveryJob, defaultQueueSize),
+		stats:         make(map[string]*userStats),
 	}
 }
 
@@ -268,31 +283,139 @@ func (p *Plugin) Commands() []plugin.Command {
 	}
 }
 
-func (p *Plugin) handleTestCommand(ctx context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
-	if cmdCtx == nil || cmdCtx.Host == nil {
-		return errors.New("webhook: missing command context")
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.RLock()
+	h := p.host
+	p.mu.RUnlock()
+	return h
+}
+
+func (p *Plugin) statsLocked(user string) *userStats {
+	if p.stats == nil {
+		p.stats = make(map[string]*userStats)
 	}
-	targetURL := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "url"))
+	st := p.stats[user]
+	if st == nil {
+		st = &userStats{}
+		p.stats[user] = st
+	}
+	return st
+}
+
+func (p *Plugin) recordSent(user string) {
+	p.statsMu.Lock()
+	p.statsLocked(user).sent++
+	p.statsMu.Unlock()
+}
+
+func (p *Plugin) recordFailed(user, rawURL string, err error) {
+	p.statsMu.Lock()
+	st := p.statsLocked(user)
+	st.failed++
+	st.lastErrAt = p.now().UTC()
+	st.lastErrMsg = sanitizeErr(err, rawURL)
+	p.statsMu.Unlock()
+}
+
+func (p *Plugin) recordDropped(user string) {
+	p.statsMu.Lock()
+	p.statsLocked(user).dropped++
+	p.statsMu.Unlock()
+}
+
+func (p *Plugin) recordRateLimited(user string) {
+	p.statsMu.Lock()
+	p.statsLocked(user).rateLimited++
+	p.statsMu.Unlock()
+}
+
+func (p *Plugin) snapshotStats(user string) userStats {
+	p.statsMu.Lock()
+	defer p.statsMu.Unlock()
+	if st := p.stats[user]; st != nil {
+		return *st
+	}
+	return userStats{}
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeUser {
+		return nil, nil
+	}
+	st := p.snapshotStats(req.User)
+	errTime := "—"
+	errMsg := "—"
+	if !st.lastErrAt.IsZero() {
+		errTime = st.lastErrAt.UTC().Format(time.RFC3339)
+		errMsg = st.lastErrMsg
+	}
+	return []plugin.Panel{{
+		Key:     "delivery",
+		Title:   "Delivery",
+		Columns: []string{"Sent", "Failed", "Dropped", "Rate-limited", "Last error time", "Last error"},
+		Rows: []plugin.PanelRow{{
+			Cells: []string{
+				strconv.FormatInt(st.sent, 10),
+				strconv.FormatInt(st.failed, 10),
+				strconv.FormatInt(st.dropped, 10),
+				strconv.FormatInt(st.rateLimited, 10),
+				errTime,
+				errMsg,
+			},
+		}},
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{{
+		Key:   "test",
+		Label: "Send test notification",
+		Help:  "Send a test notification to your configured webhook URL.",
+		Scope: plugin.ScopeUser,
+	}}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	h := p.getHost()
+	if h == nil {
+		return nil, errors.New("plugin not initialized")
+	}
+	switch key {
+	case "test":
+		status, err := p.sendTest(ctx, h, req.User, "")
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: fmt.Sprintf("Test notification delivered (HTTP %d)", status)}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
+}
+
+func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network string) (int, error) {
+	targetURL := strings.TrimSpace(host.Setting(user, network, "url"))
 	if targetURL == "" {
-		cmdCtx.Reply("webhook test: no URL configured (set the 'url' setting first)")
-		return nil
+		return 0, errors.New("no URL configured (set the 'url' setting first)")
 	}
 	if _, err := validateWebhookURL(targetURL); err != nil {
-		cmdCtx.Reply("webhook test: failed: " + err.Error())
-		return nil
+		p.recordFailed(user, targetURL, err)
+		return 0, err
 	}
 
-	format := cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "format")
+	format := host.Setting(user, network, "format")
 	if format == "" {
 		format = "generic"
 	}
-	netName := cmdCtx.Network
+	netName := network
 	if netName == "" {
 		netName = "bouncer"
 	}
 
 	job := deliveryJob{
-		user:    cmdCtx.User,
+		user:    user,
 		network: netName,
 		target:  "*",
 		sender:  "BouncerServ",
@@ -308,7 +431,24 @@ func (p *Plugin) handleTestCommand(ctx context.Context, cmdCtx *plugin.CommandCo
 
 	status, err := p.deliverOnce(reqCtx, job)
 	if err != nil {
-		cmdCtx.Reply("webhook test: failed: " + sanitizeErr(err, targetURL))
+		p.recordFailed(user, targetURL, err)
+		return 0, errors.New(sanitizeErr(err, targetURL))
+	}
+	p.recordSent(user)
+	return status, nil
+}
+
+func (p *Plugin) handleTestCommand(ctx context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
+	if cmdCtx == nil || cmdCtx.Host == nil {
+		return errors.New("webhook: missing command context")
+	}
+	if strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "url")) == "" {
+		cmdCtx.Reply("webhook test: no URL configured (set the 'url' setting first)")
+		return nil
+	}
+	status, err := p.sendTest(ctx, cmdCtx.Host, cmdCtx.User, cmdCtx.Network)
+	if err != nil {
+		cmdCtx.Reply("webhook test: failed: " + err.Error())
 		return nil
 	}
 	cmdCtx.Reply(fmt.Sprintf("webhook test: delivered (HTTP %d)", status))
@@ -492,6 +632,7 @@ func (p *Plugin) enqueue(job deliveryJob, host plugin.Host) {
 	case q <- job:
 	default:
 		n := p.dropped.Add(1)
+		p.recordDropped(job.user)
 		if n == 1 || n%50 == 0 {
 			if host != nil && host.Logger() != nil {
 				host.Logger().Warn("webhook delivery queue full, dropping notification",
@@ -676,6 +817,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 				dispatch(job)
 			} else {
 				st.suppressed++
+				p.recordRateLimited(job.user)
 				st.lastNetwork = job.network
 				st.lastFormat = job.format
 				st.lastURL = job.url
@@ -695,6 +837,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 
 func (p *Plugin) deliverWithRetry(ctx context.Context, job deliveryJob) {
 	if _, err := validateWebhookURL(job.url); err != nil {
+		p.recordFailed(job.user, job.url, err)
 		p.logDeliveryError(job, err)
 		return
 	}
@@ -717,6 +860,7 @@ func (p *Plugin) deliverWithRetry(ctx context.Context, job deliveryJob) {
 		status, err := p.deliverOnce(reqCtx, job)
 		cancel()
 		if err == nil {
+			p.recordSent(job.user)
 			return
 		}
 		lastErr = err
@@ -724,6 +868,7 @@ func (p *Plugin) deliverWithRetry(ctx context.Context, job deliveryJob) {
 			break
 		}
 	}
+	p.recordFailed(job.user, job.url, lastErr)
 	p.logDeliveryError(job, lastErr)
 }
 

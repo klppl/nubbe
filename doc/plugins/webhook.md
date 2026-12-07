@@ -52,6 +52,16 @@ UI, `BouncerServ` (`plugin set webhook <key> <value>`), or `nubbectl api plugin`
 - `webhook test`: sends a single test notification to your configured webhook
   and reports success (HTTP status) or failure without ever printing the URL.
 
+## Web UI
+
+On the user plugins page (`ScopeUser`), `webhook` exposes:
+
+- **Delivery** panel: shows per-user counters for sent, failed, dropped, and
+  rate-limited notifications along with the last error time and sanitized error
+  message. The webhook URL is never shown.
+- **Send test notification** action: sends a single test notification to your
+  configured webhook and reports the HTTP status or sanitized error.
+
 ## Delivery behaviour and caveats
 
 - **Matching**: tracks your current nick per network (including `NICK` changes)

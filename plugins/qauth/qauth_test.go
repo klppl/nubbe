@@ -419,3 +419,85 @@ func TestRegistered(t *testing.T) {
 		t.Fatalf("%s not registered: %v", pluginName, plugin.Registered())
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	env, p := newEnv(t)
+	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+	p.now = func() time.Time { return now }
+	ctx := context.Background()
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
+
+	// Non-network scope returns no panels/actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: user}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Disconnected without credentials.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Status" || len(actions) != 1 || actions[0].Key != "login" {
+		t.Fatalf("initial UI = %+v, %+v, %v", panels, actions, err)
+	}
+	if got := panels[0].Rows[0].Cells; got[0] != "—" || got[1] != "challenge" || got[2] != "No" || got[3] != "Not connected" {
+		t.Fatalf("initial row = %v", got)
+	}
+
+	// Login action fails without credentials.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "login", netReq); err == nil {
+		t.Fatal("login without credentials succeeded")
+	}
+
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+
+	// Login action fails while disconnected.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "login", netReq); err == nil {
+		t.Fatal("login while disconnected succeeded")
+	}
+
+	// Connect and complete login + hidehost.
+	env.Connected(user, network, "alice")
+	env.Backend.Sent()
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	assertNoSecret(t, panels[0].Rows[0].Cells...)
+	if got := panels[0].Rows[0].Cells; got[2] != "In progress" || !strings.Contains(got[3], "2026-12-07T13:00:00Z") {
+		t.Fatalf("in-progress row = %v", got)
+	}
+
+	now = now.Add(time.Minute)
+	env.Upstream(user, network, qPrefix+" NOTICE alice :CHALLENGE abc HMAC-SHA-256")
+	env.Upstream(user, network, qPrefix+" NOTICE alice :You are now logged in as fishking.")
+	env.Upstream(user, network, ":server 396 alice fishking.users.quakenet.org :is now your hidden host")
+	env.Backend.Sent()
+
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	assertNoSecret(t, panels[0].Rows[0].Cells...)
+	if got := panels[0].Rows[0].Cells; got[0] != account || got[1] != "challenge" || got[2] != "Yes (+x)" || !strings.Contains(got[3], "2026-12-07T13:01:00Z") {
+		t.Fatalf("logged-in row = %v", got)
+	}
+
+	// Trigger manual re-login via action and verify failure status is reflected without leaking secret.
+	now = now.Add(time.Minute)
+	res, err := env.Manager.RunAction(ctx, pluginName, "login", netReq)
+	if err != nil || !strings.Contains(res.Message, network) {
+		t.Fatalf("login action = %v, %v", res, err)
+	}
+	assertNoSecret(t, res.Message)
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG Q@CServe.quakenet.org CHALLENGE"}) {
+		t.Fatalf("sent = %v", got)
+	}
+	env.Upstream(user, network, qPrefix+" NOTICE alice :Username or password incorrect.")
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI after fail: %v", err)
+	}
+	assertNoSecret(t, panels[0].Rows[0].Cells...)
+	if got := panels[0].Rows[0].Cells; got[2] != "No" || !strings.Contains(got[3], "Failed: Username or password incorrect.") {
+		t.Fatalf("failed row = %v", got)
+	}
+}

@@ -207,3 +207,63 @@ func TestAutoReplyGlobalPerNetworkRateLimit(t *testing.T) {
 		t.Fatalf("expected reply to user4 after window elapsed, got %+v", sent)
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.nowFn = func() time.Time { return now }
+		return p
+	}
+	env := plugintest.New(t, factory, nil)
+	ctx := context.Background()
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}
+
+	// Non-network scope returns no panels or actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Empty initially.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Replied this away period" || len(panels[0].Rows) != 0 || len(actions) != 1 || actions[0].Key != "reset" {
+		t.Fatalf("empty UI = %+v, %+v, %v", panels, actions, err)
+	}
+
+	_ = env.Host.SetSetting(ctx, "alice", "libera", "message", "Away")
+	env.Connected("alice", "libera", "alice")
+	env.Upstream("alice", "libera", ":Bob!b@host PRIVMSG alice :hi")
+	now = now.Add(time.Minute)
+	env.Upstream("alice", "libera", ":Carol!c@host PRIVMSG alice :hey")
+	env.Backend.Sent()
+
+	// Panel lists most recent first.
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels[0].Rows) != 2 {
+		t.Fatalf("panels = %+v, %v", panels, err)
+	}
+	if !slices.Equal(panels[0].Rows[0].Cells, []string{"Carol", "2026-12-07T18:01:00Z"}) {
+		t.Fatalf("row 0 = %v", panels[0].Rows[0].Cells)
+	}
+	if !slices.Equal(panels[0].Rows[1].Cells, []string{"Bob", "2026-12-07T18:00:00Z"}) {
+		t.Fatalf("row 1 = %v", panels[0].Rows[1].Cells)
+	}
+
+	// Reset action clears the list and allows replying to Bob again.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "reset", netReq); err != nil {
+		t.Fatalf("reset action: %v", err)
+	}
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels[0].Rows) != 0 {
+		t.Fatalf("after reset = %+v, %v", panels, err)
+	}
+	env.Upstream("alice", "libera", ":Bob!b@host PRIVMSG alice :again")
+	if sent := env.Backend.Sent(); len(sent) != 1 || sent[0].Msg.Params[0] != "Bob" {
+		t.Fatalf("expected fresh reply to Bob after reset, got %+v", sent)
+	}
+
+	// Unknown action fails.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "bogus", netReq); err == nil {
+		t.Fatal("unknown action succeeded")
+	}
+}

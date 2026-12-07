@@ -231,3 +231,82 @@ func TestKnownIPsLimit50AndCommands(t *testing.T) {
 		t.Fatalf("expected 0 IPs after clear, got %d", len(ips))
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	now := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.nowFn = func() time.Time { return now }
+		return p
+	}
+	env := plugintest.New(t, factory, nil)
+	ctx := context.Background()
+	userReq := plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}
+
+	// Network scope has no panels/actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("network UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Initially empty, verify Forget all is Danger with Confirm.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, userReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Known client IPs" || len(panels[0].Rows) != 0 || len(actions) != 2 {
+		t.Fatalf("empty UI = %+v, %+v, %v", panels, actions, err)
+	}
+	var forgetAll *plugin.Action
+	for i := range actions {
+		if actions[i].Key == "forget-all" {
+			forgetAll = &actions[i]
+		}
+	}
+	if forgetAll == nil || !forgetAll.Danger || forgetAll.Confirm == "" {
+		t.Fatalf("forget-all action = %+v, want Danger + Confirm", forgetAll)
+	}
+
+	// Record two client connections.
+	env.Backend.ClientCounts["alice/"] = 1
+	env.Manager.DownstreamConnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera", RemoteIP: "203.0.113.10"})
+	now = now.Add(time.Minute)
+	env.Manager.DownstreamConnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera", RemoteIP: "198.51.100.20"})
+
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, userReq)
+	if err != nil || len(panels[0].Rows) != 2 {
+		t.Fatalf("panels = %+v, %v", panels, err)
+	}
+	if panels[0].Rows[0].Cells[0] != "198.51.100.20" || panels[0].Rows[0].Cells[1] != "2026-12-07T16:01:00Z" {
+		t.Fatalf("row 0 = %+v", panels[0].Rows[0])
+	}
+	if len(panels[0].Rows[0].Actions) != 1 || panels[0].Rows[0].Actions[0].Action != "forget" || panels[0].Rows[0].Actions[0].Label != "Forget" {
+		t.Fatalf("row 0 actions = %+v", panels[0].Rows[0].Actions)
+	}
+
+	// Forget one IP via row action.
+	forgetAct := panels[0].Rows[0].Actions[0]
+	if _, err := env.Manager.RunAction(ctx, pluginName, forgetAct.Action, plugin.UIRequest{
+		Scope: plugin.ScopeUser, User: "alice", Values: forgetAct.Values,
+	}); err != nil {
+		t.Fatalf("forget action: %v", err)
+	}
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, userReq)
+	if err != nil || len(panels[0].Rows) != 1 || panels[0].Rows[0].Cells[0] != "203.0.113.10" {
+		t.Fatalf("after forget = %+v, %v", panels, err)
+	}
+
+	// Error paths for forget.
+	for _, ip := range []string{"", "198.51.100.99"} {
+		if _, err := env.Manager.RunAction(ctx, pluginName, "forget", plugin.UIRequest{
+			Scope: plugin.ScopeUser, User: "alice", Values: map[string]string{"ip": ip},
+		}); err == nil {
+			t.Errorf("forget(%q) succeeded, want error", ip)
+		}
+	}
+
+	// Forget all.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "forget-all", userReq); err != nil {
+		t.Fatalf("forget-all: %v", err)
+	}
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, userReq)
+	if err != nil || len(panels[0].Rows) != 0 {
+		t.Fatalf("after forget-all = %+v, %v", panels, err)
+	}
+}

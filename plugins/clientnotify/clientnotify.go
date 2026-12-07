@@ -47,14 +47,18 @@ type knownIP struct {
 type Plugin struct {
 	nowFn func() time.Time
 	mu    sync.Mutex
+	host  plugin.Host
 }
 
 var (
 	_ plugin.Plugin           = (*Plugin)(nil)
 	_ plugin.Describer        = (*Plugin)(nil)
 	_ plugin.SettingsProvider = (*Plugin)(nil)
+	_ plugin.Initializer      = (*Plugin)(nil)
 	_ plugin.ConnectionHook   = (*Plugin)(nil)
 	_ plugin.CommandProvider  = (*Plugin)(nil)
+	_ plugin.PanelProvider    = (*Plugin)(nil)
+	_ plugin.ActionProvider   = (*Plugin)(nil)
 )
 
 // New returns a new clientnotify plugin instance.
@@ -66,6 +70,21 @@ func New() plugin.Plugin {
 
 // Name returns "clientnotify".
 func (p *Plugin) Name() string { return pluginName }
+
+// Init implements plugin.Initializer.
+func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.Lock()
+	h := p.host
+	p.mu.Unlock()
+	return h
+}
 
 // Description returns a one-line description for UIs.
 func (p *Plugin) Description() string {
@@ -119,9 +138,7 @@ func (p *Plugin) handleCommand(ctx context.Context, cmdCtx *plugin.CommandContex
 
 	switch strings.ToLower(args[0]) {
 	case "list":
-		p.mu.Lock()
-		ips := loadKnownIPs(cmdCtx.Host.Store(), cmdCtx.User)
-		p.mu.Unlock()
+		ips := p.listKnownIPs(cmdCtx.Host.Store(), cmdCtx.User)
 		if len(ips) == 0 {
 			cmdCtx.Reply("no known client IPs")
 			return nil
@@ -133,17 +150,136 @@ func (p *Plugin) handleCommand(ctx context.Context, cmdCtx *plugin.CommandContex
 		return nil
 
 	case "clear":
-		p.mu.Lock()
-		err := cmdCtx.Host.Store().Delete(ctx, cmdCtx.User, "", storeKeyIPs)
-		p.mu.Unlock()
-		if err != nil {
-			return fmt.Errorf("clientnotify: failed to clear known IPs: %w", err)
+		if err := p.clearKnownIPs(ctx, cmdCtx.Host.Store(), cmdCtx.User); err != nil {
+			return err
 		}
 		cmdCtx.Reply("cleared known client IPs")
 		return nil
 
 	default:
 		return errors.New("usage: clientnotify list|clear")
+	}
+}
+
+func (p *Plugin) listKnownIPs(store plugin.Store, user string) []knownIP {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return loadKnownIPs(store, user)
+}
+
+func (p *Plugin) clearKnownIPs(ctx context.Context, store plugin.Store, user string) error {
+	p.mu.Lock()
+	err := store.Delete(ctx, user, "", storeKeyIPs)
+	p.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("clientnotify: failed to clear known IPs: %w", err)
+	}
+	return nil
+}
+
+func (p *Plugin) forgetIP(ctx context.Context, store plugin.Store, user, rawIP string) (string, error) {
+	ip := normalizeIP(rawIP)
+	if ip == "" {
+		return "", errors.New("IP address is required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	ips := loadKnownIPs(store, user)
+	idx := slices.IndexFunc(ips, func(e knownIP) bool { return e.IP == ip })
+	if idx < 0 {
+		return "", fmt.Errorf("IP %s is not in the known list", ip)
+	}
+	ips = slices.Delete(ips, idx, idx+1)
+	if len(ips) == 0 {
+		if err := store.Delete(ctx, user, "", storeKeyIPs); err != nil {
+			return "", fmt.Errorf("clientnotify: failed to update known IPs: %w", err)
+		}
+		return "Forgot client IP " + ip, nil
+	}
+	raw, err := json.Marshal(ips)
+	if err != nil {
+		return "", err
+	}
+	if err := store.Set(ctx, user, "", storeKeyIPs, string(raw)); err != nil {
+		return "", fmt.Errorf("clientnotify: failed to update known IPs: %w", err)
+	}
+	return "Forgot client IP " + ip, nil
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeUser {
+		return nil, nil
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, nil
+	}
+	ips := p.listKnownIPs(h.Store(), req.User)
+	rows := make([]plugin.PanelRow, 0, len(ips))
+	for _, entry := range ips {
+		rows = append(rows, plugin.PanelRow{
+			Cells: []string{entry.IP, entry.LastSeen.UTC().Format(time.RFC3339)},
+			Actions: []plugin.RowAction{{
+				Action: "forget",
+				Label:  "Forget",
+				Values: map[string]string{"ip": entry.IP},
+			}},
+		})
+	}
+	return []plugin.Panel{{
+		Key:     "known-ips",
+		Title:   "Known client IPs",
+		Columns: []string{"IP", "Last seen"},
+		Rows:    rows,
+		Empty:   "No known client IPs.",
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{
+		{
+			Key:   "forget",
+			Label: "Forget IP",
+			Help:  "Remove one IP address from the known client IP list.",
+			Scope: plugin.ScopeUser,
+			Fields: []plugin.Setting{
+				{Key: "ip", Label: "IP address", Type: plugin.SettingText},
+			},
+		},
+		{
+			Key:     "forget-all",
+			Label:   "Forget all",
+			Help:    "Clear all known client IP addresses.",
+			Scope:   plugin.ScopeUser,
+			Danger:  true,
+			Confirm: "Forget all known client IP addresses? Your next connection from any IP will trigger a notification.",
+		},
+	}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	h := p.getHost()
+	if h == nil {
+		return nil, errors.New("plugin not initialized")
+	}
+	switch key {
+	case "forget":
+		msg, err := p.forgetIP(ctx, h.Store(), req.User, req.Values["ip"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "forget-all":
+		if err := p.clearKnownIPs(ctx, h.Store(), req.User); err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: "Cleared known client IPs"}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
 	}
 }
 
