@@ -34,6 +34,10 @@ API subcommands:
   api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network delete <user> <id>
   api logs [-n 100] [-level info]
+  api server info
+  api server plugins
+  api server traffic [-user <name>]
+  api server broadcast <message...>
 `
 
 func init() {

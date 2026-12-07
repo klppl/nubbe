@@ -188,5 +188,36 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 		Message: "upstream dial failed",
 		Attrs:   map[string]string{"user": "alice", "network": "OFTC", "err": "i/o timeout"},
 	})
+
+	svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "nubbe-preview.local",
+		Title:    "Nubbe Preview Bouncer",
+		Listeners: []string{
+			"ircs://:6697",
+			"http+admin://127.0.0.1:8099",
+			"unix+adminapi:///run/nubbe/adminapi",
+		},
+		MaxUserNetworks:   10,
+		MOTD:              "Welcome to the Nubbe preview bouncer.\nScheduled maintenance Sundays 03:00 UTC.",
+		UpstreamTLSPolicy: "admin-only",
+		DatabaseDriver:    "sqlite3",
+		MessageStore:      "db",
+	})
+	svc.SetPlugins([]adminapi.PluginInfo{
+		{
+			Name:     "highlight",
+			Hooks:    []string{"upstream-message"},
+			Commands: []string{"highlight add", "highlight list", "highlight remove"},
+			Disabled: false,
+		},
+		{
+			Name:     "sample-guard",
+			Hooks:    []string{"upstream-send", "connection"},
+			Commands: []string{"guard status"},
+			Disabled: true,
+		},
+	})
+	_ = svc.SetNetworkTraffic("admin", adminNet.ID, 4_812_390, 912_450, 18420, 3190, now.Add(-2*time.Hour))
+	_ = svc.SetNetworkTraffic("alice", aliceLibera.ID, 1_248_900, 204_800, 5120, 840, now.Add(-45*time.Minute))
 	return nil
 }

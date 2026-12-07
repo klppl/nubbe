@@ -36,8 +36,18 @@ type Options struct {
 type pluginEntry struct {
 	name     string
 	plugin   Plugin
+	hooks    []string
+	commands []string
 	panics   atomic.Int64
 	disabled atomic.Bool
+}
+
+// Info describes an enabled plugin managed by a Manager.
+type Info struct {
+	Name     string
+	Hooks    []string
+	Commands []string
+	Disabled bool
 }
 
 type upstreamMsgEntry struct {
@@ -146,18 +156,23 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 		m.byName[pc.Name] = entry
 
 		if h, ok := p.(UpstreamMessageHook); ok {
+			entry.hooks = append(entry.hooks, "upstream-message")
 			m.upstreamMsg = append(m.upstreamMsg, upstreamMsgEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(UpstreamSendHook); ok {
+			entry.hooks = append(entry.hooks, "upstream-send")
 			m.upstreamSend = append(m.upstreamSend, upstreamSendEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(DownstreamSendHook); ok {
+			entry.hooks = append(entry.hooks, "downstream-send")
 			m.downstreamSend = append(m.downstreamSend, downstreamSendEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(DownstreamMessageHook); ok {
+			entry.hooks = append(entry.hooks, "downstream-message")
 			m.downstreamMsg = append(m.downstreamMsg, downstreamMsgEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(ConnectionHook); ok {
+			entry.hooks = append(entry.hooks, "connection")
 			m.conn = append(m.conn, connEntry{entry: entry, hook: h})
 		}
 		if cp, ok := p.(CommandProvider); ok {
@@ -177,6 +192,7 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 				wrapped := cmd
 				origHandler := cmd.Handler
 				wrapped.Handler = m.wrapCommandHandler(entry, cmd.Name, origHandler)
+				entry.commands = append(entry.commands, cmd.Name)
 				m.commands = append(m.commands, cmdEntry{entry: entry, cmd: wrapped})
 			}
 		}
@@ -264,6 +280,24 @@ func (m *Manager) IsDisabled(name string) bool {
 		return false
 	}
 	return e.disabled.Load()
+}
+
+// PluginInfos returns read-only metadata for all enabled plugins in configured
+// order. Returns nil for a nil manager or when no plugins are enabled.
+func (m *Manager) PluginInfos() []Info {
+	if m == nil || len(m.entries) == 0 {
+		return nil
+	}
+	out := make([]Info, len(m.entries))
+	for i, e := range m.entries {
+		out[i] = Info{
+			Name:     e.name,
+			Hooks:    slices.Clone(e.hooks),
+			Commands: slices.Clone(e.commands),
+			Disabled: e.disabled.Load(),
+		}
+	}
+	return out
 }
 
 // UpstreamMessage dispatches ev to all enabled UpstreamMessageHook plugins in

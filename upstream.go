@@ -324,15 +324,17 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 		return nil, fmt.Errorf("failed to dial %q: unknown scheme: %v", network.Addr, u.Scheme)
 	}
 
+	traffic := &trafficCounters{since: time.Now()}
 	options := connOptions{
 		Logger:         logger,
 		RateLimitDelay: upstreamMessageDelay,
 		RateLimitBurst: upstreamMessageBurst,
+		Traffic:        traffic,
 	}
 
 	cm := stdCaseMapping
 	uc := &upstreamConn{
-		conn:                  newConn(network.user.srv, newNetIRCConn(netConn), &options),
+		conn:                  newConn(network.user.srv, newCountingNetIRCConn(netConn, traffic), &options),
 		network:               network,
 		user:                  network.user,
 		channels:              xirc.NewCaseMappingMap[*upstreamChannel](cm),

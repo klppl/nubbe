@@ -22,6 +22,30 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   explicitly warned `TLSInsecureSkipVerify` toggle).
 - **Daemon logs (`/logs`)** *(admins only)*: view recent structured logs with
   minimum level filtering (`DEBUG`, `INFO`, `WARN`, `ERROR`) and htmx refresh.
+- **Server operations (`/server`)** *(admins only)*: tabbed overview of daemon
+  operations corresponding to ZNC's global settings, modules, traffic, and
+  broadcast pages:
+  - **Info (`/server`)**: read-only summary of the active configuration
+    (hostname, title, listener URLs, max user networks, MOTD, upstream TLS
+    policy, database driver, and message store kind). Secrets, credentials, and
+    database DSNs are never exposed.
+  - **Plugins (`/server/plugins`)**: lists enabled compiled-in plugins, the hook
+    interfaces each implements, the BouncerServ commands it provides, and
+    whether it has been automatically disabled after repeated panics.
+  - **Traffic (`/server/traffic`)**: per-user totals and per-network upstream
+    IRC byte and message counters (human-readable sizes) measured since each
+    network's current upstream connection was established, with user filtering
+    and htmx refresh (`/fragments/server/traffic`). Disconnected or disabled
+    networks report zero counters.
+  - **Broadcast (`/server/broadcast`)**: sends a bouncer-wide `NOTICE` from
+    BouncerServ to every connected downstream IRC client across all users
+    (sharing the same core path as BouncerServ `server notice`), protected by
+    CSRF tokens and displaying a confirmation banner after delivery.
+
+  The same operations are exposed over the `unix+adminapi://` JSON API
+  (`GET /v1/server/info`, `GET /v1/server/plugins`,
+  `GET /v1/server/traffic[?username=]`, `POST /v1/server/broadcast`) and via
+  `nubbectl api server info|plugins|traffic|broadcast`.
 
 ## Security model
 

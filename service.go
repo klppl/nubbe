@@ -1684,38 +1684,16 @@ func handleServiceServerNotice(ctx *serviceContext, params []string) error {
 	if len(params) != 1 {
 		return fmt.Errorf("expected exactly one argument")
 	}
-	text := params[0]
-
-	var logger *slog.Logger
-	if ctx.user != nil {
-		logger = ctx.user.logger
-	} else {
-		logger = ctx.srv.Logger
-	}
-	logger.Info("broadcasting bouncer-wide NOTICE", "text", text)
-
-	broadcastMsg := &irc.Message{
-		Prefix:  servicePrefix,
-		Command: "NOTICE",
-		Params:  []string{"$" + ctx.srv.Config().Hostname, text},
-	}
-	var err error
-	sent := 0
-	total := 0
-	ctx.srv.forEachUser(func(u *user) {
-		total++
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-		case u.events <- eventBroadcast{broadcastMsg}:
-			sent++
+	sent, total, err := ctx.adminService().broadcast(ctx, params[0])
+	if err != nil {
+		if errors.Is(err, adminapi.ErrInvalid) {
+			return err
 		}
-	})
-
-	logger.Info("broadcast bouncer-wide NOTICE", "sent", sent, "total", total)
+		ctx.print(fmt.Sprintf("sent to %v/%v downstream connections", sent, total))
+		return err
+	}
 	ctx.print(fmt.Sprintf("sent to %v/%v downstream connections", sent, total))
-
-	return err
+	return nil
 }
 
 func parseOnOff(s string) (bool, error) {

@@ -208,6 +208,7 @@ func main() {
 
 	srv := nubbe.NewServer(db)
 	srv.SetConfig(serverCfg)
+	srv.SetListeners(cfg.Listen)
 	srv.SetLogging(logs)
 
 	pluginMgr, err := initPlugins(cfg.Plugins, logger)

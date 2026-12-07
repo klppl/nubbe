@@ -1,0 +1,18 @@
+{{define "content"}}
+{{template "server_nav" .}}
+
+<form class="toolbar" method="get" action="{{url "/server/traffic"}}" hx-get="{{url "/fragments/server/traffic"}}" hx-target="#traffic-panel" hx-trigger="change, submit">
+	<label for="username">User:</label>
+	<select id="username" name="username">
+		<option value=""{{if eq .FilterUser ""}} selected{{end}}>All users</option>
+		{{range .Usernames}}
+		<option value="{{.}}"{{if eq $.FilterUser .}} selected{{end}}>{{.}}</option>
+		{{end}}
+	</select>
+	<button type="submit" class="btn">Refresh</button>
+</form>
+
+<div id="traffic-panel">
+{{template "server_traffic_fragment" .}}
+</div>
+{{end}}

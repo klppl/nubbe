@@ -129,10 +129,11 @@ type Server struct {
 	stopWG sync.WaitGroup
 	stopCh chan struct{}
 
-	lock      sync.Mutex
-	listeners map[net.Listener]struct{}
-	users     map[string]*user
-	shutdown  bool
+	lock        sync.Mutex
+	listeners   map[net.Listener]struct{}
+	listenAddrs []string
+	users       map[string]*user
+	shutdown    bool
 
 	metrics struct {
 		downstreams int64Gauge
@@ -190,6 +191,14 @@ func (s *Server) Config() *Config {
 
 func (s *Server) SetConfig(cfg *Config) {
 	s.config.Store(cfg)
+}
+
+// SetListeners records the configured listener URIs for read-only reporting via
+// the administration API.
+func (s *Server) SetListeners(addrs []string) {
+	s.lock.Lock()
+	s.listenAddrs = append([]string(nil), addrs...)
+	s.lock.Unlock()
 }
 
 func (s *Server) Start() error {
