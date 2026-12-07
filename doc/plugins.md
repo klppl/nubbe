@@ -204,3 +204,13 @@ configured, `srv.plugins` is `nil` and every call site skips event construction:
   `Command.Admin` before invoking `Handler`, wires `CommandContext.Reply` to
   `ctx.print`, lists non-restricted plugin commands in `help`, and prints usage
   and description for `help <command>`.
+
+## Bundled plugins
+
+Enable a bundled plugin with a `plugin <name>` block in the config file; users
+then enable, disable and configure it from the web admin UI, BouncerServ
+(`plugin ...`) or `nubbectl api plugin ...`.
+
+| Plugin | What it does |
+| --- | --- |
+| `highlight` | Notifies clients when upstream messages match configured keywords. |
