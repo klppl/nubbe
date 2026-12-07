@@ -8,7 +8,7 @@ import (
 
 // sensitiveServices are message targets whose text may carry credentials
 // (bouncer commands, services identification).
-var sensitiveServices = []string{serviceNick, "NickServ", "Q", "Q@CServe.quakenet.org", "AuthServ", "X", "X@channels.undernet.org"}
+var sensitiveServices = []string{serviceNick, "*nubbe", "*status", "NickServ", "Q", "Q@CServe.quakenet.org", "AuthServ", "X", "X@channels.undernet.org"}
 
 // sensitiveVerbs are message text prefixes carrying credentials when sent to
 // any target.

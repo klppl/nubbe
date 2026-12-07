@@ -239,9 +239,23 @@ configured, `srv.pluginManager()` returns `nil` and every call site skips event 
 
 ## Bundled plugins
 
-Enable a bundled plugin in the server Plugins tab or in a `plugin <name>` block; users
-then enable, disable and configure it from the web admin UI, BouncerServ
-(`plugin ...`) or `nubbectl api plugin ...`.
+Enable a bundled plugin in the server Plugins tab, with `/msg *nubbe server
+plugin load <name>`, or in a `plugin <name>` block; users then enable, disable
+and configure it from the web admin UI, BouncerServ or `nubbectl api plugin
+...`.
+
+From IRC (`/msg *nubbe` or `/msg BouncerServ`), everything about a plugin starts
+with its name:
+
+```
+plugins                         list plugins and whether they're on for you
+fish                            show fish: state, settings, keys, actions, commands
+plugin fish on|off|default      turn it on or off for all networks (-network for one)
+plugin fish set mark "[enc] "   change a setting (per-network ones use the current network)
+plugin fish run set-key target=#chan key=secret
+plugin watch seen bob           run one of the plugin's own commands
+server plugin load webhook allow-private-targets=true   (admins)
+```
 
 | Plugin | What it does |
 | --- | --- |

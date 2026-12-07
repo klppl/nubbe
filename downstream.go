@@ -2713,7 +2713,11 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				continue
 			}
 
-			if dc.casemap(name) == serviceNickCM {
+			if isServiceNickCM(dc.casemap(name)) {
+				replyPrefix := servicePrefix
+				if dc.casemap(name) != serviceNickCM {
+					replyPrefix = &irc.Prefix{Name: name, User: serviceNick, Host: serviceNick}
+				}
 				if dc.caps.IsEnabled("echo-message") {
 					echoTags := tags.Copy()
 					echoTags["time"] = dc.user.FormatServerTime(time.Now())
@@ -2734,10 +2738,10 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 						srv:     dc.user.srv,
 						admin:   dc.user.Admin,
 						print: func(text string) {
-							sendServicePRIVMSG(ctx, dc, text)
+							sendServicePRIVMSGFrom(ctx, dc, replyPrefix, text)
 						},
 					}, text); err != nil {
-						sendServicePRIVMSG(ctx, dc, fmt.Sprintf("error: %v", err))
+						sendServicePRIVMSGFrom(ctx, dc, replyPrefix, fmt.Sprintf("error: %v", err))
 					}
 				}
 				continue

@@ -439,13 +439,28 @@ Commands can be sent via regular private messages
 abbreviated form, for instance *network* can be abbreviated as *net* or just
 *n*.
 
+The service also answers to _\*nubbe_ and _\*status_ (for people used to
+ZNC), and replies from the name it was addressed as. Mistyped commands get a
+suggestion.
+
 Commands are parsed according the POSIX shell rules. In particular, words can
 be quoted (via double or single quotes) and a backslash escapes the next
 character.
 
-*help* [command]
-	Show a list of commands. If _command_ is specified, show a help message for
-	the command.
+*help* [topic]
+	Show the command topics. With a _topic_ (such as *network* or *plugin*),
+	list its commands; with a full command, show its usage.
+
+*plugin* [<plugin> [on|off|default|set|reset|run|...] [args...]]
+	Short forms for working with plugins. Without arguments, list the
+	plugins. With a plugin name (or just the plugin name as the command, for
+	instance *fish*), show everything about it: its state, settings, data,
+	actions and commands. *plugin* <plugin> *on*, *off* and *default* are
+	*plugin enable*, *disable* and *inherit*; *set*, *reset* and *run* are the
+	commands below. Any other word runs one of the plugin's own commands, for
+	instance *plugin watch seen bob*. When the client is connected to a
+	network, per-network settings, data and actions use that network unless
+	*-network* is given.
 
 *network create* *-addr* <addr> [options...]
 	Connect to a new network at _addr_. _-addr_ is mandatory.
@@ -854,6 +869,37 @@ character.
 	Broadcast a notice. All currently connected bouncer users will receive the
 	message from the special _BouncerServ_ service. Only admins can broadcast a
 	notice.
+
+*server settings*
+	Show the server title, MOTD and network limit and whether each one comes
+	from the configuration file or was set at runtime.
+
+*server set* <title|motd|max-user-networks> <value...>
+	Change a server setting right away. The value is stored in the database
+	and overrides the configuration file.
+
+*server reset* <title|motd|max-user-networks>
+	Go back to the configuration file value of a server setting.
+
+*server plugin list*
+	List the plugins built into Nubbe, loaded or not.
+
+*server plugin show* <plugin>
+	Show a plugin's server options.
+
+*server plugin load* <plugin> [key=value...]
+	Load a plugin for everyone without a restart. The choice and options are
+	stored in the database. Repeat a key to give a list.
+
+*server plugin unload* <plugin>
+	Unload a plugin. Users' settings and data are kept.
+
+*server plugin set* <plugin> <key> <value...>++
+*server plugin reset* <plugin> <key>
+	Change or reset one server option of a loaded plugin.
+
+	Plugins loaded by a *plugin* directive in the configuration file can't be
+	changed with these commands. All *server* commands are for admins only.
 
 *server debug* <on|off> [username [network]]
 	Enable/disable debug logging (this will leak sensitive information).

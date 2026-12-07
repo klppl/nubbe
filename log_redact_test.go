@@ -16,6 +16,8 @@ func TestRedactIRCLine(t *testing.T) {
 		{"AUTHENTICATE Zm9vAGZvbwBiYXI=", "Zm9v", "AUTHENTICATE"},
 		{"OPER admin s3cret", "s3cret", "OPER"},
 		{"PRIVMSG BouncerServ :sasl set-plain bob s3cret", "s3cret", "sasl"},
+		{"PRIVMSG *nubbe :plugin fish run set-key target=#c key=s3cret", "s3cret", "plugin"},
+		{"PRIVMSG *Status :sasl set-plain bob s3cret", "s3cret", "sasl"},
 		{"PRIVMSG nickserv :IDENTIFY bob s3cret", "s3cret", "IDENTIFY"},
 		{"PRIVMSG Q@CServe.quakenet.org :AUTH bob s3cret", "s3cret", "AUTH"},
 		{"PRIVMSG someone :identify me please", "please", "identify"},

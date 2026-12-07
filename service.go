@@ -69,8 +69,14 @@ func sendServiceNOTICE(ctx context.Context, dc *downstreamConn, text string) {
 }
 
 func sendServicePRIVMSG(ctx context.Context, dc *downstreamConn, text string) {
+	sendServicePRIVMSGFrom(ctx, dc, servicePrefix, text)
+}
+
+// sendServicePRIVMSGFrom replies as prefix, the BouncerServ alias the user
+// wrote to, so the reply lands in the same query window.
+func sendServicePRIVMSGFrom(ctx context.Context, dc *downstreamConn, prefix *irc.Prefix, text string) {
 	dc.SendMessage(ctx, &irc.Message{
-		Prefix:  servicePrefix,
+		Prefix:  prefix,
 		Command: "PRIVMSG",
 		Params:  []string{dc.nick, text},
 	})
@@ -138,14 +144,22 @@ func handleServicePRIVMSG(ctx *serviceContext, text string) error {
 }
 
 func handleServiceCommand(ctx *serviceContext, words []string) error {
+	words, handled, err := rewriteServiceWords(ctx, words)
+	if handled {
+		return err
+	}
 	cmd, params, err := serviceCommands.Get(words)
 	if err != nil {
 		if ctx.srv != nil && ctx.srv.pluginManager() != nil && len(words) > 0 {
+			// A plugin name alone ("fish") shows that plugin.
+			if len(words) == 1 && ctx.user != nil && ctx.pluginExists(words[0]) {
+				return handleServicePluginDescribe(ctx, words[0])
+			}
 			if handled, pluginErr := ctx.srv.handlePluginServiceCommand(ctx, words); handled {
 				return pluginErr
 			}
 		}
-		return fmt.Errorf(`%v (type "help" for a list of commands)`, err)
+		return ctx.withSuggestion(err, words)
 	}
 	if cmd.admin && !ctx.admin {
 		return fmt.Errorf("you must be an admin to use this command")
@@ -156,9 +170,7 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 
 	if cmd.handle == nil {
 		if len(cmd.children) > 0 {
-			var l []string
-			appendServiceCommandSetHelp(cmd.children, words, ctx.admin, ctx.user == nil, &l)
-			ctx.print("available commands: " + strings.Join(l, ", "))
+			printServiceCommandList(ctx, cmd.children, words[:len(words)-len(params)])
 			return nil
 		}
 		// Pretend the command does not exist if it has neither children nor handler.
@@ -191,14 +203,16 @@ func (cmds serviceCommandSet) Get(params []string) (*serviceCommand, []string, e
 
 	cmd, ok := cmds[name]
 	if !ok {
+		var matches []string
 		for k := range cmds {
-			if !strings.HasPrefix(k, name) {
-				continue
+			if strings.HasPrefix(k, name) {
+				matches = append(matches, k)
+				cmd = cmds[k]
 			}
-			if cmd != nil {
-				return nil, params, fmt.Errorf("command %q is ambiguous", name)
-			}
-			cmd = cmds[k]
+		}
+		if len(matches) > 1 {
+			sort.Strings(matches)
+			return nil, params, fmt.Errorf("command %q is ambiguous: %s", name, strings.Join(matches, ", "))
 		}
 	}
 	if cmd == nil {
@@ -435,6 +449,73 @@ func init() {
 					admin:  true,
 					global: true,
 				},
+				"plugin": {
+					children: serviceCommandSet{
+						"list": {
+							desc:   "list the plugins built into Nubbe, loaded or not",
+							handle: handleServiceServerPluginList,
+							admin:  true,
+							global: true,
+						},
+						"show": {
+							usage:  "<name>",
+							desc:   "show a plugin's server options",
+							handle: handleServiceServerPluginShow,
+							admin:  true,
+							global: true,
+						},
+						"load": {
+							usage:  "<name> [key=value...]",
+							desc:   "load a plugin for everyone, without a restart",
+							handle: handleServiceServerPluginLoad,
+							admin:  true,
+							global: true,
+						},
+						"unload": {
+							usage:  "<name>",
+							desc:   "unload a plugin (users' settings are kept)",
+							handle: handleServiceServerPluginUnload,
+							admin:  true,
+							global: true,
+						},
+						"set": {
+							usage:  "<name> <key> <value...>",
+							desc:   "change a server option of a loaded plugin",
+							handle: handleServiceServerPluginSet,
+							admin:  true,
+							global: true,
+						},
+						"reset": {
+							usage:  "<name> <key>",
+							desc:   "reset a server option of a plugin to its default",
+							handle: handleServiceServerPluginReset,
+							admin:  true,
+							global: true,
+						},
+					},
+					admin:  true,
+					global: true,
+				},
+				"settings": {
+					desc:   "show the server title, MOTD and network limit",
+					handle: handleServiceServerSettings,
+					admin:  true,
+					global: true,
+				},
+				"set": {
+					usage:  "<title|motd|max-user-networks> <value...>",
+					desc:   "change a server setting right away (stored in the database)",
+					handle: handleServiceServerSet,
+					admin:  true,
+					global: true,
+				},
+				"reset": {
+					usage:  "<title|motd|max-user-networks>",
+					desc:   "go back to the config file value of a server setting",
+					handle: handleServiceServerReset,
+					admin:  true,
+					global: true,
+				},
 				"debug": {
 					usage:  "<on|off> [user [network]] | status",
 					desc:   "enable/disable debug logging globally or for a user/network, or list enabled debug targets (will leak sensitive information)",
@@ -446,62 +527,6 @@ func init() {
 			admin: true,
 		},
 	}
-}
-
-func appendServiceCommandSetHelp(cmds serviceCommandSet, prefix []string, admin bool, global bool, l *[]string) {
-	for _, name := range cmds.Names() {
-		cmd := cmds[name]
-		if cmd.admin && !admin {
-			continue
-		}
-		if !cmd.global && global {
-			continue
-		}
-		words := append(prefix, name)
-		if len(cmd.children) == 0 {
-			s := strings.Join(words, " ")
-			*l = append(*l, s)
-		} else {
-			appendServiceCommandSetHelp(cmd.children, words, admin, global, l)
-		}
-	}
-}
-
-func handleServiceHelp(ctx *serviceContext, params []string) error {
-	if len(params) > 0 {
-		cmd, rest, err := serviceCommands.Get(params)
-		if err != nil {
-			if ctx.srv != nil && ctx.srv.pluginManager() != nil {
-				if ctx.srv.handlePluginServiceHelp(ctx, params) {
-					return nil
-				}
-			}
-			return err
-		}
-		words := params[:len(params)-len(rest)]
-
-		if len(cmd.children) > 0 {
-			var l []string
-			appendServiceCommandSetHelp(cmd.children, words, ctx.admin, ctx.user == nil, &l)
-			ctx.print("available commands: " + strings.Join(l, ", "))
-		} else {
-			text := strings.Join(words, " ")
-			if cmd.usage != "" {
-				text += " " + cmd.usage
-			}
-			text += ": " + cmd.desc
-
-			ctx.print(text)
-		}
-	} else {
-		var l []string
-		appendServiceCommandSetHelp(serviceCommands, nil, ctx.admin, ctx.user == nil, &l)
-		if ctx.srv != nil && ctx.srv.pluginManager() != nil {
-			ctx.srv.appendPluginCommandHelp(ctx.admin, &l)
-		}
-		ctx.print("available commands: " + strings.Join(l, ", "))
-	}
-	return nil
 }
 
 func newFlagSet() *flag.FlagSet {
