@@ -2,7 +2,9 @@ package webadmin
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -65,6 +68,27 @@ func loadTemplates(prefix string) (*templateSet, error) {
 			return prefix + p
 		},
 		"pathEscape": url.PathEscape,
+		// asset returns the URL of a static file with a content hash, so
+		// browsers fetch the new file after an upgrade.
+		"asset": func(name string) string {
+			return prefix + "/static/" + name + "?v=" + staticVersion(name)
+		},
+		// dict builds a map from key/value pairs, for passing several values
+		// to a nested template.
+		"dict": func(kv ...any) (map[string]any, error) {
+			if len(kv)%2 != 0 {
+				return nil, fmt.Errorf("dict: odd number of arguments")
+			}
+			m := make(map[string]any, len(kv)/2)
+			for i := 0; i < len(kv); i += 2 {
+				k, ok := kv[i].(string)
+				if !ok {
+					return nil, fmt.Errorf("dict: key %v is not a string", kv[i])
+				}
+				m[k] = kv[i+1]
+			}
+			return m, nil
+		},
 		"formatTime": func(t time.Time) string {
 			if t.IsZero() {
 				return "—"
@@ -184,6 +208,23 @@ func loadTemplates(prefix string) (*templateSet, error) {
 	}
 
 	return ts, nil
+}
+
+var staticVersions sync.Map
+
+// staticVersion returns a short hash of an embedded static file.
+func staticVersion(name string) string {
+	if v, ok := staticVersions.Load(name); ok {
+		return v.(string)
+	}
+	b, err := staticFS.ReadFile("static/" + name)
+	if err != nil {
+		return "0"
+	}
+	sum := sha256.Sum256(b)
+	v := hex.EncodeToString(sum[:6])
+	staticVersions.Store(name, v)
+	return v
 }
 
 func staticFileHandler() (http.Handler, error) {

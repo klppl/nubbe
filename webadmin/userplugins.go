@@ -62,6 +62,8 @@ type pluginsPageData struct {
 	Plugins  []pluginView
 	// Notice explains why no plugins are shown.
 	Notice string
+	// Networks links to the per-network plugin pages (user-wide page only).
+	Networks []adminapi.NetworkStatus
 }
 
 // pluginScope authorizes the request and returns the target user and
@@ -154,6 +156,12 @@ func (s *server) loadPluginsPage(r *http.Request, user string, networkID int64) 
 		title, nav = "Network plugins — Nubbe admin", "networks"
 	}
 	d.basePageData = s.newBaseData(r, title, nav)
+	if networkID == 0 {
+		// Best effort: the links are a convenience.
+		if nets, err := s.svc.ListNetworks(ctx, user); err == nil {
+			d.Networks = nets
+		}
+	}
 
 	plugins, err := s.svc.ListUserPlugins(ctx, user, networkID)
 	if errors.Is(err, adminapi.ErrInvalid) || errors.Is(err, adminapi.ErrNotImplemented) {

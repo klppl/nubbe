@@ -53,6 +53,11 @@ func (p *Plugin) Name() string {
 	return pluginName
 }
 
+// Description implements plugin.Describer.
+func (p *Plugin) Description() string {
+	return "Alert your clients with a BouncerServ notice when a message contains one of the server's keywords."
+}
+
 // Configure accepts the "keyword" key (one or more non-empty values).
 func (*Plugin) ServerSettings() []plugin.Setting {
 	return []plugin.Setting{

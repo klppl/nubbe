@@ -21,6 +21,8 @@ type serverPluginCard struct {
 	adminapi.ServerPlugin
 	DetailPath string
 	Fields     []serverPluginField
+	// HasServerUI is set when the plugin has server-wide panels or actions.
+	HasServerUI bool
 }
 
 type serverPluginsPageData struct {
@@ -44,6 +46,11 @@ func (s *server) handleServerPlugins(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range plugins {
 		card := serverPluginCard{ServerPlugin: p, DetailPath: "/server/plugins/" + url.PathEscape(p.Name)}
+		if p.Loaded && !p.Disabled {
+			if ui, err := s.svc.GetPluginUI(r.Context(), "", 0, p.Name); err == nil && ui != nil {
+				card.HasServerUI = len(ui.Panels) > 0 || len(ui.Actions) > 0
+			}
+		}
 		for _, st := range p.Settings {
 			card.Fields = append(card.Fields, serverPluginField{
 				Setting: st, Value: strings.Join(p.Values[st.Key], "\n"), HasSecret: p.HasSecret[st.Key],

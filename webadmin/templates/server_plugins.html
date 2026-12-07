@@ -1,54 +1,94 @@
 {{define "content"}}
 {{template "server_nav" .}}
 
-{{range .Plugins}}
-<article class="card">
-	<h2 class="section-title">{{.Name}}</h2>
-	{{if .Description}}<p>{{.Description}}</p>{{end}}
-	{{if .Disabled}}
-	<span class="badge badge-disconnected">disabled after repeated panics</span>
-	{{else if .Loaded}}
-	<span class="badge badge-connected">loaded</span>
-	{{else}}
-	<span class="badge badge-disconnected">unloaded</span>
-	{{end}}
-	{{if eq .Source "config"}}<span class="badge badge-info">From config file</span>{{end}}
-	{{if eq .Source "admin"}}<span class="badge badge-info">Admin managed</span>{{end}}
-	{{if and .Loaded (not .Disabled)}}<p><a class="btn btn-sm" href="{{url (printf "/server/plugins/%s" (pathEscape .Name))}}">Open plugin page</a></p>{{end}}
-	{{if .Hooks}}
-	<p>Hooks</p>
-	<div class="tag-list">{{range .Hooks}}<span class="badge badge-info mono">{{.}}</span>{{end}}</div>
-	{{end}}
-	{{if .Commands}}
-	<p>BouncerServ commands</p>
-	<div class="tag-list">{{range .Commands}}<code class="cmd-tag">{{.}}</code>{{end}}</div>
-	{{end}}
-	{{if .Loaded}}<p><a href="{{url .DetailPath}}">Plugin details</a></p>{{end}}
+{{if .Flash}}<div class="alert alert-ok" role="status">{{.Flash}}</div>{{end}}
 
-	{{$p := .}}
-	{{if eq .Source "config"}}
-		{{if .Fields}}
-		<dl class="kv-grid">
-			{{range .Fields}}
+<details class="card help-box">
+	<summary>How plugins work</summary>
+	<ol>
+		<li><strong>Load</strong> a plugin here to make it available on this server. It starts right away; no restart needed.</li>
+		<li>Each user then turns it on or off and fills in their own settings under <a href="{{url (printf "/users/%s/plugins" (pathEscape .CurrentUser.Username))}}">Plugins</a> in the top menu, for all networks or per network. Most plugins are on by default; <em>opt-in</em> plugins stay off until a user enables them.</li>
+		<li>Some plugins also have server-wide <strong>options</strong> (for example fail2ban's ban limits) and an admin page with tables and buttons (<strong>Manage</strong>).</li>
+		<li>Plugins listed in the config file with a <code>plugin</code> block are marked <em>config file</em> and can only be changed there. Plugins loaded here are saved in the database and survive restarts.</li>
+		<li><strong>Unload</strong> stops a plugin for everyone. Users' settings and stored data are kept for when it is loaded again.</li>
+	</ol>
+	<p class="help">New plugins come with Nubbe releases: update the image and they appear under Available.</p>
+</details>
+
+{{template "server_plugin_list" (dict "Title" "Loaded" "Loaded" true "Page" .)}}
+{{template "server_plugin_list" (dict "Title" "Available" "Loaded" false "Page" .)}}
+{{end}}
+
+{{define "server_plugin_list"}}
+{{$page := .Page}}
+{{$wantLoaded := .Loaded}}
+<section class="card plugin-list">
+	<h2 class="section-title">{{.Title}}</h2>
+	{{$n := 0}}
+	{{range $p := $page.Plugins}}
+	{{if eq $p.Loaded $wantLoaded}}
+	{{$n = 1}}
+	<div class="plugin-row" id="plugin-{{$p.Name}}">
+		<div class="plugin-row-main">
+			<div class="plugin-row-title">
+				<span class="plugin-name">{{$p.Name}}</span>
+				{{if $p.Disabled}}<span class="badge badge-error">crashed, disabled</span>{{end}}
+				{{if eq $p.Source "config"}}<span class="badge badge-info">config file</span>{{end}}
+			</div>
+			{{if $p.Description}}<p class="plugin-desc">{{$p.Description}}</p>{{end}}
+		</div>
+		<div class="plugin-row-actions">
+			{{if $p.HasServerUI}}<a class="btn btn-sm" href="{{url $p.DetailPath}}" title="Server-wide tables and actions">Manage</a>{{end}}
+			{{if and (ne $p.Source "config") (not $p.Loaded) (not $p.Fields) (not $p.Configurable)}}
+			<form class="inline-form" method="post" action="{{url "/server/plugins"}}">
+				<input type="hidden" name="csrf_token" value="{{$page.CSRFToken}}">
+				<input type="hidden" name="name" value="{{$p.Name}}">
+				<input type="hidden" name="confirm" value="yes">
+				<button class="btn btn-sm btn-primary" type="submit" name="action" value="load">Load</button>
+			</form>
+			{{end}}
+		</div>
+		{{template "server_plugin_details" (dict "P" $p "Page" $page)}}
+	</div>
+	{{end}}
+	{{end}}
+	{{if eq $n 0}}<p class="muted">{{if $wantLoaded}}No plugins loaded yet. Load one from the list below.{{else}}Every plugin is loaded.{{end}}</p>{{end}}
+</section>
+{{end}}
+
+{{define "server_plugin_details"}}
+{{$p := .P}}
+{{$page := .Page}}
+{{$editable := ne $p.Source "config"}}
+{{$hasForm := and $editable (or $p.Fields $p.Configurable)}}
+<details class="plugin-more">
+	<summary>{{if and $hasForm (not $p.Loaded)}}Load with options…{{else if $hasForm}}Options{{else}}Details{{end}}</summary>
+	<div class="plugin-more-body">
+	{{if not $editable}}
+		{{if $p.Fields}}
+		<dl class="kv-grid kv-compact">
+			{{range $p.Fields}}
 			<div class="kv-item"><dt>{{.Label}}</dt><dd>
-				{{if eq .Type "secret"}}{{if .HasSecret}}Set{{else}}Not set{{end}}
-				{{else if .Value}}<pre class="motd-pre">{{.Value}}</pre>
-				{{else if .Default}}{{.Default}}{{else}}—{{end}}
+				{{if eq .Type "secret"}}{{if .HasSecret}}set{{else}}not set{{end}}
+				{{else if .Value}}<span class="mono">{{.Value}}</span>
+				{{else if .Default}}<span class="muted">{{.Default}} (default)</span>{{else}}—{{end}}
 			</dd></div>
 			{{end}}
 		</dl>
+		<p class="help">Set in the config file. Edit the <code>plugin {{$p.Name}}</code> block there and reload Nubbe (SIGHUP) to change these.</p>
+		{{else}}
+		<p class="help">Loaded from the config file. Remove its <code>plugin {{$p.Name}}</code> block there to unload it.</p>
 		{{end}}
-	{{else}}
-		{{if or .Configurable (not .Loaded)}}
+	{{else if $hasForm}}
 		<form method="post" action="{{url "/server/plugins"}}">
-			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-			<input type="hidden" name="name" value="{{.Name}}">
-			{{range .Fields}}
-			<div class="field">
+			<input type="hidden" name="csrf_token" value="{{$page.CSRFToken}}">
+			<input type="hidden" name="name" value="{{$p.Name}}">
+			<div class="form-grid">
+			{{range $p.Fields}}
+			<div class="form-group">
 				<label for="plugin-{{$p.Name}}-{{.Key}}">{{.Label}}</label>
 				{{if eq .Type "list"}}
-				<textarea id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" rows="3">{{.Value}}</textarea>
-				<p class="help">One value per line.</p>
+				<textarea id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" rows="3" placeholder="One per line">{{.Value}}</textarea>
 				{{else if eq .Type "bool"}}
 				<select id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}">
 					<option value="">Default{{if .Default}} ({{.Default}}){{end}}</option>
@@ -62,40 +102,46 @@
 					{{range .Options}}<option value="{{.}}"{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}
 				</select>
 				{{else if eq .Type "secret"}}
-				<input id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" type="password" autocomplete="new-password">
-				{{if .HasSecret}}<label><input type="checkbox" name="clear.{{.Key}}" value="yes"> Clear stored value</label>{{end}}
+				<input id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" type="password" autocomplete="new-password" placeholder="{{if .HasSecret}}Leave empty to keep{{else}}Not set{{end}}">
+				{{if .HasSecret}}<label class="checkbox-inline"><input type="checkbox" name="clear.{{.Key}}" value="yes"> Clear</label>{{end}}
 				{{else}}
 				<input id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" type="{{if eq .Type "number"}}number{{else}}text{{end}}" value="{{.Value}}" placeholder="{{.Default}}">
 				{{end}}
 				{{if .Help}}<p class="help">{{.Help}}</p>{{end}}
 			</div>
 			{{end}}
-			{{if and .Configurable (not .Typed)}}
-			<div class="field">
-				<label for="plugin-{{.Name}}-raw">Plugin options</label>
-				<textarea id="plugin-{{.Name}}-raw" name="raw" rows="4" autocomplete="off"></textarea>
-				<p class="help">Enter the complete configuration, one scfg directive per line. Double-quote values with spaces. Stored values are write-only.</p>
+			</div>
+			{{if and $p.Configurable (not $p.Typed)}}
+			<div class="form-group">
+				<label for="plugin-{{$p.Name}}-raw">Plugin options</label>
+				<textarea id="plugin-{{$p.Name}}-raw" name="raw" rows="3" autocomplete="off"></textarea>
+				<p class="help">The complete configuration, one directive per line, as in a <code>plugin</code> block. Double-quote values with spaces. Stored values aren't shown.</p>
 			</div>
 			{{end}}
-			{{if .Loaded}}
-			<button class="btn" type="submit" name="action" value="config">Save configuration</button>
+			<p class="help">Empty fields use the default.</p>
+			{{if $p.Loaded}}
+			<button class="btn btn-sm btn-primary" type="submit" name="action" value="config">Save options</button>
 			{{else}}
-			<label><input type="checkbox" name="confirm" value="yes" required> Confirm loading {{.Name}}</label>
-			<button class="btn" type="submit" name="action" value="load">Load</button>
+			<input type="hidden" name="confirm" value="yes">
+			<button class="btn btn-sm btn-primary" type="submit" name="action" value="load">Load</button>
 			{{end}}
 		</form>
-		{{end}}
-		{{if .Loaded}}
-		<form method="post" action="{{url "/server/plugins"}}">
-			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-			<input type="hidden" name="name" value="{{.Name}}">
-			<label><input type="checkbox" name="confirm" value="yes" required> Confirm unloading {{.Name}}</label>
-			<button class="btn" type="submit" name="action" value="unload">Unload</button>
-		</form>
-		{{end}}
 	{{end}}
-</article>
-{{else}}
-<p class="muted">No plugins compiled into this build.</p>
-{{end}}
+	{{if or $p.Commands $p.Hooks}}
+	<p class="help plugin-tech">
+		{{if $p.Commands}}BouncerServ: {{range $i, $c := $p.Commands}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.{{end}}
+		{{if $p.Hooks}}Hooks: {{range $i, $h := $p.Hooks}}{{if $i}}, {{end}}{{$h}}{{end}}.{{end}}
+	</p>
+	{{end}}
+	{{if and $editable $p.Loaded}}
+	<form class="unload-form" method="post" action="{{url "/server/plugins"}}">
+		<input type="hidden" name="csrf_token" value="{{$page.CSRFToken}}">
+		<input type="hidden" name="name" value="{{$p.Name}}">
+		<input type="hidden" name="confirm" value="yes">
+		<span class="help">Unloading stops {{$p.Name}} for every user. Their settings are kept.</span>
+		<button class="btn btn-sm btn-danger" type="submit" name="action" value="unload">Unload</button>
+	</form>
+	{{end}}
+	</div>
+</details>
 {{end}}

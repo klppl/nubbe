@@ -40,11 +40,13 @@
 	{{end}}
 </div>
 {{end}}
+{{if .Actions}}<div class="plugin-actions">
 {{range $a := .Actions}}
 <form class="plugin-action" method="post" action="{{url $a.Path}}">
 	<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 	<h3>{{$a.Label}}</h3>
 	{{if $a.Help}}<p class="help">{{$a.Help}}</p>{{end}}
+	<div class="form-grid">
 	{{range $f := $a.Fields}}
 	{{if eq $f.Type "bool"}}
 	<div class="checkbox-row">
@@ -73,6 +75,7 @@
 	</div>
 	{{end}}
 	{{end}}
+	</div>
 	<div class="plugin-action-submit">
 		{{if $a.Confirm}}
 		<div class="checkbox-row">
@@ -84,4 +87,5 @@
 	</div>
 </form>
 {{end}}
+</div>{{end}}
 {{end}}

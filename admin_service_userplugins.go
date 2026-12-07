@@ -15,7 +15,7 @@ import (
 // the JSON API all go through these methods.
 
 // errNoPlugins is returned when the server runs without plugins.
-var errNoPlugins = adminapi.InvalidError("no plugins are loaded on this server (enable them with plugin blocks in the config file)")
+var errNoPlugins = adminapi.InvalidError("no plugins are loaded on this server yet: an admin can load them under Server → Plugins in the web admin, or with plugin blocks in the config file")
 
 // userPluginScope resolves networkID to the name of one of the user's
 // networks ("" for the user-wide scope, networkID 0). It fails with

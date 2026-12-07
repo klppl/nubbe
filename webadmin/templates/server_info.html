@@ -2,28 +2,33 @@
 {{template "server_nav" .}}
 
 <div class="card">
-	<h2 class="section-title">Edit server settings</h2>
+	<h2 class="section-title">Server settings</h2>
+	<p class="help">Changes apply immediately and are stored in the database. <strong>Config file</strong> means the value comes from the config file; <strong>Override</strong> means it was set here; Reset goes back to the config file value.</p>
+	<div class="settings-list">
 	{{range .Settings}}
-	<form method="post" action="{{url (printf "/server/settings/%s" .Key)}}">
+	<form class="setting-row" method="post" action="{{url (printf "/server/settings/%s" .Key)}}">
 		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-		<div class="field">
-			<label for="server-{{.Key}}">{{if eq .Key "title"}}Title{{else if eq .Key "motd"}}MOTD{{else}}Max networks per user{{end}}</label>
-			<span class="badge badge-info">{{if eq .Source "override"}}Override{{else}}Config file{{end}}</span>
+		<div class="setting-label">
+			<label for="server-{{.Key}}">{{if eq .Key "title"}}Title{{else if eq .Key "motd"}}Message of the day{{else}}Max networks per user{{end}}</label>
+			{{if eq .Source "override"}}<span class="badge badge-warn">Override</span>{{else}}<span class="badge badge-info">Config file</span>{{end}}
+			<p class="help">{{if eq .Key "title"}}Network name shown to clients that connect without picking a network.{{else if eq .Key "motd"}}Shown to clients that connect without picking a network.{{else}}-1 means unlimited.{{end}}</p>
+		</div>
+		<div class="setting-input">
 			{{if eq .Key "motd"}}
-			<textarea id="server-{{.Key}}" name="value" rows="4">{{.Value}}</textarea>
+			<textarea id="server-{{.Key}}" name="value" rows="3">{{.Value}}</textarea>
 			{{else if eq .Key "max-user-networks"}}
 			<input id="server-{{.Key}}" name="value" type="number" min="-1" value="{{.Value}}" required>
-			<p class="help">Use -1 for unlimited networks.</p>
 			{{else}}
 			<input id="server-{{.Key}}" name="value" type="text" value="{{.Value}}">
 			{{end}}
 		</div>
-		<button class="btn" type="submit" name="action" value="save">Save</button>
-		{{if eq .Source "override"}}
-		<button class="btn" type="submit" name="action" value="reset" formnovalidate>Reset to config file</button>
-		{{end}}
+		<div class="setting-buttons">
+			<button class="btn btn-sm btn-primary" type="submit" name="action" value="save">Save</button>
+			{{if eq .Source "override"}}<button class="btn btn-sm" type="submit" name="action" value="reset" formnovalidate title="Use the config file value again">Reset</button>{{end}}
+		</div>
 	</form>
 	{{end}}
+	</div>
 </div>
 
 <div class="card">

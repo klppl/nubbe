@@ -59,14 +59,14 @@ func TestManageServerPluginsAndSettings(t *testing.T) {
 	load.Set("confirm", "yes")
 	post(admin, pluginsPath, load, http.StatusSeeOther)
 	body := get(pluginsPath)
-	for _, want := range []string{"Admin managed", "Unload", "ops", "&lt;em&gt;alert&lt;/em&gt;", `href="/server/plugins/highlight"`} {
+	for _, want := range []string{`id="plugin-highlight"`, "Save options", "Unload", "ops", "&lt;em&gt;alert&lt;/em&gt;"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("plugins page missing %q", want)
 		}
 	}
 	unload := url.Values{"name": {"highlight"}, "action": {"unload"}, "csrf_token": {csrf}, "confirm": {"yes"}}
 	post(admin, pluginsPath, unload, http.StatusSeeOther)
-	if body := get(pluginsPath); !strings.Contains(body, "unloaded") {
+	if body := get(pluginsPath); !strings.Contains(body, "Load with options") {
 		t.Fatal("unloaded plugin is missing from catalog")
 	}
 
@@ -75,7 +75,7 @@ func TestManageServerPluginsAndSettings(t *testing.T) {
 		"csrf_token": {csrf}, "raw": {"token \"credential with spaces\""},
 	}
 	post(admin, pluginsPath, raw, http.StatusSeeOther)
-	if body := get(pluginsPath); !strings.Contains(body, "Stored values are write-only") ||
+	if body := get(pluginsPath); !strings.Contains(body, "Stored values aren't shown") ||
 		strings.Contains(body, "credential with spaces") {
 		t.Fatal("raw editor is missing or echoed its configuration")
 	}

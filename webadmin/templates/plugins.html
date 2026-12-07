@@ -15,25 +15,41 @@
 {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
 {{if .Flash}}<div class="alert alert-ok" role="status">{{.Flash}}</div>{{end}}
 
-<p class="muted">{{if .NetworkID}}Choices made here apply to this network only and override the choices for all networks.{{else}}Choices made here apply to all networks. Plugins with per-network settings are configured from each network's plugin page.{{end}}</p>
+<details class="card help-box">
+	<summary>How plugins work</summary>
+	<ul>
+		<li>Plugins run inside the bouncer, so they work for every client you connect with, including phones, and keep working while you're offline.</li>
+		<li><strong>State</strong> turns a plugin on or off for you. <em>Default</em> follows the plugin: most are on, <em>opt-in</em> plugins are off until you enable them.</li>
+		<li>{{if .NetworkID}}Choices on this page apply to {{.NetworkName}} only and override your choices for all networks.{{else}}Choices on this page apply to all your networks. Open a network's plugin page to override them for that network, or to set per-network settings such as passwords.{{end}}</li>
+		<li>Open <strong>Settings</strong> to configure a plugin and to see its data, such as saved keys or last-seen records, with buttons to act on it. Empty fields use the default shown in grey.</li>
+		<li>The same things can be done from IRC by messaging BouncerServ, for example <code>help</code> or <code>plugin list</code>.</li>
+	</ul>
+</details>
 
 {{if .Notice}}
-<div class="card"><p class="muted">{{.Notice}}</p></div>
+<div class="card">
+	<p class="muted">{{.Notice}}</p>
+	{{if .CurrentUser.Admin}}<a class="btn btn-sm btn-primary" href="{{url "/server/plugins"}}">Load plugins</a>{{end}}
+</div>
 {{end}}
 
+{{if .Plugins}}
+<section class="card plugin-list">
 {{range $p := .Plugins}}
 {{$base := printf "%s/%s" $.BasePath (pathEscape $p.Name)}}
-<section class="card plugin-card" id="plugin-{{$p.Name}}">
-	<div class="plugin-head">
-		<h2>{{$p.Name}}</h2>
-		{{if $p.Enabled}}<span class="badge badge-connected">Enabled</span>{{else}}<span class="badge badge-disabled">Disabled</span>{{end}}
-		{{if $p.OptIn}}<span class="badge badge-info">Opt-in</span>{{end}}
+<div class="plugin-row plugin-card" id="plugin-{{$p.Name}}">
+	<div class="plugin-row-main">
+		<div class="plugin-row-title">
+			<span class="plugin-name">{{$p.Name}}</span>
+			{{if $p.Enabled}}<span class="badge badge-connected">on</span>{{else}}<span class="badge badge-disabled">off</span>{{end}}
+			{{if $p.OptIn}}<span class="badge badge-info">opt-in</span>{{end}}
+		</div>
+		{{if $p.Description}}<p class="plugin-desc">{{$p.Description}}</p>{{end}}
 	</div>
-	{{if $p.Description}}<p>{{$p.Description}}</p>{{end}}
 
-	<form class="plugin-state" method="post" action="{{url (printf "%s/enabled" $base)}}">
+	<form class="plugin-state plugin-row-actions" method="post" action="{{url (printf "%s/enabled" $base)}}">
 		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-		<label for="plugin-{{$p.Name}}-state">State</label>
+		<label class="visually-hidden" for="plugin-{{$p.Name}}-state">State</label>
 		<select id="plugin-{{$p.Name}}-state" name="state">
 			<option value="inherit"{{if eq $p.State "inherit"}} selected{{end}}>{{$p.InheritLabel}}</option>
 			<option value="enabled"{{if eq $p.State "enabled"}} selected{{end}}>Enabled</option>
@@ -42,9 +58,14 @@
 		<button class="btn btn-sm" type="submit">Apply</button>
 	</form>
 
+	{{if or $p.Settings (not $p.UI.Empty)}}
+	<details class="plugin-more">
+	<summary>Settings{{if not $p.UI.Empty}} &amp; data{{end}}</summary>
+	<div class="plugin-more-body">
 	{{if $p.Settings}}
 	<form class="plugin-settings" method="post" action="{{url (printf "%s/settings" $base)}}">
 		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+		<div class="form-grid">
 		{{range $st := $p.Settings}}
 		{{$name := printf "setting.%s" $st.Key}}
 		{{if eq $st.Type "bool"}}
@@ -79,11 +100,9 @@
 		</div>
 		{{end}}
 		{{end}}
-		<button class="btn btn-primary" type="submit">Save settings</button>
-		<p class="help">Empty fields use the default shown in grey.</p>
+		</div>
+		<button class="btn btn-sm btn-primary" type="submit">Save settings</button>
 	</form>
-	{{else}}
-	<p class="muted">No settings {{if $.NetworkID}}for this network{{else}}for all networks{{end}}.</p>
 	{{end}}
 
 	{{if not $p.UI.Empty}}
@@ -91,6 +110,16 @@
 		{{template "plugin_ui" $p.UI}}
 	</div>
 	{{end}}
+	</div>
+	</details>
+	{{end}}
+</div>
+{{end}}
 </section>
+{{if .Networks}}
+<p class="help network-links">Per-network settings and data (for example FiSH keys, NickServ passwords, watched nicks):
+{{range $i, $n := .Networks}}{{if $i}} · {{end}}<a href="{{url (printf "/users/%s/networks/%d/plugins" (pathEscape $.TargetUser) $n.ID)}}">{{if $n.Name}}{{$n.Name}}{{else}}{{$n.Addr}}{{end}}</a>{{end}}
+</p>
+{{end}}
 {{end}}
 {{end}}

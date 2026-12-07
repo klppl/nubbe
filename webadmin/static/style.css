@@ -641,3 +641,273 @@ tbody tr:last-child td {
 .plugin-action-submit .checkbox-row {
 	margin: 0;
 }
+
+/* --- Compact settings rows (server_info.html) --- */
+
+.settings-list {
+	display: flex;
+	flex-direction: column;
+	margin-top: 0.75rem;
+}
+
+.setting-row {
+	display: grid;
+	grid-template-columns: minmax(180px, 240px) minmax(0, 1fr) auto;
+	gap: 0.4rem 1rem;
+	align-items: start;
+	padding: 0.75rem 0;
+	border-top: 1px solid var(--border);
+}
+
+.setting-label label {
+	font-weight: 600;
+	margin-right: 0.35rem;
+}
+
+.setting-label .help {
+	margin: 0.2rem 0 0;
+}
+
+.setting-input input,
+.setting-input textarea,
+.form-grid input[type="text"],
+.form-grid input[type="password"],
+.form-grid input[type="number"],
+.form-grid select,
+.form-grid textarea,
+.plugin-state select {
+	width: 100%;
+	padding: 0.4rem 0.6rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--text);
+	font: inherit;
+}
+
+.setting-input textarea {
+	resize: vertical;
+	min-height: 4.5rem;
+}
+
+.setting-buttons {
+	display: flex;
+	gap: 0.4rem;
+	padding-top: 0.15rem;
+}
+
+@media (max-width: 720px) {
+	.setting-row {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* --- Compact plugin lists (server_plugins.html, plugins.html) --- */
+
+.help-box {
+	padding: 0.75rem 1.25rem;
+}
+
+.help-box summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.help-box ol,
+.help-box ul {
+	margin: 0.75rem 0 0.25rem;
+	padding-left: 1.25rem;
+}
+
+.help-box li {
+	margin-bottom: 0.35rem;
+}
+
+.plugin-list {
+	padding: 0.25rem 1.25rem;
+}
+
+.plugin-list > .section-title {
+	margin: 0.85rem 0 0.35rem;
+}
+
+.plugin-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0.15rem 1rem;
+	align-items: center;
+	padding: 0.55rem 0;
+	border-top: 1px solid var(--border);
+}
+
+.plugin-list > .plugin-row:first-child,
+.plugin-list > .section-title + .plugin-row {
+	border-top: 0;
+}
+
+.plugin-row-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+.plugin-name {
+	font-weight: 600;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.plugin-desc {
+	margin: 0.1rem 0 0;
+	color: var(--muted);
+	font-size: 0.88rem;
+}
+
+.plugin-row-actions {
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 0;
+}
+
+.plugin-row-actions select {
+	width: auto;
+	padding: 0.25rem 0.45rem;
+	font-size: 0.85rem;
+}
+
+.plugin-more {
+	grid-column: 1 / -1;
+}
+
+.plugin-more > summary {
+	cursor: pointer;
+	color: var(--accent);
+	font-size: 0.85rem;
+	width: fit-content;
+}
+
+.plugin-more-body {
+	margin-top: 0.6rem;
+	padding: 0.85rem 1rem;
+	background: var(--surface-alt);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.plugin-more-body .plugin-settings,
+.plugin-more-body .plugin-ui {
+	border-top: 0;
+	margin-top: 0;
+	padding-top: 0;
+}
+
+.plugin-more-body .plugin-ui {
+	margin-top: 1rem;
+}
+
+.plugin-more-body .form-group input,
+.plugin-more-body .form-group select,
+.plugin-more-body .form-group textarea {
+	background: var(--surface);
+}
+
+.form-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 340px));
+	gap: 0 1rem;
+}
+
+.form-grid .form-group {
+	margin-bottom: 0.75rem;
+}
+
+.checkbox-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	font-size: 0.85rem;
+	margin-top: 0.3rem;
+}
+
+.kv-compact {
+	margin-top: 0;
+}
+
+.plugin-tech {
+	margin: 0.75rem 0 0;
+}
+
+.unload-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-top: 0.85rem;
+	padding-top: 0.75rem;
+	border-top: 1px solid var(--border);
+}
+
+.unload-form .help {
+	margin: 0;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+	.plugin-row {
+		grid-template-columns: 1fr;
+	}
+}
+
+.setting-input input[type="number"] {
+	max-width: 10rem;
+}
+
+.network-links {
+	margin-top: -0.5rem;
+}
+
+.plugin-actions {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: 0.75rem;
+	align-items: start;
+}
+
+.plugin-actions .plugin-action {
+	margin: 0;
+	padding: 0.75rem 0.9rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.plugin-actions .plugin-action .form-grid {
+	grid-template-columns: 1fr;
+}
+
+.plugin-actions .plugin-action .form-group {
+	margin-bottom: 0.6rem;
+}
+
+.plugin-actions .plugin-action h3 {
+	margin-bottom: 0.2rem;
+}
+
+.plugin-actions .plugin-action .help {
+	margin-top: 0;
+}
+
+.plugin-more-body .plugin-panel {
+	margin-bottom: 1rem;
+}
