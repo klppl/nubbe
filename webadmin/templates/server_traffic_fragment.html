@@ -1,0 +1,92 @@
+{{define "server_traffic_fragment"}}
+<div class="stats-grid">
+	<div class="stat-card">
+		<div class="stat-label">Total In</div>
+		<div class="stat-value mono">{{.TotalInHuman}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Total Out</div>
+		<div class="stat-value mono">{{.TotalOutHuman}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Combined</div>
+		<div class="stat-value mono">{{.TotalAllHuman}}</div>
+	</div>
+	<div class="stat-card">
+		<div class="stat-label">Messages (In / Out)</div>
+		<div class="stat-value mono">{{.TotalMsgsIn}} / {{.TotalMsgsOut}}</div>
+	</div>
+</div>
+
+<p class="help traffic-note">Upstream IRC traffic counters since each network's current upstream connection was established.</p>
+
+<h2 class="section-heading">Totals per user</h2>
+<div class="table-wrap table-spacer">
+	<table>
+		<thead>
+			<tr>
+				<th>User</th>
+				<th>Networks</th>
+				<th>In</th>
+				<th>Out</th>
+				<th>Total</th>
+				<th>Msgs In</th>
+				<th>Msgs Out</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .UserTotals}}
+			<tr>
+				<td><strong>{{.Username}}</strong></td>
+				<td>{{.Networks}}</td>
+				<td class="mono">{{.BytesInHuman}}</td>
+				<td class="mono">{{.BytesOutHuman}}</td>
+				<td class="mono"><strong>{{.BytesTotalHuman}}</strong></td>
+				<td class="mono">{{.MessagesIn}}</td>
+				<td class="mono">{{.MessagesOut}}</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="7" class="muted">No traffic records found.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+
+<h2 class="section-heading">Per-network breakdown</h2>
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>User</th>
+				<th>Network</th>
+				<th>In</th>
+				<th>Out</th>
+				<th>Total</th>
+				<th>Msgs In</th>
+				<th>Msgs Out</th>
+				<th>Since</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Rows}}
+			<tr>
+				<td><strong>{{.Username}}</strong></td>
+				<td>{{.NetworkName}} <span class="muted mono">#{{.NetworkID}}</span></td>
+				<td class="mono">{{.BytesInHuman}}</td>
+				<td class="mono">{{.BytesOutHuman}}</td>
+				<td class="mono"><strong>{{.BytesTotalHuman}}</strong></td>
+				<td class="mono">{{.MessagesIn}}</td>
+				<td class="mono">{{.MessagesOut}}</td>
+				<td class="mono muted">{{formatTime .Since}}</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="8" class="muted">No networks found.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

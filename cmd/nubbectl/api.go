@@ -276,6 +276,8 @@ func runAPI(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPIChannel(ctx, opts, rest[1:])
 	case "logs":
 		return runAPILogs(ctx, opts, rest[1:])
+	case "server":
+		return runAPIServer(ctx, opts, rest[1:])
 	case "help":
 		fmt.Fprint(opts.stdout, usage)
 		return nil

@@ -68,6 +68,43 @@ func newNetIRCConn(c net.Conn) ircConn {
 	return netIRCConn{irc.NewConn(c), c}
 }
 
+// trafficCounters holds atomic per-connection byte and message counters.
+type trafficCounters struct {
+	bytesIn     atomic.Uint64
+	bytesOut    atomic.Uint64
+	messagesIn  atomic.Uint64
+	messagesOut atomic.Uint64
+	since       time.Time
+}
+
+type countingReadWriter struct {
+	rw      io.ReadWriter
+	traffic *trafficCounters
+}
+
+func (c *countingReadWriter) Read(p []byte) (int, error) {
+	n, err := c.rw.Read(p)
+	if n > 0 {
+		c.traffic.bytesIn.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (c *countingReadWriter) Write(p []byte) (int, error) {
+	n, err := c.rw.Write(p)
+	if n > 0 {
+		c.traffic.bytesOut.Add(uint64(n))
+	}
+	return n, err
+}
+
+func newCountingNetIRCConn(c net.Conn, tc *trafficCounters) ircConn {
+	if tc == nil {
+		return newNetIRCConn(c)
+	}
+	return netIRCConn{irc.NewConn(&countingReadWriter{rw: c, traffic: tc}), c}
+}
+
 func certFromProxyprotoHeader(header *proxyproto.Header) (*x509.Certificate, error) {
 	tlvs, err := header.TLVs()
 	if err != nil {
@@ -224,6 +261,7 @@ type connOptions struct {
 	Logger         *slog.Logger
 	RateLimitDelay time.Duration
 	RateLimitBurst int
+	Traffic        *trafficCounters
 }
 
 type conn struct {
@@ -235,6 +273,7 @@ type conn struct {
 	outgoingCh chan<- *irc.Message
 	closedCh   chan struct{}
 	rateLimit  bool
+	traffic    *trafficCounters
 }
 
 func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
@@ -246,6 +285,7 @@ func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
 		outgoingCh: outgoingCh,
 		closedCh:   make(chan struct{}),
 		rateLimit:  true,
+		traffic:    options.Traffic,
 	}
 
 	go func() {
@@ -276,6 +316,9 @@ func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
 			if err := c.conn.WriteMessage(msg); err != nil {
 				c.logger.Warn("failed to write message", "err", err)
 				break
+			}
+			if c.traffic != nil {
+				c.traffic.messagesOut.Add(1)
 			}
 		}
 
@@ -317,6 +360,9 @@ func (c *conn) ReadMessage() (*irc.Message, error) {
 		return nil, err
 	}
 
+	if c.traffic != nil {
+		c.traffic.messagesIn.Add(1)
+	}
 	if c.logger.Enabled(context.Background(), slog.LevelDebug) {
 		c.logger.Debug("irc traffic", "dir", "in", "line", msg.String())
 	}

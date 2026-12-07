@@ -53,6 +53,12 @@ type Service struct {
 	nextNetID int64
 	users     map[string]*userEntry
 	logs      []adminapi.LogRecord
+
+	// Ops area state.
+	serverInfo *adminapi.ServerInfo
+	plugins    []adminapi.PluginInfo
+	traffic    map[int64]adminapi.TrafficStats
+	broadcasts []string
 }
 
 // New creates a new in-memory adminapi.Service.

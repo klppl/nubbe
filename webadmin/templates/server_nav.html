@@ -1,0 +1,12 @@
+{{define "server_nav"}}
+<div class="page-header">
+	<h1>Server operations</h1>
+</div>
+
+<nav class="subnav" aria-label="Server operations sections">
+	<a href="{{url "/server"}}"{{if eq .Tab "info"}} class="active"{{end}}>Info</a>
+	<a href="{{url "/server/plugins"}}"{{if eq .Tab "plugins"}} class="active"{{end}}>Plugins</a>
+	<a href="{{url "/server/traffic"}}"{{if eq .Tab "traffic"}} class="active"{{end}}>Traffic</a>
+	<a href="{{url "/server/broadcast"}}"{{if eq .Tab "broadcast"}} class="active"{{end}}>Broadcast</a>
+</nav>
+{{end}}

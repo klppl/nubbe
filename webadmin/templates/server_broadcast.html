@@ -1,0 +1,27 @@
+{{define "content"}}
+{{template "server_nav" .}}
+
+<div class="card">
+	<h2 class="section-title">Broadcast server notice</h2>
+	<p class="help">Send a bouncer-wide <code class="mono">NOTICE</code> from BouncerServ to every connected downstream IRC client across all users.</p>
+
+	{{if .Flash}}
+	<div class="alert alert-ok" role="status">{{.Flash}}</div>
+	{{end}}
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+
+	<form method="post" action="{{url "/server/broadcast"}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="text">Notice message</label>
+			<textarea id="text" name="text" rows="4" required placeholder="Enter a server notice to broadcast to all connected clients...">{{.Text}}</textarea>
+			<div class="help">Multiple lines are sent as separate IRC notices.</div>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">Send broadcast</button>
+		</div>
+	</form>
+</div>
+{{end}}

@@ -1,0 +1,52 @@
+{{define "content"}}
+{{template "server_nav" .}}
+
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr>
+				<th>Plugin</th>
+				<th>Status</th>
+				<th>Hooks</th>
+				<th>BouncerServ commands</th>
+			</tr>
+		</thead>
+		<tbody>
+			{{range .Plugins}}
+			<tr>
+				<td><strong>{{.Name}}</strong></td>
+				<td>
+					{{if .Disabled}}
+					<span class="badge badge-disconnected">disabled</span>
+					{{else}}
+					<span class="badge badge-connected">enabled</span>
+					{{end}}
+				</td>
+				<td>
+					{{if .Hooks}}
+					<div class="tag-list">
+						{{range .Hooks}}<span class="badge badge-info mono">{{.}}</span>{{end}}
+					</div>
+					{{else}}
+					<span class="muted">—</span>
+					{{end}}
+				</td>
+				<td>
+					{{if .Commands}}
+					<div class="tag-list">
+						{{range .Commands}}<code class="cmd-tag">{{.}}</code>{{end}}
+					</div>
+					{{else}}
+					<span class="muted">—</span>
+					{{end}}
+				</td>
+			</tr>
+			{{else}}
+			<tr>
+				<td colspan="4" class="muted">No plugins enabled.</td>
+			</tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

@@ -1,0 +1,65 @@
+{{define "content"}}
+{{template "server_nav" .}}
+
+<div class="card">
+	<h2 class="section-title">Running configuration</h2>
+	<p class="help">Read-only summary of the active daemon configuration. Secrets and database credentials are never shown.</p>
+
+	<dl class="kv-grid">
+		<div class="kv-item">
+			<dt>Hostname</dt>
+			<dd class="mono">{{if .Info.Hostname}}{{.Info.Hostname}}{{else}}—{{end}}</dd>
+		</div>
+		<div class="kv-item">
+			<dt>Title</dt>
+			<dd>{{if .Info.Title}}{{.Info.Title}}{{else}}<span class="muted">—</span>{{end}}</dd>
+		</div>
+		<div class="kv-item">
+			<dt>Max networks per user</dt>
+			<dd>{{if lt .Info.MaxUserNetworks 0}}Unlimited (-1){{else}}{{.Info.MaxUserNetworks}}{{end}}</dd>
+		</div>
+		<div class="kv-item">
+			<dt>Upstream TLS policy</dt>
+			<dd>
+				{{if eq .Info.UpstreamTLSPolicy "deny"}}
+				<span class="badge badge-connected">deny</span>
+				{{else if eq .Info.UpstreamTLSPolicy "admin-only"}}
+				<span class="badge badge-info">admin-only</span>
+				{{else}}
+				<span class="badge badge-warn">{{if .Info.UpstreamTLSPolicy}}{{.Info.UpstreamTLSPolicy}}{{else}}allow{{end}}</span>
+				{{end}}
+			</dd>
+		</div>
+		<div class="kv-item">
+			<dt>Database driver</dt>
+			<dd class="mono">{{if .Info.DatabaseDriver}}{{.Info.DatabaseDriver}}{{else}}<span class="muted">—</span>{{end}}</dd>
+		</div>
+		<div class="kv-item">
+			<dt>Message store</dt>
+			<dd class="mono">{{if .Info.MessageStore}}{{.Info.MessageStore}}{{else}}<span class="muted">none</span>{{end}}</dd>
+		</div>
+	</dl>
+</div>
+
+<div class="card">
+	<h2 class="section-title">Listeners</h2>
+	{{if .Info.Listeners}}
+	<ul class="listener-list">
+		{{range .Info.Listeners}}
+		<li class="mono">{{.}}</li>
+		{{end}}
+	</ul>
+	{{else}}
+	<p class="muted">No listeners reported.</p>
+	{{end}}
+</div>
+
+<div class="card">
+	<h2 class="section-title">MOTD</h2>
+	{{if .Info.MOTD}}
+	<pre class="motd-pre">{{.Info.MOTD}}</pre>
+	{{else}}
+	<p class="muted">No MOTD configured.</p>
+	{{end}}
+</div>
+{{end}}
