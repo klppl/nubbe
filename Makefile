@@ -16,18 +16,20 @@ goldflags := -X 'github.com/klppl/nubbe/config.DefaultPath=$(config_path)' \
 	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminPath=$(admin_socket_path)' \
 	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminAPIPath=$(admin_api_socket_path)'
 goflags := $(GOFLAGS) -ldflags="$(goldflags)"
-commands := nubbed nubbectl nubbedb
-man_pages := docs/man/nubbed.1 docs/man/nubbectl.1
+commands := nubbed nubbectl nubbedb nubbe-engine
+man_pages := docs/man/nubbed.1 docs/man/nubbectl.1 docs/man/nubbe-engine.1
 
 all: $(commands) $(man_pages)
 
 nubbed:
-	$(GO) build $(goflags) -o . ./cmd/nubbed ./cmd/nubbedb ./cmd/nubbectl
-nubbedb nubbectl: nubbed
+	$(GO) build $(goflags) -o . ./cmd/nubbed ./cmd/nubbedb ./cmd/nubbectl ./cmd/nubbe-engine
+nubbedb nubbectl nubbe-engine: nubbed
 docs/man/nubbed.1: docs/man/nubbed.1.scd
 	$(SCDOC) <docs/man/nubbed.1.scd >docs/man/nubbed.1
 docs/man/nubbectl.1: docs/man/nubbectl.1.scd
 	$(SCDOC) <docs/man/nubbectl.1.scd >docs/man/nubbectl.1
+docs/man/nubbe-engine.1: docs/man/nubbe-engine.1.scd
+	$(SCDOC) <docs/man/nubbe-engine.1.scd >docs/man/nubbe-engine.1
 
 clean:
 	$(RM) -f $(commands) $(man_pages)
@@ -52,4 +54,4 @@ image:
 		--build-arg VERSION=$$(git describe --tags --always --dirty 2>/dev/null || echo dev) \
 		-t $(IMAGE) .
 
-.PHONY: nubbed nubbedb nubbectl clean install image
+.PHONY: nubbed nubbedb nubbectl nubbe-engine clean install image

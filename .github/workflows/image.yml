@@ -43,3 +43,23 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - id: meta-engine
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}-engine
+          tags: |
+            type=edge,branch=main
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: engine
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta-engine.outputs.tags }}
+          labels: ${{ steps.meta-engine.outputs.labels }}
+          build-args: VERSION=${{ steps.meta-engine.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

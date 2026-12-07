@@ -15,6 +15,19 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags mod
 		-X github.com/klppl/nubbe/config.DefaultUnixAdminPath=/run/nubbe/admin \
 		-X github.com/klppl/nubbe/config.DefaultUnixAdminAPIPath=/run/nubbe/adminapi" \
 	-o /out/ ./cmd/nubbed ./cmd/nubbectl ./cmd/nubbedb
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+	-ldflags "-s -w -X main.Version=$VERSION" \
+	-o /out-engine/nubbe-engine ./cmd/nubbe-engine
+
+FROM alpine:3.24 AS engine
+RUN apk add --no-cache ca-certificates tzdata \
+	&& adduser -D -H -u 1000 nubbe \
+	&& mkdir -p /run/nubbe-engine \
+	&& chown nubbe:nubbe /run/nubbe-engine
+COPY --from=build /out-engine/nubbe-engine /usr/local/bin/
+USER nubbe
+VOLUME /run/nubbe-engine
+ENTRYPOINT ["nubbe-engine"]
 
 FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata \
