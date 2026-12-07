@@ -196,6 +196,9 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 		if err := entry.loadMeta(p); err != nil {
 			return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
 		}
+		if err := validateActions(entry); err != nil {
+			return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
+		}
 		if cp, ok := p.(CommandProvider); ok {
 			for _, cmd := range cp.Commands() {
 				if cmd.Name == "" {

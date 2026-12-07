@@ -330,3 +330,9 @@ func (s *Server) handlePluginServiceHelp(ctx *serviceContext, params []string) b
 	ctx.print(text)
 	return true
 }
+
+// pluginManager returns the current plugin manager, or nil. Use it instead
+// of reading s.plugins directly: the manager may be replaced at runtime.
+func (s *Server) pluginManager() *plugin.Manager {
+	return s.plugins
+}

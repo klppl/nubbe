@@ -128,6 +128,7 @@ type Service interface {
 	NetworkAuthService
 	OpsService
 	UserPluginService
+	PluginUIService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

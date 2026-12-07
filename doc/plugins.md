@@ -153,6 +153,14 @@ each user decides how they apply to them, like ZNC user and network modules.
   cancelled on shutdown, e.g. to run a delivery worker. `Describer` provides a
   one-line description for the UI.
 
+- **Panels and actions.** Implement `PanelProvider` (read-only tables, e.g. a
+  ban list) and `ActionProvider` (buttons with optional form fields, e.g.
+  "unban", "log in now"), per user, per network or server-wide
+  (`ScopeServer`, admins only). The web admin UI, JSON API and nubbectl render
+  them generically, like ZNC module pages. Field values are validated against
+  the declared fields before `RunAction` is called. Both run on web/API
+  goroutines, so they must be safe for concurrent use.
+
 Every hook, command and `Init` receives a `Host` scoped to the plugin, so
 storage and settings never leak between plugins.
 
