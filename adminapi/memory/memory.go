@@ -35,6 +35,7 @@ type userEntry struct {
 	passwordHash    []byte
 	downstreamCount int
 	networks        map[int64]*adminapi.NetworkStatus
+	channels        map[int64][]*adminapi.ChannelStatus // by network ID, see channels.go
 }
 
 // Service is a concurrency-safe in-memory adminapi.Service.
