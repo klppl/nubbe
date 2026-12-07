@@ -1,9 +1,12 @@
 package bouncer
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/msgstore"
 	"github.com/klppl/nubbe/plugin"
 )
@@ -90,6 +94,156 @@ func TestAdminServiceOps_ServerInfo(t *testing.T) {
 		if strings.Contains(l, "secretpass") {
 			t.Errorf("listener leaked password: %q", l)
 		}
+	}
+	if info.Engine != nil {
+		t.Errorf("Engine = %+v, want nil when upstream-engine is unset", info.Engine)
+	}
+}
+
+func TestAdminServiceOps_ServerInfoEngine(t *testing.T) {
+	srv, svc := startAdminTestServer(t)
+	ctx := context.Background()
+
+	if _, err := svc.CreateUser(ctx, "alice", adminapi.UserParams{Password: ptr(testPassword)}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	aliceRec, err := srv.db.GetUser(ctx, "alice")
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+	netLibera, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
+		Name:    ptr("Libera"),
+		Addr:    ptr("ircs://irc.libera.chat:6697"),
+		Enabled: ptr(false),
+	})
+	if err != nil {
+		t.Fatalf("CreateNetwork Libera: %v", err)
+	}
+	netOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
+		Name:    ptr("OFTC"),
+		Addr:    ptr("ircs://irc.oftc.net:6697"),
+		Enabled: ptr(false),
+	})
+	if err != nil {
+		t.Fatalf("CreateNetwork OFTC: %v", err)
+	}
+
+	// Unreachable socket reports Engine.Reachable=false without failing ServerInfo.
+	missingSock := filepath.Join(t.TempDir(), "missing.sock")
+	cfg := *srv.Config()
+	cfg.UpstreamEngine = missingSock
+	srv.SetConfig(&cfg)
+
+	info, err := svc.ServerInfo(ctx)
+	if err != nil {
+		t.Fatalf("ServerInfo with missing engine: %v", err)
+	}
+	if info.Engine == nil || info.Engine.Socket != missingSock || info.Engine.Reachable || info.Engine.Error == "" {
+		t.Fatalf("unexpected unreachable engine info: %+v", info.Engine)
+	}
+
+	// Start a fake engine Unix socket server answering OpList.
+	// Use /tmp so the socket path stays under macOS's 104-byte sun_path limit.
+	sockDir, err := os.MkdirTemp("/tmp", "nubbe-eng-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "e.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("net.Listen unix: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	connAt := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	detachAt := time.Date(2026, 6, 1, 11, 30, 0, 0, time.UTC)
+	fakeSessions := []engineproto.SessionInfo{
+		{
+			Session:     "u999/n999",
+			Addr:        "irc.orphan.example:6697",
+			Nick:        "ghost",
+			Attached:    false,
+			ConnectedAt: connAt,
+			DetachedAt:  &detachAt,
+			Channels:    1,
+			Buffered:    5,
+		},
+		{
+			Session:     engineproto.SessionID(aliceRec.ID, netOFTC.ID),
+			Addr:        "irc.oftc.net:6697",
+			Nick:        "alice_",
+			Attached:    false,
+			ConnectedAt: connAt,
+			DetachedAt:  &detachAt,
+			Channels:    2,
+			Buffered:    42,
+			Gap:         true,
+		},
+		{
+			Session:     engineproto.SessionID(aliceRec.ID, netLibera.ID),
+			Addr:        "irc.libera.chat:6697",
+			Nick:        "alice",
+			Attached:    true,
+			ConnectedAt: connAt,
+			Channels:    4,
+		},
+	}
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				req, err := engineproto.ReadRequest(bufio.NewReader(conn))
+				if err != nil {
+					return
+				}
+				if req.Op != engineproto.OpList {
+					_ = engineproto.WriteReply(conn, &engineproto.Reply{
+						OK:    false,
+						Code:  engineproto.CodeBadRequest,
+						Error: "unexpected op",
+					})
+					return
+				}
+				_ = engineproto.WriteReply(conn, &engineproto.Reply{
+					OK:       true,
+					Sessions: fakeSessions,
+				})
+			}(c)
+		}
+	}()
+
+	cfg.UpstreamEngine = sockPath
+	srv.SetConfig(&cfg)
+
+	info, err = svc.ServerInfo(ctx)
+	if err != nil {
+		t.Fatalf("ServerInfo with live engine: %v", err)
+	}
+	if info.Engine == nil || !info.Engine.Reachable || info.Engine.Error != "" || info.Engine.Socket != sockPath {
+		t.Fatalf("unexpected live engine info: %+v", info.Engine)
+	}
+	if len(info.Engine.Sessions) != 3 {
+		t.Fatalf("len(Sessions) = %d, want 3: %+v", len(info.Engine.Sessions), info.Engine.Sessions)
+	}
+
+	// Sorted: alice/Libera, alice/OFTC, then unresolved orphan last.
+	s0, s1, s2 := info.Engine.Sessions[0], info.Engine.Sessions[1], info.Engine.Sessions[2]
+	if s0.Username != "alice" || s0.NetworkID != netLibera.ID || s0.NetworkName != "Libera" ||
+		!s0.Attached || s0.Nick != "alice" || s0.Channels != 4 || !s0.DetachedSince.IsZero() {
+		t.Errorf("unexpected session 0: %+v", s0)
+	}
+	if s1.Username != "alice" || s1.NetworkID != netOFTC.ID || s1.NetworkName != "OFTC" ||
+		s1.Attached || !s1.DetachedSince.Equal(detachAt) || s1.Buffered != 42 || !s1.Gap {
+		t.Errorf("unexpected session 1: %+v", s1)
+	}
+	if s2.Session != "u999/n999" || s2.Username != "" || s2.NetworkID != 0 || s2.NetworkName != "" || s2.Nick != "ghost" {
+		t.Errorf("unexpected orphan session 2: %+v", s2)
 	}
 }
 

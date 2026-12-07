@@ -22,6 +22,8 @@ func TestOpsRoundTrip(t *testing.T) {
 		Hostname:   "ops.example.org",
 		BcryptCost: bcrypt.MinCost,
 	})
+	connSince := time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)
+	detachSince := time.Date(2026, 5, 1, 9, 55, 0, 0, time.UTC)
 	svc.SetServerInfo(adminapi.ServerInfo{
 		Hostname:          "ops.example.org",
 		Title:             "Ops Bouncer",
@@ -31,6 +33,37 @@ func TestOpsRoundTrip(t *testing.T) {
 		UpstreamTLSPolicy: "deny",
 		DatabaseDriver:    "sqlite3",
 		MessageStore:      "db",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: true,
+			Sessions: []adminapi.EngineSession{
+				{
+					Session:        "u1/n1",
+					Username:       "alice",
+					NetworkID:      1,
+					NetworkName:    "Libera",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "alice",
+					Attached:       true,
+					ConnectedSince: connSince,
+					Channels:       4,
+				},
+				{
+					Session:        "u1/n2",
+					Username:       "alice",
+					NetworkID:      2,
+					NetworkName:    "OFTC",
+					Addr:           "irc.oftc.net:6697",
+					Nick:           "alice_",
+					Attached:       false,
+					ConnectedSince: connSince,
+					DetachedSince:  detachSince,
+					Channels:       2,
+					Buffered:       128,
+					Gap:            true,
+				},
+			},
+		},
 	})
 	svc.SetPlugins([]adminapi.PluginInfo{
 		{
@@ -74,6 +107,34 @@ func TestOpsRoundTrip(t *testing.T) {
 		info.MOTD != "Hello ops" || info.UpstreamTLSPolicy != "deny" || info.DatabaseDriver != "sqlite3" ||
 		info.MessageStore != "db" || !slices.Equal(info.Listeners, []string{"ircs://:6697", "unix+adminapi:///run/nubbe/adminapi"}) {
 		t.Fatalf("unexpected ServerInfo: %+v", info)
+	}
+	if info.Engine == nil || info.Engine.Socket != "/run/nubbe-engine/engine.sock" || !info.Engine.Reachable || len(info.Engine.Sessions) != 2 {
+		t.Fatalf("unexpected ServerInfo.Engine: %+v", info.Engine)
+	}
+	s0, s1 := info.Engine.Sessions[0], info.Engine.Sessions[1]
+	if s0.Session != "u1/n1" || s0.Username != "alice" || s0.NetworkID != 1 || s0.NetworkName != "Libera" ||
+		!s0.Attached || !s0.ConnectedSince.Equal(connSince) || !s0.DetachedSince.IsZero() || s0.Channels != 4 || s0.Gap {
+		t.Fatalf("unexpected session 0: %+v", s0)
+	}
+	if s1.Session != "u1/n2" || s1.Attached || !s1.DetachedSince.Equal(detachSince) || s1.Buffered != 128 || !s1.Gap {
+		t.Fatalf("unexpected session 1: %+v", s1)
+	}
+
+	// Unreachable engine round-trip.
+	svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "ops.example.org",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: false,
+			Error:     "dial unix: no such file or directory",
+		},
+	})
+	unreachInfo, err := client.ServerInfo(ctx)
+	if err != nil {
+		t.Fatalf("ServerInfo unreachable engine: %v", err)
+	}
+	if unreachInfo.Engine == nil || unreachInfo.Engine.Reachable || unreachInfo.Engine.Error != "dial unix: no such file or directory" {
+		t.Fatalf("unexpected unreachable engine: %+v", unreachInfo.Engine)
 	}
 
 	// GET /v1/server/plugins

@@ -216,6 +216,47 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 		UpstreamTLSPolicy: "admin-only",
 		DatabaseDriver:    "sqlite3",
 		MessageStore:      "db",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: true,
+			Sessions: []adminapi.EngineSession{
+				{
+					Session:        "u1/n1",
+					Username:       "admin",
+					NetworkID:      adminNet.ID,
+					NetworkName:    "Libera.Chat",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "nubbe_admin",
+					Attached:       true,
+					ConnectedSince: now.Add(-2 * time.Hour),
+					Channels:       5,
+				},
+				{
+					Session:        "u2/n2",
+					Username:       "alice",
+					NetworkID:      aliceLibera.ID,
+					NetworkName:    "Libera.Chat",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "alice_",
+					Attached:       true,
+					ConnectedSince: now.Add(-45 * time.Minute),
+					Channels:       3,
+				},
+				{
+					Session:        "u2/n3",
+					Username:       "alice",
+					NetworkID:      aliceOFTC.ID,
+					NetworkName:    "OFTC",
+					Addr:           "irc.oftc.net:6697",
+					Nick:           "alice",
+					Attached:       false,
+					ConnectedSince: now.Add(-6 * time.Hour),
+					DetachedSince:  now.Add(-4 * time.Minute),
+					Channels:       2,
+					Buffered:       14,
+				},
+			},
+		},
 	})
 	svc.SetPlugins([]adminapi.PluginInfo{
 		{

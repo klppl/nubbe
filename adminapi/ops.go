@@ -25,6 +25,31 @@ type ServerInfo struct {
 	UpstreamTLSPolicy string
 	DatabaseDriver    string
 	MessageStore      string
+	Engine            *EngineInfo // nil when upstream-engine is not configured
+}
+
+// EngineInfo describes the configured upstream nubbe-engine and its sessions.
+type EngineInfo struct {
+	Socket    string
+	Reachable bool
+	Error     string
+	Sessions  []EngineSession
+}
+
+// EngineSession describes one upstream IRC connection held by nubbe-engine.
+type EngineSession struct {
+	Session        string
+	Username       string
+	NetworkID      int64
+	NetworkName    string
+	Addr           string
+	Nick           string
+	Attached       bool
+	ConnectedSince time.Time
+	DetachedSince  time.Time
+	Channels       int
+	Buffered       int
+	Gap            bool
 }
 
 // TrafficStats reports traffic counters for one network since Since.

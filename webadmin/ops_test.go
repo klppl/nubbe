@@ -69,6 +69,86 @@ func TestOpsPagesAdmin(t *testing.T) {
 	if strings.Contains(body, "<script>") || strings.Contains(body, "style=") {
 		t.Errorf("GET /server contains inline script or style")
 	}
+	if strings.Contains(body, `<h2 class="section-title">Engine</h2>`) {
+		t.Errorf("GET /server showed Engine card when engine is not configured")
+	}
+
+	// GET /server with reachable engine and sessions
+	env.svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "irc.example.test",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: true,
+			Sessions: []adminapi.EngineSession{
+				{
+					Session:        "u1/n1",
+					Username:       "alice",
+					NetworkID:      1,
+					NetworkName:    "Libera",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "alice",
+					Attached:       true,
+					ConnectedSince: time.Now().UTC().Add(-2 * time.Hour),
+					Channels:       4,
+				},
+				{
+					Session:        "u1/n2",
+					Username:       "alice",
+					NetworkID:      2,
+					NetworkName:    "OFTC",
+					Addr:           "irc.oftc.net:6697",
+					Nick:           "alice_",
+					Attached:       false,
+					ConnectedSince: time.Now().UTC().Add(-5 * time.Hour),
+					DetachedSince:  time.Now().UTC().Add(-3 * time.Minute),
+					Channels:       2,
+					Buffered:       37,
+					Gap:            true,
+				},
+			},
+		},
+	})
+	req = httptest.NewRequest(http.MethodGet, "/server", nil)
+	req.AddCookie(cookie)
+	rec = env.do(req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /server (engine reachable) = %d, want 200", rec.Code)
+	}
+	body = rec.Body.String()
+	for _, want := range []string{
+		`<h2 class="section-title">Engine</h2>`,
+		"Reachable", "/run/nubbe-engine/engine.sock", "2 sessions",
+		"irc.libera.chat:6697", "Attached", "irc.oftc.net:6697", "Detached", "37", "Gap",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /server (engine reachable) missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<script>") || strings.Contains(body, "style=") {
+		t.Errorf("GET /server (engine reachable) contains inline script or style")
+	}
+
+	// GET /server with unreachable engine shows status and error
+	env.svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "irc.example.test",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: false,
+			Error:     "dial unix /run/nubbe-engine/engine.sock: connection refused",
+		},
+	})
+	req = httptest.NewRequest(http.MethodGet, "/server", nil)
+	req.AddCookie(cookie)
+	rec = env.do(req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /server (engine unreachable) = %d, want 200", rec.Code)
+	}
+	body = rec.Body.String()
+	for _, want := range []string{"Unreachable", "/run/nubbe-engine/engine.sock", "connection refused"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /server (engine unreachable) missing %q", want)
+		}
+	}
 
 	// GET /server/plugins
 	req = httptest.NewRequest(http.MethodGet, "/server/plugins", nil)

@@ -80,4 +80,80 @@
 	{{end}}
 </div>
 
+{{if .Info.Engine}}
+<div class="card">
+	<h2 class="section-title">Engine</h2>
+	<p class="engine-status">
+		{{if .Info.Engine.Reachable}}
+		<span class="badge badge-connected">Reachable</span>
+		{{else}}
+		<span class="badge badge-disconnected">Unreachable</span>
+		{{end}}
+		<span class="mono">{{.Info.Engine.Socket}}</span>
+		{{if .Info.Engine.Reachable}}
+		<span class="muted">· {{len .Info.Engine.Sessions}} {{if eq (len .Info.Engine.Sessions) 1}}session{{else}}sessions{{end}}</span>
+		{{end}}
+	</p>
+	{{if not .Info.Engine.Reachable}}
+	{{if .Info.Engine.Error}}
+	<p class="err-text">{{.Info.Engine.Error}}</p>
+	{{end}}
+	{{else if .Info.Engine.Sessions}}
+	<div class="table-wrap">
+		<table>
+			<thead>
+				<tr>
+					<th>Session</th>
+					<th>Server</th>
+					<th>Nick</th>
+					<th>State</th>
+					<th>Channels</th>
+					<th>Buffered</th>
+					<th>Since</th>
+				</tr>
+			</thead>
+			<tbody>
+				{{range .Info.Engine.Sessions}}
+				<tr>
+					<td>
+						{{if and .Username .NetworkName}}
+						<strong>{{.Username}}</strong> / {{.NetworkName}} <span class="muted mono">#{{.NetworkID}}</span>
+						{{else if .Username}}
+						<strong>{{.Username}}</strong> <span class="muted mono">{{.Session}}</span>
+						{{else}}
+						<span class="mono">{{.Session}}</span>
+						{{end}}
+					</td>
+					<td class="mono">{{.Addr}}</td>
+					<td class="mono">{{if .Nick}}{{.Nick}}{{else}}<span class="muted">—</span>{{end}}</td>
+					<td>
+						{{if .Attached}}
+						<span class="badge badge-connected">Attached</span>
+						{{else}}
+						<span class="badge badge-warn">Detached</span>
+						{{end}}
+					</td>
+					<td>{{.Channels}}</td>
+					<td>
+						{{.Buffered}}
+						{{if .Gap}} <span class="badge badge-warn" title="Buffer overflowed while detached; some lines were dropped">Gap</span>{{end}}
+					</td>
+					<td>
+						{{if and (not .Attached) (not .DetachedSince.IsZero)}}
+						<span title="Detached at {{formatTime .DetachedSince}}">Detached {{formatUptime .DetachedSince}} ago</span>
+						{{else}}
+						<span title="Connected at {{formatTime .ConnectedSince}}">{{formatUptime .ConnectedSince}}</span>
+						{{end}}
+					</td>
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+	{{else}}
+	<p class="muted">No active sessions.</p>
+	{{end}}
+</div>
+{{end}}
+
 {{end}}

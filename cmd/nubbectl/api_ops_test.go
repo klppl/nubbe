@@ -76,8 +76,88 @@ func TestAPIServerOpsCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &infoDTO); err != nil {
 		t.Fatalf("unmarshal info json: %v\n%s", err, out)
 	}
-	if infoDTO.Hostname != "irc.example.org" || infoDTO.DatabaseDriver != "sqlite3" {
+	if infoDTO.Hostname != "irc.example.org" || infoDTO.DatabaseDriver != "sqlite3" || infoDTO.Engine != nil {
 		t.Fatalf("unexpected info json: %+v", infoDTO)
+	}
+
+	// server info with reachable engine (text & json)
+	connSince := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	detachSince := time.Date(2026, 6, 1, 9, 45, 0, 0, time.UTC)
+	svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "irc.example.org",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: true,
+			Sessions: []adminapi.EngineSession{
+				{
+					Session:        "u1/n1",
+					Username:       "alice",
+					NetworkID:      1,
+					NetworkName:    "Libera",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "alice",
+					Attached:       true,
+					ConnectedSince: connSince,
+					Channels:       3,
+				},
+				{
+					Session:        "u1/n2",
+					Username:       "alice",
+					NetworkID:      2,
+					NetworkName:    "OFTC",
+					Addr:           "irc.oftc.net:6697",
+					Nick:           "alice_",
+					Attached:       false,
+					ConnectedSince: connSince,
+					DetachedSince:  detachSince,
+					Channels:       1,
+					Buffered:       25,
+					Gap:            true,
+				},
+			},
+		},
+	})
+
+	out, _, err = runCLI(t, sock, "", "server", "info")
+	if err != nil {
+		t.Fatalf("server info with engine text: %v", err)
+	}
+	for _, want := range []string{
+		"Engine:", "/run/nubbe-engine/engine.sock", "reachable, 2 sessions",
+		"alice/Libera (#1)", "attached", "alice/OFTC (#2)", "detached", "25 (gap)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("server info engine text missing %q:\n%s", want, out)
+		}
+	}
+
+	out, _, err = runCLI(t, sock, "", "server", "info", "-o", "json")
+	if err != nil {
+		t.Fatalf("server info with engine json: %v", err)
+	}
+	var engDTO httpapi.ServerInfo
+	if err := json.Unmarshal([]byte(out), &engDTO); err != nil {
+		t.Fatalf("unmarshal engine info json: %v\n%s", err, out)
+	}
+	if engDTO.Engine == nil || !engDTO.Engine.Reachable || len(engDTO.Engine.Sessions) != 2 || !engDTO.Engine.Sessions[1].Gap {
+		t.Fatalf("unexpected engine info json: %+v", engDTO.Engine)
+	}
+
+	// server info with unreachable engine
+	svc.SetServerInfo(adminapi.ServerInfo{
+		Hostname: "irc.example.org",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: false,
+			Error:     "connection refused",
+		},
+	})
+	out, _, err = runCLI(t, sock, "", "server", "info")
+	if err != nil {
+		t.Fatalf("server info unreachable engine text: %v", err)
+	}
+	if !strings.Contains(out, "unreachable: connection refused") {
+		t.Errorf("expected unreachable engine status:\n%s", out)
 	}
 
 	// server plugins (text & json)

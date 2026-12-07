@@ -9,15 +9,40 @@ import (
 
 // ServerInfo is the JSON representation of adminapi.ServerInfo.
 type ServerInfo struct {
-	Hostname          string   `json:"hostname"`
-	Title             string   `json:"title"`
-	Listeners         []string `json:"listeners"`
-	MaxUserNetworks   int      `json:"max_user_networks"`
-	MOTD              string   `json:"motd"`
-	TLSConfigured     bool     `json:"tls_configured"`
-	UpstreamTLSPolicy string   `json:"upstream_tls_policy"`
-	DatabaseDriver    string   `json:"database_driver"`
-	MessageStore      string   `json:"message_store"`
+	Hostname          string      `json:"hostname"`
+	Title             string      `json:"title"`
+	Listeners         []string    `json:"listeners"`
+	MaxUserNetworks   int         `json:"max_user_networks"`
+	MOTD              string      `json:"motd"`
+	TLSConfigured     bool        `json:"tls_configured"`
+	UpstreamTLSPolicy string      `json:"upstream_tls_policy"`
+	DatabaseDriver    string      `json:"database_driver"`
+	MessageStore      string      `json:"message_store"`
+	Engine            *EngineInfo `json:"engine,omitempty"`
+}
+
+// EngineInfo is the JSON representation of adminapi.EngineInfo.
+type EngineInfo struct {
+	Socket    string          `json:"socket"`
+	Reachable bool            `json:"reachable"`
+	Error     string          `json:"error,omitempty"`
+	Sessions  []EngineSession `json:"sessions"`
+}
+
+// EngineSession is the JSON representation of adminapi.EngineSession.
+type EngineSession struct {
+	Session        string     `json:"session"`
+	Username       string     `json:"username,omitempty"`
+	NetworkID      int64      `json:"network_id,omitempty"`
+	NetworkName    string     `json:"network_name,omitempty"`
+	Addr           string     `json:"addr"`
+	Nick           string     `json:"nick,omitempty"`
+	Attached       bool       `json:"attached"`
+	ConnectedSince time.Time  `json:"connected_since"`
+	DetachedSince  *time.Time `json:"detached_since,omitempty"`
+	Channels       int        `json:"channels"`
+	Buffered       int        `json:"buffered"`
+	Gap            bool       `json:"gap,omitempty"`
 }
 
 // PluginInfo is the JSON representation of adminapi.PluginInfo.
@@ -64,6 +89,7 @@ func FromServerInfo(info *adminapi.ServerInfo) ServerInfo {
 		UpstreamTLSPolicy: info.UpstreamTLSPolicy,
 		DatabaseDriver:    info.DatabaseDriver,
 		MessageStore:      info.MessageStore,
+		Engine:            fromEngineInfo(info.Engine),
 	}
 }
 
@@ -78,6 +104,74 @@ func (i ServerInfo) toAPI() *adminapi.ServerInfo {
 		UpstreamTLSPolicy: i.UpstreamTLSPolicy,
 		DatabaseDriver:    i.DatabaseDriver,
 		MessageStore:      i.MessageStore,
+		Engine:            i.Engine.toAPI(),
+	}
+}
+
+func fromEngineInfo(e *adminapi.EngineInfo) *EngineInfo {
+	if e == nil {
+		return nil
+	}
+	sessions := make([]EngineSession, len(e.Sessions))
+	for i, s := range e.Sessions {
+		var detached *time.Time
+		if !s.DetachedSince.IsZero() {
+			t := s.DetachedSince
+			detached = &t
+		}
+		sessions[i] = EngineSession{
+			Session:        s.Session,
+			Username:       s.Username,
+			NetworkID:      s.NetworkID,
+			NetworkName:    s.NetworkName,
+			Addr:           s.Addr,
+			Nick:           s.Nick,
+			Attached:       s.Attached,
+			ConnectedSince: s.ConnectedSince,
+			DetachedSince:  detached,
+			Channels:       s.Channels,
+			Buffered:       s.Buffered,
+			Gap:            s.Gap,
+		}
+	}
+	return &EngineInfo{
+		Socket:    e.Socket,
+		Reachable: e.Reachable,
+		Error:     e.Error,
+		Sessions:  sessions,
+	}
+}
+
+func (e *EngineInfo) toAPI() *adminapi.EngineInfo {
+	if e == nil {
+		return nil
+	}
+	sessions := make([]adminapi.EngineSession, len(e.Sessions))
+	for i, s := range e.Sessions {
+		var detached time.Time
+		if s.DetachedSince != nil {
+			detached = *s.DetachedSince
+		}
+		sessions[i] = adminapi.EngineSession{
+			Session:        s.Session,
+			Username:       s.Username,
+			NetworkID:      s.NetworkID,
+			NetworkName:    s.NetworkName,
+			Addr:           s.Addr,
+			Nick:           s.Nick,
+			Attached:       s.Attached,
+			ConnectedSince: s.ConnectedSince,
+			DetachedSince:  detached,
+			Channels:       s.Channels,
+			Buffered:       s.Buffered,
+			Gap:            s.Gap,
+		}
+	}
+	return &adminapi.EngineInfo{
+		Socket:    e.Socket,
+		Reachable: e.Reachable,
+		Error:     e.Error,
+		Sessions:  sessions,
 	}
 }
 
