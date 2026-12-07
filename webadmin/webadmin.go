@@ -165,6 +165,11 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	// Logs (admin only).
 	s.mux.Handle("GET /logs", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleLogs))))
 	s.mux.Handle("GET /fragments/logs", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleLogsFragment))))
+
+	// Feature areas (each in its own file).
+	s.registerChannelRoutes()
+	s.registerNetAuthRoutes()
+	s.registerOpsRoutes()
 }
 
 func (s *server) securityHeaders(next http.Handler) http.Handler {

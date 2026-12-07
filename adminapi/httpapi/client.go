@@ -47,6 +47,8 @@ func (e *APIError) Unwrap() error {
 		return adminapi.ErrForbidden
 	case CodeUnauthorized:
 		return adminapi.ErrUnauthorized
+	case CodeNotImplemented:
+		return adminapi.ErrNotImplemented
 	default:
 		return nil
 	}

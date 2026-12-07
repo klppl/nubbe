@@ -124,6 +124,10 @@ type NetworkParams struct {
 // Service is the transport-neutral administration contract implemented by the
 // Nubbe core (and by in-memory doubles for tests and previews).
 type Service interface {
+	ChannelService
+	NetworkAuthService
+	OpsService
+
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)
 

@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,6 +26,23 @@ var staticFS embed.FS
 type attrPair struct {
 	Key string
 	Val string
+}
+
+// extraPageDefs and extraFragmentDefs let feature-area files register their
+// templates from init functions, in addition to the core ones below.
+var (
+	extraPageDefs     = map[string][]string{}
+	extraFragmentDefs = map[string]string{}
+)
+
+// registerPage registers a page template; layout.html is prepended.
+func registerPage(name string, files ...string) {
+	extraPageDefs[name] = append([]string{"templates/layout.html"}, files...)
+}
+
+// registerFragment registers a standalone fragment template.
+func registerFragment(name, file string) {
+	extraFragmentDefs[name] = file
 }
 
 type templateSet struct {
@@ -140,6 +158,9 @@ func loadTemplates(prefix string) (*templateSet, error) {
 		"status_fragment": "templates/status_fragment.html",
 		"logs_fragment":   "templates/logs_fragment.html",
 	}
+
+	maps.Copy(pageDefs, extraPageDefs)
+	maps.Copy(fragmentDefs, extraFragmentDefs)
 
 	ts := &templateSet{
 		pages:     make(map[string]*template.Template, len(pageDefs)),

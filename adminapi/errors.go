@@ -11,6 +11,8 @@ var (
 	ErrInvalid = errors.New("invalid")
 	// ErrUnauthorized reports missing or invalid authentication credentials.
 	ErrUnauthorized = errors.New("unauthorized")
+	// ErrNotImplemented reports that the backend does not support the call.
+	ErrNotImplemented = errors.New("not implemented")
 )
 
 type invalidError struct {

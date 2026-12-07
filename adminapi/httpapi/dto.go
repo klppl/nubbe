@@ -19,11 +19,12 @@ import (
 
 // Error codes returned in ErrorResponse.Code.
 const (
-	CodeNotFound     = "not_found"
-	CodeInvalid      = "invalid"
-	CodeForbidden    = "forbidden"
-	CodeUnauthorized = "unauthorized"
-	CodeInternal     = "internal"
+	CodeNotFound       = "not_found"
+	CodeInvalid        = "invalid"
+	CodeForbidden      = "forbidden"
+	CodeUnauthorized   = "unauthorized"
+	CodeInternal       = "internal"
+	CodeNotImplemented = "not_implemented"
 )
 
 // ErrorResponse is the JSON body returned on all error responses.

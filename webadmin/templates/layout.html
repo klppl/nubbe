@@ -18,6 +18,7 @@
 			{{if .CurrentUser.Admin}}
 			<a href="{{url "/users"}}"{{if eq .Nav "users"}} class="active"{{end}}>Users</a>
 			<a href="{{url "/logs"}}"{{if eq .Nav "logs"}} class="active"{{end}}>Logs</a>
+			<a href="{{url "/server"}}"{{if eq .Nav "server"}} class="active"{{end}}>Server</a>
 			{{end}}
 			<a href="{{url (printf "/users/%s/networks" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "networks"}} class="active"{{end}}>My networks</a>
 			<a href="{{url (printf "/users/%s/edit" (pathEscape .CurrentUser.Username))}}"{{if eq .Nav "account"}} class="active"{{end}}>Account</a>

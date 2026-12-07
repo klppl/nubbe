@@ -43,6 +43,9 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/v1/users/{username}/networks", h.handleNetworks)
 	mux.HandleFunc("/v1/users/{username}/networks/{id}", h.handleNetwork)
 	mux.HandleFunc("/v1/logs", h.handleLogs)
+	h.registerChannelRoutes(mux)
+	h.registerNetAuthRoutes(mux)
+	h.registerOpsRoutes(mux)
 	mux.HandleFunc("/", h.handleNotFound)
 	return mux
 }
@@ -306,6 +309,8 @@ func (h *handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 		writeError(w, http.StatusBadRequest, CodeInvalid, err.Error())
 	case errors.Is(err, adminapi.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, CodeUnauthorized, err.Error())
+	case errors.Is(err, adminapi.ErrNotImplemented):
+		writeError(w, http.StatusNotImplemented, CodeNotImplemented, err.Error())
 	default:
 		h.logger.Error("admin API request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		writeError(w, http.StatusInternalServerError, CodeInternal, "internal server error")
