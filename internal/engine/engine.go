@@ -1,0 +1,347 @@
+// Package engine holds IRC upstream connections across bouncer restarts.
+package engine
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/klppl/nubbe/internal/engineproto"
+)
+
+const (
+	DefaultBufferLines = 20000
+	DefaultBufferBytes = 8 << 20
+	DefaultMaxDetach   = 24 * time.Hour
+	dialTimeout        = 30 * time.Second
+	closeTimeout       = 5 * time.Second
+	streamTimeout      = 60 * time.Second
+)
+
+type Options struct {
+	BufferLines int
+	BufferBytes int
+	MaxDetach   time.Duration
+	Logger      *slog.Logger
+	Now         func() time.Time
+}
+
+// Listen creates a private Unix socket, replacing a stale socket if present.
+// Call it during startup, before other goroutines may create files, because
+// the umask used to secure the socket at bind time is process-wide.
+func Listen(path string) (*net.UnixListener, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("%s is not a Unix socket", path)
+		}
+		probe, err := net.DialTimeout("unix", path, time.Second)
+		if err == nil {
+			probe.Close()
+			return nil, fmt.Errorf("engine socket %s is already in use", path)
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+
+	mask := syscall.Umask(0o177)
+	defer syscall.Umask(mask)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	return listener, nil
+}
+
+type Engine struct {
+	options    Options
+	mu         sync.Mutex
+	sessions   map[string]*session
+	operations map[string]*operation
+}
+
+// operation serializes dial, attach, expiry and close for a single ID.
+type operation struct {
+	mu    sync.Mutex
+	users int
+}
+
+func New(options Options) *Engine {
+	if options.Logger == nil {
+		options.Logger = slog.Default()
+	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	return &Engine{
+		options:    options,
+		sessions:   make(map[string]*session),
+		operations: make(map[string]*operation),
+	}
+}
+
+// Serve accepts engine requests until the context ends or the listener fails.
+// In either case it closes the listener and sends QUIT to its upstreams.
+func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
+	if e.options.MaxDetach > 0 {
+		go e.expire(ctx)
+	}
+
+	var serveErr error
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() == nil {
+				serveErr = err
+			}
+			break
+		}
+		go e.handle(ctx, conn)
+	}
+	cancel()
+	var closing sync.WaitGroup
+	deadline := time.Now().Add(closeTimeout)
+	for _, s := range e.allSessions() {
+		closing.Go(func() {
+			s.quit("nubbe-engine shutting down", deadline)
+		})
+	}
+	closing.Wait()
+	return serveErr
+}
+
+func (e *Engine) lockOperation(id string) func() {
+	e.mu.Lock()
+	op := e.operations[id]
+	if op == nil {
+		op = &operation{}
+		e.operations[id] = op
+	}
+	op.users++
+	e.mu.Unlock()
+	op.mu.Lock()
+	return func() {
+		op.mu.Unlock()
+		e.mu.Lock()
+		op.users--
+		if op.users == 0 {
+			delete(e.operations, id)
+		}
+		e.mu.Unlock()
+	}
+}
+
+func (e *Engine) lookup(id string) *session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessions[id]
+}
+
+func (e *Engine) forget(s *session) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.sessions[s.id] == s {
+		delete(e.sessions, s.id)
+	}
+}
+
+func (e *Engine) allSessions() []*session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	all := make([]*session, 0, len(e.sessions))
+	for _, s := range e.sessions {
+		all = append(all, s)
+	}
+	return all
+}
+
+func (e *Engine) handle(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// A stalled request gets its own deadline, independent of upstream I/O.
+	conn.SetReadDeadline(time.Now().Add(dialTimeout))
+	conn.SetWriteDeadline(time.Now().Add(streamTimeout))
+	r := bufio.NewReader(conn)
+	req, err := engineproto.ReadRequest(r)
+	stop()
+	if errors.Is(err, io.EOF) {
+		return
+	}
+	if err != nil {
+		replyError(conn, engineproto.CodeBadRequest, err)
+		return
+	}
+	if req.Version != engineproto.Version {
+		replyError(conn, engineproto.CodeVersion, fmt.Errorf("protocol version %d, want %d", req.Version, engineproto.Version))
+		return
+	}
+	switch req.Op {
+	case engineproto.OpConnect:
+		if req.Session == "" || req.Dial == nil || req.Dial.Addr == "" {
+			replyError(conn, engineproto.CodeBadRequest, errors.New("connect requires a session ID and dial address"))
+			return
+		}
+		conn.SetReadDeadline(time.Time{})
+		s, st, err := e.connect(ctx, req, conn)
+		if err != nil {
+			replyError(conn, engineproto.CodeDialFailed, err)
+			return
+		}
+		s.readClient(st, r)
+	case engineproto.OpClose:
+		if req.Session == "" || strings.ContainsAny(req.Quit, "\r\n\x00") {
+			replyError(conn, engineproto.CodeBadRequest, errors.New("close requires a session ID and a valid QUIT message"))
+			return
+		}
+		unlock := e.lockOperation(req.Session)
+		defer unlock()
+		s := e.lookup(req.Session)
+		if s == nil {
+			replyError(conn, engineproto.CodeNotFound, errors.New("session not found"))
+			return
+		}
+		quit := req.Quit
+		if quit == "" {
+			quit = "Leaving"
+		}
+		s.quit(quit, time.Now().Add(closeTimeout))
+		engineproto.WriteReply(conn, &engineproto.Reply{OK: true})
+	case engineproto.OpList:
+		var infos []engineproto.SessionInfo
+		for _, s := range e.allSessions() {
+			if info, ok := s.info(); ok {
+				infos = append(infos, info)
+			}
+		}
+		slices.SortFunc(infos, func(a, b engineproto.SessionInfo) int {
+			return strings.Compare(a.Session, b.Session)
+		})
+		engineproto.WriteReply(conn, &engineproto.Reply{OK: true, Sessions: infos})
+	default:
+		replyError(conn, engineproto.CodeBadRequest, fmt.Errorf("unknown operation %q", req.Op))
+	}
+}
+
+func replyError(conn net.Conn, code string, err error) {
+	engineproto.WriteReply(conn, &engineproto.Reply{Code: code, Error: err.Error()})
+}
+
+func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net.Conn) (*session, *stream, error) {
+	unlock := e.lockOperation(req.Session)
+	defer unlock()
+	fingerprint := req.Dial.Fingerprint()
+	if s := e.lookup(req.Session); s != nil {
+		if s.fingerprint == fingerprint {
+			if st := s.attach(conn); st != nil {
+				return s, st, nil
+			}
+		} else {
+			s.quit("Connection settings changed", time.Now().Add(closeTimeout))
+		}
+	}
+
+	upstream, err := dial(ctx, req.Dial)
+	if err != nil {
+		return nil, nil, err
+	}
+	s := &session{
+		engine:      e,
+		id:          req.Session,
+		addr:        req.Dial.Addr,
+		fingerprint: fingerprint,
+		upstream:    upstream,
+		connectedAt: e.options.Now(),
+		state:       newTracker(),
+		done:        make(chan struct{}),
+	}
+	e.mu.Lock()
+	if ctx.Err() != nil {
+		e.mu.Unlock()
+		upstream.Close()
+		return nil, nil, ctx.Err()
+	}
+	e.sessions[s.id] = s
+	e.mu.Unlock()
+	st := s.attach(conn)
+	go s.readServer()
+	if st == nil {
+		return nil, nil, errors.New("engine is shutting down")
+	}
+	return s, st, nil
+}
+
+func dial(ctx context.Context, opts *engineproto.DialOptions) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	var d net.Dialer
+	if opts.LocalAddr != "" {
+		ip := net.ParseIP(opts.LocalAddr)
+		if ip == nil {
+			return nil, fmt.Errorf("invalid local IP %q", opts.LocalAddr)
+		}
+		d.LocalAddr = &net.TCPAddr{IP: ip}
+	}
+	if opts.TLS == nil {
+		return d.DialContext(ctx, "tcp", opts.Addr)
+	}
+	cfg, err := opts.TLS.Config()
+	if err != nil {
+		return nil, fmt.Errorf("configure TLS: %w", err)
+	}
+	td := tls.Dialer{NetDialer: &d, Config: cfg}
+	return td.DialContext(ctx, "tcp", opts.Addr)
+}
+
+func (e *Engine) expire(ctx context.Context) {
+	ticker := time.NewTicker(min(time.Second, e.options.MaxDetach))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.expireDetached()
+		}
+	}
+}
+
+func (e *Engine) expireDetached() {
+	cutoff := e.options.Now().Add(-e.options.MaxDetach)
+	deadline := time.Now().Add(closeTimeout)
+	var expiring sync.WaitGroup
+	for _, s := range e.allSessions() {
+		if !s.expired(cutoff) {
+			continue
+		}
+		expiring.Go(func() {
+			unlock := e.lockOperation(s.id)
+			defer unlock()
+			if s.expired(cutoff) {
+				s.quit("Detached session expired", deadline)
+			}
+		})
+	}
+	expiring.Wait()
+}
