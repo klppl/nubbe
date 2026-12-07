@@ -1,4 +1,4 @@
-package nubbe
+package certfp
 
 import (
 	"crypto"
@@ -7,13 +7,30 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"math/big"
 	"time"
+
+	"github.com/klppl/nubbe/adminapi"
 )
 
-func generateCertFP(keyType string, bits int) (privKeyBytes, certBytes []byte, err error) {
+const MaxRSABits = 8192
+
+func Generate(keyType string, bits int) (privKeyBytes, certBytes []byte, err error) {
+	if keyType == "" {
+		keyType = "rsa"
+	}
+	if bits == 0 {
+		bits = 3072
+	}
+	if bits < 0 || bits > MaxRSABits || (keyType == "rsa" && bits < 1024) {
+		return nil, nil, adminapi.InvalidError("invalid RSA key size")
+	}
 	var (
 		privKey crypto.PrivateKey
 		pubKey  crypto.PublicKey
@@ -39,6 +56,8 @@ func generateCertFP(keyType string, bits int) (privKeyBytes, certBytes []byte, e
 		if err != nil {
 			return nil, nil, err
 		}
+	default:
+		return nil, nil, adminapi.InvalidError("key type must be rsa, ecdsa or ed25519")
 	}
 
 	// Using PKCS#8 allows easier extension for new key types.
@@ -69,4 +88,12 @@ func generateCertFP(keyType string, bits int) (privKeyBytes, certBytes []byte, e
 	}
 
 	return privKeyBytes, certBytes, nil
+}
+
+func Fingerprints(cert []byte) adminapi.CertFingerprints {
+	return adminapi.CertFingerprints{
+		SHA1:   fmt.Sprintf("%x", sha1.Sum(cert)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(cert)),
+		SHA512: fmt.Sprintf("%x", sha512.Sum512(cert)),
+	}
 }

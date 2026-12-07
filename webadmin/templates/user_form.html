@@ -1,6 +1,7 @@
 {{define "content"}}
 <div class="page-header">
 	<h1>{{if .IsNew}}New user{{else}}Edit user: {{.Username}}{{end}}</h1>
+	{{if not .IsNew}}<a class="btn" href="{{url (printf "/users/%s/devices" (pathEscape .Username))}}">Device certificates</a>{{end}}
 	{{if .CurrentUser.Admin}}
 	<a class="btn" href="{{url "/users"}}">Back to users</a>
 	{{else}}

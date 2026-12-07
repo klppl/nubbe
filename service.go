@@ -1,10 +1,8 @@
 package nubbe
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha1"
-	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
@@ -24,15 +22,12 @@ import (
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/certfp"
 )
 
 const serviceNick = "BouncerServ"
 const serviceNickCM = "bouncerserv"
 const serviceRealname = "nubbe bouncer service"
-
-// maxRSABits is the maximum number of RSA key bits used when generating a new
-// private key.
-const maxRSABits = 8192
 
 var servicePrefix = &irc.Prefix{
 	Name: serviceNick,
@@ -768,13 +763,10 @@ func handleServiceNetworkQuote(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func sendCertfpFingerprints(ctx *serviceContext, cert []byte) {
-	sha1Sum := sha1.Sum(cert)
-	ctx.print("SHA-1 fingerprint: " + hex.EncodeToString(sha1Sum[:]))
-	sha256Sum := sha256.Sum256(cert)
-	ctx.print("SHA-256 fingerprint: " + hex.EncodeToString(sha256Sum[:]))
-	sha512Sum := sha512.Sum512(cert)
-	ctx.print("SHA-512 fingerprint: " + hex.EncodeToString(sha512Sum[:]))
+func sendCertfpFingerprints(ctx *serviceContext, fp *adminapi.CertFingerprints) {
+	ctx.print("SHA-1 fingerprint: " + fp.SHA1)
+	ctx.print("SHA-256 fingerprint: " + fp.SHA256)
+	ctx.print("SHA-512 fingerprint: " + fp.SHA512)
 }
 
 func getNetworkFromFlag(ctx *serviceContext, name string) (*network, error) {
@@ -805,7 +797,7 @@ func handleServiceCertFPGenerate(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
 	}
 
-	if *bits <= 0 || *bits > maxRSABits {
+	if *bits <= 0 || *bits > certfp.MaxRSABits {
 		return fmt.Errorf("invalid value for -bits")
 	}
 
@@ -814,21 +806,12 @@ func handleServiceCertFPGenerate(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	privKey, cert, err := generateCertFP(*keyType, *bits)
+	fingerprints, err := ctx.adminService().GenerateNetworkCert(ctx, ctx.user.Username, net.ID, *keyType, *bits)
 	if err != nil {
 		return err
 	}
-
-	net.SASL.External.CertBlob = cert
-	net.SASL.External.PrivKeyBlob = privKey
-	net.SASL.Mechanism = "EXTERNAL"
-
-	if err := ctx.srv.db.StoreNetwork(ctx, ctx.user.ID, &net.Network); err != nil {
-		return err
-	}
-
 	ctx.print("certificate generated")
-	sendCertfpFingerprints(ctx, cert)
+	sendCertfpFingerprints(ctx, fingerprints)
 	return nil
 }
 
@@ -848,11 +831,14 @@ func handleServiceCertFPFingerprints(ctx *serviceContext, params []string) error
 		return err
 	}
 
-	if net.SASL.Mechanism != "EXTERNAL" {
+	fingerprints, err := ctx.adminService().NetworkCertFingerprints(ctx, ctx.user.Username, net.ID)
+	if errors.Is(err, adminapi.ErrNotFound) {
 		return fmt.Errorf("CertFP not set up")
 	}
-
-	sendCertfpFingerprints(ctx, net.SASL.External.CertBlob)
+	if err != nil {
+		return err
+	}
+	sendCertfpFingerprints(ctx, fingerprints)
 	return nil
 }
 
@@ -872,9 +858,13 @@ func handleServiceSASLStatus(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	switch net.SASL.Mechanism {
+	status, err := ctx.adminService().GetNetworkSASL(ctx, ctx.user.Username, net.ID)
+	if err != nil {
+		return err
+	}
+	switch status.Mechanism {
 	case "PLAIN":
-		ctx.print(fmt.Sprintf("SASL PLAIN enabled with username %q", net.SASL.Plain.Username))
+		ctx.print(fmt.Sprintf("SASL PLAIN enabled with username %q", status.PlainUsername))
 	case "EXTERNAL":
 		ctx.print("SASL EXTERNAL (CertFP) enabled")
 	case "":
@@ -911,11 +901,7 @@ func handleServiceSASLSetPlain(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	net.SASL.Plain.Username = fs.Arg(0)
-	net.SASL.Plain.Password = fs.Arg(1)
-	net.SASL.Mechanism = "PLAIN"
-
-	if err := ctx.srv.db.StoreNetwork(ctx, ctx.user.ID, &net.Network); err != nil {
+	if err := ctx.adminService().SetNetworkSASLPlain(ctx, ctx.user.Username, net.ID, fs.Arg(0), fs.Arg(1)); err != nil {
 		return err
 	}
 
@@ -939,13 +925,7 @@ func handleServiceSASLReset(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	net.SASL.Plain.Username = ""
-	net.SASL.Plain.Password = ""
-	net.SASL.External.CertBlob = nil
-	net.SASL.External.PrivKeyBlob = nil
-	net.SASL.Mechanism = ""
-
-	if err := ctx.srv.db.StoreNetwork(ctx, ctx.user.ID, &net.Network); err != nil {
+	if err := ctx.adminService().ResetNetworkSASL(ctx, ctx.user.Username, net.ID); err != nil {
 		return err
 	}
 
@@ -1546,7 +1526,7 @@ func handleServiceDeviceCertificateStatus(ctx *serviceContext, params []string) 
 		return fmt.Errorf("expected no argument")
 	}
 
-	certs, err := ctx.srv.db.ListDeviceCertificates(ctx, ctx.user.ID)
+	certs, err := ctx.adminService().ListDeviceCertificates(ctx, ctx.user.Username)
 	if err != nil {
 		return fmt.Errorf("could not get device certificates: %v", err)
 	}
@@ -1557,7 +1537,7 @@ func handleServiceDeviceCertificateStatus(ctx *serviceContext, params []string) 
 	}
 
 	for _, cert := range certs {
-		h := strings.ToUpper(hex.EncodeToString(cert.Fingerprint[:deviceCertificateDisplayBytes]))
+		h := strings.ToUpper(cert.Fingerprint[:min(len(cert.Fingerprint), 2*deviceCertificateDisplayBytes)])
 		var sb strings.Builder
 		for i, r := range h {
 			if i > 0 && i%2 == 0 {
@@ -1642,13 +1622,14 @@ func handleServiceDeviceCertificateDelete(ctx *serviceContext, params []string) 
 		return fmt.Errorf("the certificate fingerprint must be hex-encoded SHA-256")
 	}
 
-	certs, err := ctx.srv.db.ListDeviceCertificates(ctx, ctx.user.ID)
+	certs, err := ctx.adminService().ListDeviceCertificates(ctx, ctx.user.Username)
 	if err != nil {
 		return fmt.Errorf("could not get device certificate: %v", err)
 	}
-	var c *database.DeviceCertificate
+	var c *adminapi.DeviceCertificate
+	prefix := hex.EncodeToString(h)
 	for _, cert := range certs {
-		if bytes.HasPrefix(cert.Fingerprint, h) {
+		if strings.HasPrefix(cert.Fingerprint, prefix) {
 			if c != nil {
 				return fmt.Errorf("multiple device certificates match this fingerprint prefix; pass the full fingerprint")
 			}
@@ -1659,7 +1640,7 @@ func handleServiceDeviceCertificateDelete(ctx *serviceContext, params []string) 
 		return fmt.Errorf("no device certificate found for fingerprint %q", fingerprint)
 	}
 
-	if err := ctx.srv.db.DeleteDeviceCertificate(ctx, ctx.user.ID, c.Fingerprint); err != nil {
+	if err := ctx.adminService().DeleteDeviceCertificate(ctx, ctx.user.Username, c.ID); err != nil {
 		return fmt.Errorf("could not delete device certificate: %v", err)
 	}
 	ctx.print(fmt.Sprintf("deleted device certificate %q", fingerprint))

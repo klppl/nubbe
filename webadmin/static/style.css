@@ -448,3 +448,8 @@ tbody tr:last-child td {
 .htmx-request.htmx-indicator {
 	opacity: 1;
 }
+
+/* Network authentication and device certificates */
+.fingerprint {
+	overflow-wrap: anywhere;
+}

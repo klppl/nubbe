@@ -33,6 +33,14 @@ API subcommands:
   api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network delete <user> <id>
+  api network reconnect <user> <id>
+  api sasl status <user> <id>
+  api sasl set-plain <user> <id> <sasl-username> [-password-stdin]
+  api sasl reset <user> <id>
+  api cert generate <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
+  api cert fingerprint <user> <id>
+  api device-cert list <user>
+  api device-cert delete <user> <id>
   api logs [-n 100] [-level info]
 `
 

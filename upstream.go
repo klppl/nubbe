@@ -195,6 +195,7 @@ type pendingUpstreamCommand struct {
 }
 
 type upstreamConn struct {
+	sasl database.SASL
 	*conn
 
 	network *network
@@ -242,6 +243,10 @@ type upstreamConn struct {
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
+	return connectToUpstreamRecord(ctx, network, &network.Network)
+}
+
+func connectToUpstreamRecord(ctx context.Context, network *network, record *database.Network) (*upstreamConn, error) {
 	logger := network.logger.With("component", "upstream")
 
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -252,14 +257,14 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 		return nil, err
 	}
 
-	transport, err := networkUpstreamTransport(&network.Network)
+	transport, err := networkUpstreamTransport(record)
 	if err != nil {
 		return nil, err
 	}
 	// Re-check the policy on every connect: it may have changed (SIGHUP)
 	// since the network was saved.
 	policy := network.user.srv.Config().UpstreamInsecure
-	if err := checkUpstreamInsecurePolicy(policy, network.user.isAdmin.Load(), &network.Network); err != nil {
+	if err := checkUpstreamInsecurePolicy(policy, network.user.isAdmin.Load(), record); err != nil {
 		return nil, fmt.Errorf("refused by server policy: %v", err)
 	}
 
@@ -273,12 +278,12 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 			addr = u.Host + ":6697"
 		}
 
-		tlsConfig, err := upstreamTLSConfig(&network.Network, host)
+		tlsConfig, err := upstreamTLSConfig(record, host)
 		if err != nil {
 			return nil, err
 		}
-		if network.SASL.Mechanism == "EXTERNAL" {
-			logger.Info("using TLS client certificate", "sha256", fmt.Sprintf("%x", sha256.Sum256(network.SASL.External.CertBlob)))
+		if record.SASL.Mechanism == "EXTERNAL" {
+			logger.Info("using TLS client certificate", "sha256", fmt.Sprintf("%x", sha256.Sum256(record.SASL.External.CertBlob)))
 		}
 
 		switch transport {
@@ -332,6 +337,7 @@ func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, er
 
 	cm := stdCaseMapping
 	uc := &upstreamConn{
+		sasl:                  record.SASL,
 		conn:                  newConn(network.user.srv, newNetIRCConn(netConn), &options),
 		network:               network,
 		user:                  network.user,
@@ -2073,10 +2079,10 @@ func (uc *upstreamConn) supportsSASL(mech string) bool {
 }
 
 func (uc *upstreamConn) requestSASL() bool {
-	if uc.network.SASL.Mechanism == "" {
+	if uc.sasl.Mechanism == "" {
 		return false
 	}
-	return uc.supportsSASL(uc.network.SASL.Mechanism)
+	return uc.supportsSASL(uc.sasl.Mechanism)
 }
 
 func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) error {
@@ -2092,7 +2098,7 @@ func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) 
 			return nil
 		}
 
-		auth := &uc.network.SASL
+		auth := &uc.sasl
 		switch auth.Mechanism {
 		case "PLAIN":
 			uc.logger.Info("starting SASL PLAIN authentication", "username", auth.Plain.Username)

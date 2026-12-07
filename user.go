@@ -226,7 +226,16 @@ func (net *network) runConn(ctx context.Context) error {
 	ctx, cancelTimeout := context.WithTimeout(ctx, time.Minute)
 	defer cancelTimeout()
 
-	uc, err := connectToUpstream(ctx, net)
+	record, err := callUser(ctx, net.user, func(ctx context.Context, u *user) (database.Network, error) {
+		if net.isStopped() {
+			return database.Network{}, context.Canceled
+		}
+		return net.Network, nil
+	})
+	if err != nil {
+		return err
+	}
+	uc, err := connectToUpstreamRecord(ctx, net, &record)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
@@ -273,7 +282,7 @@ func (net *network) runConn(ctx context.Context) error {
 		delay = true
 	}
 
-	if uc.network.SASL.Mechanism == "EXTERNAL" && !uc.supportsSASL("EXTERNAL") {
+	if uc.sasl.Mechanism == "EXTERNAL" && !uc.supportsSASL("EXTERNAL") {
 		uc.logger.Debug("client certificate configured but the upstream doesn't advertise SASL EXTERNAL, delaying joining channels")
 		delay = true
 	}
@@ -330,11 +339,18 @@ func (net *network) run() {
 		delay := backoff.Next() - time.Now().Sub(lastTry)
 		if delay > 0 {
 			net.logger.Info("waiting before trying to reconnect", "delay", delay.Truncate(time.Second), "addr", net.Addr)
-			time.Sleep(delay)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
 		}
 		lastTry = time.Now()
 
 		if err := net.runConn(ctx); err != nil {
+			if net.isStopped() {
+				return
+			}
 			text := err.Error()
 			temp := true
 			var regErr registrationError
@@ -705,6 +721,9 @@ func (u *user) run() {
 		switch e := e.(type) {
 		case eventUpstreamConnected:
 			uc := e.uc
+			if uc.network.isStopped() {
+				break
+			}
 
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
@@ -734,18 +753,16 @@ func (u *user) run() {
 				u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName())
 			}
 		case eventUpstreamDisconnected:
-			u.handleUpstreamDisconnected(ctx, e.uc)
+			if e.uc.network.conn == e.uc {
+				u.handleUpstreamDisconnected(ctx, e.uc)
+			}
 		case eventUpstreamConnectionError:
 			net := e.net
-
-			stopped := false
-			select {
-			case <-net.stopped:
-				stopped = true
-			default:
+			if net.isStopped() {
+				break
 			}
 
-			if !stopped && (net.lastError == nil || net.lastError.Error() != e.err.Error()) {
+			if net.lastError == nil || net.lastError.Error() != e.err.Error() {
 				net.forEachDownstream(func(dc *downstreamConn) {
 					sendServiceNOTICE(ctx, dc, fmt.Sprintf("failed connecting/registering to %s: %v", net.GetName(), e.err))
 				})
@@ -756,6 +773,9 @@ func (u *user) run() {
 			})
 		case eventUpstreamError:
 			uc := e.uc
+			if uc.network.isStopped() {
+				break
+			}
 
 			uc.forEachDownstream(func(dc *downstreamConn) {
 				sendServiceNOTICE(ctx, dc, fmt.Sprintf("disconnected from %s: %v", uc.network.GetName(), e.err))
@@ -1178,6 +1198,11 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 		u.srv.renameDebugTarget(ctx, u, oldName, newName)
 	}
 
+	return u.replaceNetwork(ctx, network, record), nil
+}
+
+// replaceNetwork starts a fresh upstream connection while retaining network state.
+func (u *user) replaceNetwork(ctx context.Context, network *network, record *database.Network) *network {
 	// Most network changes require us to re-connect to the upstream server
 
 	channels := make([]database.Channel, 0, network.channels.Len())
@@ -1230,7 +1255,7 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 	attrs := getNetworkAttrs(updatedNetwork)
 	u.notifyBouncerNetworkState(ctx, updatedNetwork.ID, attrs)
 
-	return updatedNetwork, nil
+	return updatedNetwork
 }
 
 func (u *user) deleteNetwork(ctx context.Context, id int64) error {
