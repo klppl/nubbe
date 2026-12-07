@@ -64,22 +64,24 @@ const (
 )
 
 type session struct {
-	host        plugin.Host
-	nick        string // current nick
-	desired     string
-	phase       phase
-	gen         uint64
-	release     func()
-	timer       *time.Timer
-	ghostTimer  *time.Timer
-	lastError   string
-	lastReclaim time.Time
-	echoes      map[string]int
+	host         plugin.Host
+	nick         string // current nick
+	desired      string
+	phase        phase
+	gen          uint64
+	release      func()
+	timer        *time.Timer
+	ghostTimer   *time.Timer
+	lastError    string
+	lastResultAt time.Time
+	lastReclaim  time.Time
+	echoes       map[string]int
 }
 
 // Plugin is the nickserv plugin. A single instance serves every user.
 type Plugin struct {
 	mu       sync.Mutex
+	host     plugin.Host
 	sessions map[string]*session
 
 	identifyTimeout time.Duration
@@ -91,10 +93,13 @@ var (
 	_ plugin.Plugin                = (*Plugin)(nil)
 	_ plugin.Describer             = (*Plugin)(nil)
 	_ plugin.SettingsProvider      = (*Plugin)(nil)
+	_ plugin.Initializer           = (*Plugin)(nil)
 	_ plugin.CommandProvider       = (*Plugin)(nil)
 	_ plugin.ConnectionHook        = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook   = (*Plugin)(nil)
 	_ plugin.DownstreamMessageHook = (*Plugin)(nil)
+	_ plugin.PanelProvider         = (*Plugin)(nil)
+	_ plugin.ActionProvider        = (*Plugin)(nil)
 )
 
 // New returns a new nickserv plugin.
@@ -109,6 +114,21 @@ func New() plugin.Plugin {
 
 // Name returns "nickserv".
 func (p *Plugin) Name() string { return pluginName }
+
+// Init implements plugin.Initializer.
+func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.Lock()
+	h := p.host
+	p.mu.Unlock()
+	return h
+}
 
 // Description implements plugin.Describer.
 func (p *Plugin) Description() string {
@@ -282,6 +302,7 @@ func (p *Plugin) identifyLocked(user, network string, s *session) {
 
 func (p *Plugin) endIdentifyLocked(s *session, ph phase) {
 	s.phase = ph
+	s.lastResultAt = p.now()
 	s.gen++
 	if s.timer != nil {
 		s.timer.Stop()
@@ -410,6 +431,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			p.endIdentifyLocked(s, phaseIdentified)
 		} else if s.phase != phaseIdentified {
 			s.phase = phaseIdentified
+			s.lastResultAt = p.now()
 		}
 		return plugin.Continue
 	case "PRIVMSG", "NOTICE":
@@ -439,6 +461,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			p.endIdentifyLocked(s, phaseIdentified)
 		} else {
 			s.phase = phaseIdentified
+			s.lastResultAt = p.now()
 		}
 	case s.phase == phaseIdentifying && containsAny(lower, failureMarkers):
 		p.failLocked(ev.User, ev.Network, s, strings.TrimSpace(text))
@@ -565,6 +588,48 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	return nil
 }
 
+func (p *Plugin) identifyNow(h plugin.Host, user, network string) (string, error) {
+	if h.Setting(user, network, keyPassword) == "" {
+		return "", fmt.Errorf("no password saved for %s: set the password first", network)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.sessions[sessionKey(user, network)]
+	if s == nil {
+		return "", fmt.Errorf("%s is not connected", network)
+	}
+	p.identifyLocked(user, network, s)
+	return "Identifying on " + network, nil
+}
+
+func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.sessions[sessionKey(user, network)]
+	if s == nil {
+		return "", fmt.Errorf("%s is not connected", network)
+	}
+	if n := h.Setting(user, network, keyNick); n != "" {
+		s.desired = n
+	} else if s.desired == "" {
+		if learned, ok := h.Store().Get(user, network, storeNick); ok && learned != "" {
+			s.desired = learned
+		}
+	}
+	if s.desired == "" {
+		return "", fmt.Errorf("no desired nick configured or learned for %s", network)
+	}
+	if nickEqual(s.nick, s.desired) {
+		return "Already using desired nick " + s.nick, nil
+	}
+	if h.Setting(user, network, keyGhost) == "true" && h.Setting(user, network, keyPassword) != "" {
+		p.ghostLocked(user, network, s)
+		return "Requested GHOST and nick regain for " + s.desired, nil
+	}
+	p.reclaimLocked(user, network, s, true)
+	return "Requested nick change to " + s.desired, nil
+}
+
 func (p *Plugin) cmdIdentify(_ context.Context, cc *plugin.CommandContext, args []string) error {
 	network, args, err := networkArg(cc, args)
 	if err != nil {
@@ -573,17 +638,11 @@ func (p *Plugin) cmdIdentify(_ context.Context, cc *plugin.CommandContext, args 
 	if len(args) != 0 {
 		return fmt.Errorf("usage: nickserv identify [-network <name>]")
 	}
-	if cc.Host.Setting(cc.User, network, keyPassword) == "" {
-		return fmt.Errorf("no password saved for %s: use \"nickserv set <password>\"", network)
+	msg, err := p.identifyNow(cc.Host, cc.User, network)
+	if err != nil {
+		return err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(cc.User, network)]
-	if s == nil {
-		return fmt.Errorf("%s is not connected", network)
-	}
-	p.identifyLocked(cc.User, network, s)
-	cc.Reply("nickserv: identifying on " + network)
+	cc.Reply("nickserv: " + strings.ToLower(msg[:1]) + msg[1:])
 	return nil
 }
 
@@ -615,4 +674,116 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 	}
 	cc.Reply("nickserv: cleared the password for " + network)
 	return nil
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeNetwork {
+		return nil, nil
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, nil
+	}
+
+	p.mu.Lock()
+	s := p.sessions[sessionKey(req.User, req.Network)]
+	desired := h.Setting(req.User, req.Network, keyNick)
+	if desired == "" && s != nil {
+		desired = s.desired
+	}
+	if desired == "" {
+		desired, _ = h.Store().Get(req.User, req.Network, storeNick)
+	}
+	account := h.Setting(req.User, req.Network, keyAccount)
+	if account == "" {
+		account = desired
+	}
+	currentNick := "—"
+	identified := "No"
+	var lastResult string
+	formatAt := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return " (" + t.UTC().Format(time.RFC3339) + ")"
+	}
+	if s == nil {
+		lastResult = "Not connected"
+	} else {
+		if s.nick != "" {
+			currentNick = s.nick
+		}
+		switch s.phase {
+		case phaseIdentifying:
+			identified = "In progress"
+			lastResult = "Identifying"
+		case phaseIdentified:
+			identified = "Yes"
+			lastResult = "Identified" + formatAt(s.lastResultAt)
+		case phaseFailed:
+			lastResult = "Failed: " + s.lastError + formatAt(s.lastResultAt)
+		default:
+			lastResult = "Not identified"
+		}
+	}
+	p.mu.Unlock()
+
+	if account == "" {
+		account = "—"
+	}
+	if desired == "" {
+		desired = "—"
+	}
+
+	return []plugin.Panel{{
+		Key:     "status",
+		Title:   "Status",
+		Columns: []string{"Account", "Desired nick", "Current nick", "Identified", "Last result"},
+		Rows: []plugin.PanelRow{{
+			Cells: []string{account, desired, currentNick, identified, lastResult},
+		}},
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{
+		{
+			Key:   "identify",
+			Label: "Identify now",
+			Help:  "Send IDENTIFY to NickServ on this network now.",
+			Scope: plugin.ScopeNetwork,
+		},
+		{
+			Key:   "regain",
+			Label: "Regain nick",
+			Help:  "Switch back to your desired nick (using GHOST first if enabled and a password is set).",
+			Scope: plugin.ScopeNetwork,
+		},
+	}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	h := p.getHost()
+	if h == nil {
+		return nil, fmt.Errorf("plugin not initialized")
+	}
+	switch key {
+	case "identify":
+		msg, err := p.identifyNow(h, req.User, req.Network)
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "regain":
+		msg, err := p.regainNick(h, req.User, req.Network)
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }

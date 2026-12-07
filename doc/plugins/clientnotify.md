@@ -28,6 +28,16 @@ No server-wide config options are required.
   addresses for your account along with their last-seen UTC timestamps.
 - `clientnotify clear`: clears your stored known client IP list.
 
+## Web UI
+
+On the user plugins page (`ScopeUser`), `clientnotify` exposes:
+
+- **Known client IPs** panel: lists up to the 50 most recently seen client IP
+  addresses and their last-seen UTC timestamps, with a **Forget** row action to
+  remove a single IP.
+- **Forget all** action (destructive, with confirmation): clears the entire
+  known client IP list.
+
 ## Behaviour and caveats
 
 - **Known IP persistence**: the 50 most recently seen IPs (with last-seen

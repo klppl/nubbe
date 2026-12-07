@@ -46,6 +46,18 @@ From BouncerServ, on a connection bound to the network (or with
 - `nickserv identify`: identify now.
 - `nickserv clear`: forget the password.
 
+## Web UI
+
+On each network's plugin page (`ScopeNetwork`), `nickserv` exposes:
+
+- **Status** panel: shows the account, desired nick, current nick,
+  identification state, and last result (with timestamp). The password is never
+  shown.
+- **Identify now** action: immediately sends `IDENTIFY` to the configured
+  services bot on the connected network.
+- **Regain nick** action: switches back to your desired nick (sending `GHOST`
+  first when `ghost` is enabled and a password is set).
+
 ## Caveats
 
 - The bouncer core already tries to regain your nick: with MONITOR when the

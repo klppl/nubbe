@@ -243,3 +243,78 @@ func TestRegistered(t *testing.T) {
 		t.Fatalf("%s not registered", pluginName)
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	env, _, clk := newEnv(t)
+	ctx := context.Background()
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
+
+	// Non-network scopes return no panels/actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: user}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Initially empty.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Watched nicks" || len(panels[0].Rows) != 0 || len(actions) != 2 {
+		t.Fatalf("empty UI = %+v, %+v, %v", panels, actions, err)
+	}
+
+	// Watch two nicks via action.
+	res, err := env.Manager.RunAction(ctx, pluginName, "watch", plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: user, Network: network,
+		Values: map[string]string{"nicks": "Bob\ncarol"},
+	})
+	if err != nil || !strings.Contains(res.Message, "Bob, carol") {
+		t.Fatalf("watch action = %v, %v", res, err)
+	}
+
+	// Activity for bob.
+	env.Upstream(user, network, ":Bob!b@host PRIVMSG #go :hello")
+	clk.Add(10 * time.Minute)
+
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels[0].Rows) != 2 {
+		t.Fatalf("panels = %+v, %v", panels, err)
+	}
+	if panels[0].Rows[0].Cells[0] != "Bob" || !strings.Contains(panels[0].Rows[0].Cells[1], "10m ago") || panels[0].Rows[0].Cells[2] != "talking in #go" {
+		t.Fatalf("bob row = %+v", panels[0].Rows[0])
+	}
+	if panels[0].Rows[1].Cells[0] != "carol" || panels[0].Rows[1].Cells[1] != "Never" {
+		t.Fatalf("carol row = %+v", panels[0].Rows[1])
+	}
+
+	// Remove bob via row action.
+	rmAct := panels[0].Rows[0].Actions[0]
+	if rmAct.Action != "remove" || rmAct.Label != "Remove" {
+		t.Fatalf("unexpected row action: %+v", rmAct)
+	}
+	if _, err := env.Manager.RunAction(ctx, pluginName, rmAct.Action, plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: user, Network: network, Values: rmAct.Values,
+	}); err != nil {
+		t.Fatalf("remove action: %v", err)
+	}
+	if got := env.Host.Setting(user, network, keyNicks); got != "carol" {
+		t.Fatalf("nicks after remove = %q, want carol", got)
+	}
+	if _, ok := stored(t, env, "bob"); ok {
+		t.Fatal("last-seen record kept after remove action")
+	}
+
+	// Error paths.
+	for _, tc := range []struct {
+		action string
+		values map[string]string
+	}{
+		{"watch", map[string]string{"nicks": ""}},
+		{"watch", map[string]string{"nicks": "bad,nick"}},
+		{"remove", map[string]string{"nick": ""}},
+		{"remove", map[string]string{"nick": "nobody"}},
+	} {
+		if _, err := env.Manager.RunAction(ctx, pluginName, tc.action, plugin.UIRequest{
+			Scope: plugin.ScopeNetwork, User: user, Network: network, Values: tc.values,
+		}); err == nil {
+			t.Errorf("RunAction(%s, %v) succeeded, want error", tc.action, tc.values)
+		}
+	}
+}

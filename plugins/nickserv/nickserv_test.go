@@ -323,3 +323,114 @@ func TestRegistered(t *testing.T) {
 		t.Fatalf("%s not registered", pluginName)
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	env, p := newEnv(t)
+	now := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	p.now = func() time.Time { return now }
+	ctx := context.Background()
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
+
+	// Non-network scope returns no panels/actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: user}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Disconnected initial panel.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Status" || len(actions) != 2 {
+		t.Fatalf("initial UI = %+v, %+v, %v", panels, actions, err)
+	}
+	if got := panels[0].Rows[0].Cells; got[0] != "—" || got[1] != "—" || got[2] != "—" || got[3] != "No" || got[4] != "Not connected" {
+		t.Fatalf("initial row = %v", got)
+	}
+
+	// Error paths while disconnected / missing password.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "identify", netReq); err == nil {
+		t.Fatal("identify without password succeeded")
+	}
+	if _, err := env.Manager.RunAction(ctx, pluginName, "regain", netReq); err == nil {
+		t.Fatal("regain while disconnected succeeded")
+	}
+
+	set(t, env, keyAccount, "aliceacct")
+	set(t, env, keyPassword, secret)
+	set(t, env, keyNick, "alice")
+	if _, err := env.Manager.RunAction(ctx, pluginName, "identify", netReq); err == nil {
+		t.Fatal("identify while disconnected succeeded")
+	}
+
+	// Connect on fallback nick.
+	set(t, env, keyGhost, "false")
+	env.Connected(user, network, "alice_")
+	env.Backend.Sent()
+
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	for _, cell := range panels[0].Rows[0].Cells {
+		if strings.Contains(cell, secret) {
+			t.Fatalf("panel leaked password: %q", cell)
+		}
+	}
+	if got := panels[0].Rows[0].Cells; got[0] != "aliceacct" || got[1] != "alice" || got[2] != "alice_" || got[3] != "In progress" || got[4] != "Identifying" {
+		t.Fatalf("identifying row = %v", got)
+	}
+
+	// Confirm identification.
+	env.Upstream(user, network, ":server 900 alice_ alice_!a@host aliceacct :You are now logged in")
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if got := panels[0].Rows[0].Cells; got[3] != "Yes" || !strings.Contains(got[4], "Identified") || !strings.Contains(got[4], "2026-12-07T14:00:00Z") {
+		t.Fatalf("identified row = %v", got)
+	}
+
+	// Regain nick without ghost sends NICK.
+	res, err := env.Manager.RunAction(ctx, pluginName, "regain", netReq)
+	if err != nil || !strings.Contains(res.Message, "alice") {
+		t.Fatalf("regain(no ghost) = %v, %v", res, err)
+	}
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up NICK alice"}) {
+		t.Fatalf("regain sent = %v", got)
+	}
+
+	// Regain nick with ghost enabled sends GHOST.
+	set(t, env, keyGhost, "true")
+	res, err = env.Manager.RunAction(ctx, pluginName, "regain", netReq)
+	if err != nil || !strings.Contains(res.Message, "GHOST") {
+		t.Fatalf("regain(ghost) = %v, %v", res, err)
+	}
+	if strings.Contains(res.Message, secret) {
+		t.Fatalf("regain message leaked password: %q", res.Message)
+	}
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG NickServ :GHOST alice " + secret}) {
+		t.Fatalf("regain ghost sent = %v", got)
+	}
+
+	// Identify now action.
+	res, err = env.Manager.RunAction(ctx, pluginName, "identify", netReq)
+	if err != nil || strings.Contains(res.Message, secret) {
+		t.Fatalf("identify action = %v, %v", res, err)
+	}
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG NickServ :IDENTIFY aliceacct " + secret}) {
+		t.Fatalf("identify sent = %v", got)
+	}
+
+	// Identification failure updates panel without leaking password.
+	env.Upstream(user, network, ns+" NOTICE alice_ :Invalid password for aliceacct.")
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI after fail: %v", err)
+	}
+	for _, cell := range panels[0].Rows[0].Cells {
+		if strings.Contains(cell, secret) {
+			t.Fatalf("panel leaked password on failure: %q", cell)
+		}
+	}
+	if got := panels[0].Rows[0].Cells; got[3] != "No" || !strings.Contains(got[4], "Failed: Invalid password") {
+		t.Fatalf("failed row = %v", got)
+	}
+}

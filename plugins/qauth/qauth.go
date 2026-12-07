@@ -69,22 +69,24 @@ const (
 )
 
 type session struct {
-	host      plugin.Host
-	nick      string
-	phase     phase
-	gen       uint64 // incremented on every phase change, to ignore stale timers
-	release   func()
-	timer     *time.Timer
-	account   string // account Q confirmed
-	lastError string
-	lastAuth  time.Time
-	hidden    bool           // +x applied
-	echoes    map[string]int // texts we sent to Q, to drop echo-message copies
+	host         plugin.Host
+	nick         string
+	phase        phase
+	gen          uint64 // incremented on every phase change, to ignore stale timers
+	release      func()
+	timer        *time.Timer
+	account      string // account Q confirmed
+	lastError    string
+	lastAuth     time.Time
+	lastResultAt time.Time
+	hidden       bool           // +x applied
+	echoes       map[string]int // texts we sent to Q, to drop echo-message copies
 }
 
 // Plugin is the qauth plugin. A single instance serves every user.
 type Plugin struct {
 	mu       sync.Mutex
+	host     plugin.Host
 	sessions map[string]*session
 
 	authTimeout time.Duration
@@ -96,9 +98,12 @@ var (
 	_ plugin.Plugin              = (*Plugin)(nil)
 	_ plugin.Describer           = (*Plugin)(nil)
 	_ plugin.SettingsProvider    = (*Plugin)(nil)
+	_ plugin.Initializer         = (*Plugin)(nil)
 	_ plugin.CommandProvider     = (*Plugin)(nil)
 	_ plugin.ConnectionHook      = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 // New returns a new qauth plugin.
@@ -113,6 +118,21 @@ func New() plugin.Plugin {
 
 // Name returns "qauth".
 func (p *Plugin) Name() string { return pluginName }
+
+// Init implements plugin.Initializer.
+func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.Lock()
+	h := p.host
+	p.mu.Unlock()
+	return h
+}
 
 // Description implements plugin.Describer.
 func (p *Plugin) Description() string {
@@ -257,6 +277,7 @@ func (p *Plugin) toQ(user, network string, s *session, text string) {
 
 func (p *Plugin) loggedInLocked(user, network string, s *session, account string) {
 	s.account = account
+	s.lastResultAt = p.now()
 	if s.host.Setting(user, network, keyHidehost) == "true" && !s.hidden && s.nick != "" {
 		msg := &irc.Message{Command: "MODE", Params: []string{s.nick, "+x"}}
 		if err := s.host.SendToUpstream(user, network, msg); err == nil {
@@ -278,6 +299,7 @@ func (p *Plugin) finishLocked(user, network string, s *session) {
 func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	p.setPhaseLocked(user, network, s, phaseFailed, 0)
 	s.lastError = reason
+	s.lastResultAt = p.now()
 	if s.release != nil {
 		s.release()
 		s.release = nil
@@ -391,6 +413,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 		// Logged in some other way (e.g. by hand): just record it.
 		s.account = m[1]
+		s.lastResultAt = p.now()
 		p.setPhaseLocked(ev.User, ev.Network, s, phaseDone, 0)
 		return plugin.Continue
 	}
@@ -521,6 +544,20 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	return nil
 }
 
+func (p *Plugin) authNow(h plugin.Host, user, network string) (string, error) {
+	if _, _, ok := credentials(h, user, network); !ok {
+		return "", fmt.Errorf("no Q account saved for %s: configure username and password first", network)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.sessions[sessionKey(user, network)]
+	if s == nil {
+		return "", fmt.Errorf("%s is not connected", network)
+	}
+	p.startLocked(user, network, s, nil)
+	return "Logging in to Q on " + network, nil
+}
+
 func (p *Plugin) cmdAuth(_ context.Context, cc *plugin.CommandContext, args []string) error {
 	network, args, err := networkArg(cc, args)
 	if err != nil {
@@ -529,17 +566,11 @@ func (p *Plugin) cmdAuth(_ context.Context, cc *plugin.CommandContext, args []st
 	if len(args) != 0 {
 		return fmt.Errorf("usage: qauth auth [-network <name>]")
 	}
-	if _, _, ok := credentials(cc.Host, cc.User, network); !ok {
-		return fmt.Errorf("no Q account saved for %s: use \"qauth set <username> <password>\"", network)
+	msg, err := p.authNow(cc.Host, cc.User, network)
+	if err != nil {
+		return err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(cc.User, network)]
-	if s == nil {
-		return fmt.Errorf("%s is not connected", network)
-	}
-	p.startLocked(cc.User, network, s, nil)
-	cc.Reply("qauth: logging in to Q on " + network)
+	cc.Reply("qauth: " + strings.ToLower(msg[:1]) + msg[1:])
 	return nil
 }
 
@@ -576,4 +607,97 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 	}
 	cc.Reply("qauth: cleared the Q account for " + network)
 	return nil
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeNetwork {
+		return nil, nil
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, nil
+	}
+	configuredAccount := h.Setting(req.User, req.Network, keyUsername)
+	method := h.Setting(req.User, req.Network, keyMethod)
+
+	p.mu.Lock()
+	s := p.sessions[sessionKey(req.User, req.Network)]
+	account := configuredAccount
+	loggedIn := "No"
+	var lastResult string
+	formatAt := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return " (" + t.UTC().Format(time.RFC3339) + ")"
+	}
+	switch {
+	case s == nil:
+		lastResult = "Not connected"
+	case s.phase == phaseChallenge || s.phase == phaseAuth:
+		loggedIn = "In progress"
+		lastResult = "Logging in" + formatAt(s.lastAuth)
+	case s.phase == phaseHide:
+		if s.account != "" {
+			account = s.account
+		}
+		loggedIn = "Yes"
+		lastResult = "Logged in, waiting for +x" + formatAt(s.lastResultAt)
+	case s.phase == phaseDone && s.account != "":
+		account = s.account
+		loggedIn = "Yes"
+		if s.hidden {
+			loggedIn = "Yes (+x)"
+			lastResult = "Logged in, host hidden" + formatAt(s.lastResultAt)
+		} else {
+			lastResult = "Logged in" + formatAt(s.lastResultAt)
+		}
+	case s.phase == phaseFailed:
+		lastResult = "Failed: " + s.lastError + formatAt(s.lastResultAt)
+	default:
+		lastResult = "Not logged in"
+	}
+	p.mu.Unlock()
+
+	if account == "" {
+		account = "—"
+	}
+
+	return []plugin.Panel{{
+		Key:     "status",
+		Title:   "Status",
+		Columns: []string{"Account", "Method", "Logged in", "Last result"},
+		Rows: []plugin.PanelRow{{
+			Cells: []string{account, method, loggedIn, lastResult},
+		}},
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{{
+		Key:   "login",
+		Label: "Log in now",
+		Help:  "Authenticate with Q on this network now.",
+		Scope: plugin.ScopeNetwork,
+	}}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	h := p.getHost()
+	if h == nil {
+		return nil, fmt.Errorf("plugin not initialized")
+	}
+	switch key {
+	case "login":
+		msg, err := p.authNow(h, req.User, req.Network)
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }

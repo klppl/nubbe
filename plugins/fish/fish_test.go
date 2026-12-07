@@ -185,3 +185,132 @@ func TestDH1080(t *testing.T) {
 	}
 	t.Fatal("initiator did not store the derived key")
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}
+
+	// User/server scopes have no panels or actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, "fish", plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("user UI = %v, %v, %v", panels, actions, err)
+	}
+	if panels, actions, err := env.Manager.PluginUI(ctx, "fish", plugin.UIRequest{Scope: plugin.ScopeServer, Admin: true}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("server UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Empty Keys panel.
+	panels, actions, err := env.Manager.PluginUI(ctx, "fish", netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if len(panels) != 1 || panels[0].Title != "Keys" || len(panels[0].Rows) != 0 {
+		t.Fatalf("empty panels = %+v", panels)
+	}
+	if len(actions) != 3 {
+		t.Fatalf("actions = %+v", actions)
+	}
+
+	// Set a CBC key and an ECB key (and a short key to verify masking never leaks full key).
+	const longSecret = "SuperSecretFishKey12345"
+	const shortSecret = "ab"
+	res, err := env.Manager.RunAction(ctx, "fish", "set-key", plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: "alice", Network: "libera",
+		Values: map[string]string{"target": "#secret", "key": longSecret},
+	})
+	if err != nil || !strings.Contains(res.Message, "CBC") {
+		t.Fatalf("set-key CBC = %v, %v", res, err)
+	}
+	if strings.Contains(res.Message, longSecret) {
+		t.Fatalf("set-key message leaked secret: %q", res.Message)
+	}
+	res, err = env.Manager.RunAction(ctx, "fish", "set-key", plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: "alice", Network: "libera",
+		Values: map[string]string{"target": "bob", "key": shortSecret, "mode": "ecb"},
+	})
+	if err != nil || !strings.Contains(res.Message, "ECB") {
+		t.Fatalf("set-key ECB = %v, %v", res, err)
+	}
+
+	// Panel lists keys masked, never containing full secrets.
+	panels, _, err = env.Manager.PluginUI(ctx, "fish", netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if len(panels[0].Rows) != 2 {
+		t.Fatalf("rows = %+v", panels[0].Rows)
+	}
+	for _, row := range panels[0].Rows {
+		for _, cell := range row.Cells {
+			if strings.Contains(cell, longSecret) || strings.Contains(cell, shortSecret) {
+				t.Fatalf("panel cell leaked secret: %q", cell)
+			}
+		}
+		if len(row.Actions) != 1 || row.Actions[0].Action != "delete-key" || row.Actions[0].Label != "Delete" {
+			t.Fatalf("unexpected row actions: %+v", row.Actions)
+		}
+	}
+	// Verify long key shows prefix + ellipsis + length, short key shows only ellipsis + length.
+	if panels[0].Rows[0].Cells[0] != "#secret" || panels[0].Rows[0].Cells[1] != "CBC" || !strings.HasPrefix(panels[0].Rows[0].Cells[2], "Su…") || !strings.Contains(panels[0].Rows[0].Cells[2], "23 bytes") {
+		t.Fatalf("row 0 = %+v", panels[0].Rows[0])
+	}
+	if panels[0].Rows[1].Cells[0] != "bob" || panels[0].Rows[1].Cells[1] != "ECB" || panels[0].Rows[1].Cells[2] != "… (2 bytes)" {
+		t.Fatalf("row 1 = %+v", panels[0].Rows[1])
+	}
+
+	// Delete via row action preset values.
+	delAct := panels[0].Rows[0].Actions[0]
+	if _, err := env.Manager.RunAction(ctx, "fish", delAct.Action, plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: "alice", Network: "libera", Values: delAct.Values,
+	}); err != nil {
+		t.Fatalf("delete-key: %v", err)
+	}
+	if _, key := lookup(env.Host, "alice", "libera", "#secret"); key != "" {
+		t.Fatal("key not deleted")
+	}
+
+	// Start DH1080 key exchange via action.
+	if _, err := env.Manager.RunAction(ctx, "fish", "key-exchange", plugin.UIRequest{
+		Scope: plugin.ScopeNetwork, User: "alice", Network: "libera",
+		Values: map[string]string{"nick": "carol"},
+	}); err != nil {
+		t.Fatalf("key-exchange: %v", err)
+	}
+	gotInit := false
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		for _, sent := range env.Backend.Sent() {
+			if sent.Upstream && sent.Msg.Command == "NOTICE" && sent.Msg.Params[0] == "carol" && strings.HasPrefix(sent.Msg.Params[1], "DH1080_INIT ") {
+				gotInit = true
+			}
+		}
+		if gotInit {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !gotInit {
+		t.Fatal("key-exchange action did not send DH1080_INIT")
+	}
+
+	// Error paths.
+	badCalls := []struct {
+		action string
+		values map[string]string
+	}{
+		{"set-key", map[string]string{"target": "", "key": "secret"}},
+		{"set-key", map[string]string{"target": "bad target", "key": "secret"}},
+		{"set-key", map[string]string{"target": "#chan", "key": ""}},
+		{"set-key", map[string]string{"target": "#chan", "key": strings.Repeat("x", 57)}},
+		{"set-key", map[string]string{"target": "#chan", "key": "secret", "mode": "gcm"}},
+		{"delete-key", map[string]string{"target": ""}},
+		{"key-exchange", map[string]string{"nick": ""}},
+		{"key-exchange", map[string]string{"nick": "#channel"}},
+	}
+	for _, tc := range badCalls {
+		if _, err := env.Manager.RunAction(ctx, "fish", tc.action, plugin.UIRequest{
+			Scope: plugin.ScopeNetwork, User: "alice", Network: "libera", Values: tc.values,
+		}); err == nil {
+			t.Errorf("RunAction(%s, %v) succeeded, want error", tc.action, tc.values)
+		}
+	}
+}

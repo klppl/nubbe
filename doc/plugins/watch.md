@@ -28,6 +28,16 @@ From BouncerServ, on a connection bound to the network (or with
 - `seen <nick>`: when and where a watched nick was last seen, e.g.
   `bob was last seen 1h30m ago (2026-12-07 14:03 UTC), talking in #go`.
 
+## Web UI
+
+On each network's plugin page (`ScopeNetwork`), `watch` exposes:
+
+- **Watched nicks** panel: lists each watched nick, when it was last seen, and
+  where/what it was last doing, with a **Remove** row action that stops watching
+  the nick and clears its last-seen record.
+- **Watch nick** action: add one or more nicks (one per line) to the watched
+  list for the network.
+
 ## Notes
 
 - Only watched nicks are tracked, and message texts are never stored: a

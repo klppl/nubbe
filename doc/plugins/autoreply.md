@@ -30,6 +30,16 @@ plugin set autoreply default-message "I'm away; I'll read your message when I'm 
 plugin set autoreply -network libera message "Away from Libera right now."
 ```
 
+## Web UI
+
+On each network's plugin page (`ScopeNetwork`), `autoreply` exposes:
+
+- **Replied this away period** panel: lists the nicks that have already received
+  an auto-reply during the current away period and the UTC time each reply was
+  sent.
+- **Reset** action: clears the replied list for the network so those senders
+  will receive an auto-reply again on their next private message.
+
 ## Behaviour and caveats
 
 - **Loop prevention**: replies are always sent as `NOTICE` (never `PRIVMSG`),

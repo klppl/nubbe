@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/klppl/nubbe/plugin"
@@ -15,9 +16,22 @@ import (
 )
 
 type fish struct {
+	mu        sync.RWMutex
 	host      plugin.Host
 	exchanges chan exchange
 }
+
+var (
+	_ plugin.Plugin              = (*fish)(nil)
+	_ plugin.Describer           = (*fish)(nil)
+	_ plugin.SettingsProvider    = (*fish)(nil)
+	_ plugin.Initializer         = (*fish)(nil)
+	_ plugin.UpstreamMessageHook = (*fish)(nil)
+	_ plugin.UpstreamSendHook    = (*fish)(nil)
+	_ plugin.CommandProvider     = (*fish)(nil)
+	_ plugin.PanelProvider       = (*fish)(nil)
+	_ plugin.ActionProvider      = (*fish)(nil)
+)
 
 func New() plugin.Plugin { return &fish{exchanges: make(chan exchange, 64)} }
 func init()              { plugin.Register(New) }
@@ -33,9 +47,18 @@ func (*fish) Settings() []plugin.Setting {
 }
 
 func (f *fish) Init(ctx context.Context, host plugin.Host) error {
+	f.mu.Lock()
 	f.host = host
+	f.mu.Unlock()
 	go f.runExchanges(ctx)
 	return nil
+}
+
+func (f *fish) getHost() plugin.Host {
+	f.mu.RLock()
+	h := f.host
+	f.mu.RUnlock()
+	return h
 }
 
 func targetKey(target string) string { return "key:" + xirc.CaseMappingRFC1459(target) }
@@ -231,22 +254,21 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 		if len(args) != 2 || !validTarget(args[0]) {
 			return fmt.Errorf("usage: fish setkey [-ecb] <target> <key>")
 		}
-		if len(args[1]) < 1 || len(args[1]) > 56 || strings.ContainsAny(args[1], "\x00\r\n") {
-			return fmt.Errorf("FiSH key must be 1 to 56 IRC-safe bytes")
-		}
-		if err := setKey(ctx, host, user, network, args[0], mode, args[1]); err != nil {
+		msg, err := f.saveKey(ctx, host, user, network, args[0], mode, args[1])
+		if err != nil {
 			return err
 		}
-		cmd.Reply("Saved FiSH " + strings.ToUpper(mode) + " key for " + args[0])
+		cmd.Reply(msg)
 	case "delkey", "showkey":
 		if len(args) != 2 || !validTarget(args[1]) {
 			return fmt.Errorf("usage: fish %s <target>", strings.ToLower(args[0]))
 		}
 		if strings.EqualFold(args[0], "delkey") {
-			if err := host.Store().Delete(ctx, user, network, targetKey(args[1])); err != nil {
-				return fmt.Errorf("could not delete FiSH key")
+			msg, err := f.deleteKey(ctx, host, user, network, args[1])
+			if err != nil {
+				return err
 			}
-			cmd.Reply("Deleted FiSH key for " + args[1])
+			cmd.Reply(msg)
 		} else {
 			mode, key := lookup(host, user, network, args[1])
 			if key == "" {
@@ -275,17 +297,170 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 		if len(args) != 2 || !validTarget(args[1]) {
 			return fmt.Errorf("usage: fish keyx <nick>")
 		}
-		if isChannel(args[1], defaultChannelTypes) {
-			return fmt.Errorf("FiSH key exchange requires a nick")
+		msg, err := f.startKeyExchange(user, network, args[1])
+		if err != nil {
+			return err
 		}
-		if !f.queue(exchange{user: user, network: network, peer: args[1], command: "start"}) {
-			return fmt.Errorf("FiSH exchange queue is full")
-		}
-		cmd.Reply("Queued FiSH key exchange with " + args[1])
+		cmd.Reply(msg)
 	default:
 		return fmt.Errorf("unknown FiSH command")
 	}
 	return nil
+}
+
+func (f *fish) saveKey(ctx context.Context, host plugin.Host, user, network, target, mode, key string) (string, error) {
+	if !validTarget(target) {
+		return "", fmt.Errorf("invalid target %q", target)
+	}
+	if mode == "" {
+		mode = "cbc"
+	}
+	if mode != "cbc" && mode != "ecb" {
+		return "", fmt.Errorf("mode must be cbc or ecb")
+	}
+	if len(key) < 1 || len(key) > 56 || strings.ContainsAny(key, "\x00\r\n") {
+		return "", fmt.Errorf("FiSH key must be 1 to 56 IRC-safe bytes")
+	}
+	if err := setKey(ctx, host, user, network, target, mode, key); err != nil {
+		return "", err
+	}
+	return "Saved FiSH " + strings.ToUpper(mode) + " key for " + target, nil
+}
+
+func (f *fish) deleteKey(ctx context.Context, host plugin.Host, user, network, target string) (string, error) {
+	if !validTarget(target) {
+		return "", fmt.Errorf("invalid target %q", target)
+	}
+	if err := host.Store().Delete(ctx, user, network, targetKey(target)); err != nil {
+		return "", fmt.Errorf("could not delete FiSH key")
+	}
+	return "Deleted FiSH key for " + target, nil
+}
+
+func (f *fish) startKeyExchange(user, network, nick string) (string, error) {
+	if !validTarget(nick) {
+		return "", fmt.Errorf("invalid nick %q", nick)
+	}
+	if isChannel(nick, defaultChannelTypes) {
+		return "", fmt.Errorf("FiSH key exchange requires a nick")
+	}
+	if !f.queue(exchange{user: user, network: network, peer: nick, command: "start"}) {
+		return "", fmt.Errorf("FiSH exchange queue is full")
+	}
+	return "Queued FiSH key exchange with " + nick, nil
+}
+
+func maskKey(key string) string {
+	unit := "bytes"
+	if len(key) == 1 {
+		unit = "byte"
+	}
+	runes := []rune(key)
+	if len(runes) <= 4 {
+		return fmt.Sprintf("… (%d %s)", len(key), unit)
+	}
+	return fmt.Sprintf("%s… (%d %s)", string(runes[:2]), len(key), unit)
+}
+
+func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeNetwork {
+		return nil, nil
+	}
+	host := f.getHost()
+	if host == nil {
+		return nil, nil
+	}
+	values := host.Store().List(req.User, req.Network, "key:")
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	rows := make([]plugin.PanelRow, 0, len(names))
+	for _, name := range names {
+		target := strings.TrimPrefix(name, "key:")
+		mode, key, _ := strings.Cut(values[name], "\t")
+		rows = append(rows, plugin.PanelRow{
+			Cells: []string{target, strings.ToUpper(mode), maskKey(key)},
+			Actions: []plugin.RowAction{{
+				Action: "delete-key",
+				Label:  "Delete",
+				Values: map[string]string{"target": target},
+			}},
+		})
+	}
+	return []plugin.Panel{{
+		Key:     "keys",
+		Title:   "Keys",
+		Columns: []string{"Target", "Mode", "Key"},
+		Rows:    rows,
+		Empty:   "No FiSH keys for this network.",
+	}}, nil
+}
+
+func (*fish) Actions() []plugin.Action {
+	return []plugin.Action{
+		{
+			Key:   "set-key",
+			Label: "Set key",
+			Help:  "Save a 1–56 byte FiSH key for a nick or channel.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "target", Label: "Target", Help: "Nick or channel name", Type: plugin.SettingText},
+				{Key: "key", Label: "Key", Help: "1–56 IRC-safe bytes (never shown back)", Type: plugin.SettingSecret},
+				{Key: "mode", Label: "Mode", Type: plugin.SettingSelect, Options: []string{"cbc", "ecb"}, Default: "cbc"},
+			},
+		},
+		{
+			Key:     "delete-key",
+			Label:   "Delete key",
+			Help:    "Delete the FiSH key for a nick or channel.",
+			Scope:   plugin.ScopeNetwork,
+			Danger:  true,
+			Confirm: "Delete this FiSH key?",
+			Fields: []plugin.Setting{
+				{Key: "target", Label: "Target", Help: "Nick or channel name", Type: plugin.SettingText},
+			},
+		},
+		{
+			Key:   "key-exchange",
+			Label: "Key exchange",
+			Help:  "Start a DH1080 key exchange (CBC) with a nick.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "nick", Label: "Nick", Type: plugin.SettingText},
+			},
+		},
+	}
+}
+
+func (f *fish) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	host := f.getHost()
+	if host == nil {
+		return nil, fmt.Errorf("plugin not initialized")
+	}
+	switch key {
+	case "set-key":
+		msg, err := f.saveKey(ctx, host, req.User, req.Network, req.Values["target"], req.Values["mode"], req.Values["key"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "delete-key":
+		msg, err := f.deleteKey(ctx, host, req.User, req.Network, req.Values["target"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "key-exchange":
+		msg, err := f.startKeyExchange(req.User, req.Network, req.Values["nick"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }
 
 func validTarget(target string) bool {

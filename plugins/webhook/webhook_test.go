@@ -599,3 +599,98 @@ func TestBoundedQueueDropsWhenFull(t *testing.T) {
 		t.Fatalf("Dropped() = %d, want 3", got)
 	}
 }
+
+func TestPanelsAndActions(t *testing.T) {
+	var statusCode atomic.Int32
+	statusCode.Store(http.StatusOK)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(statusCode.Load()))
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
+	var p *Plugin
+	factory := func() plugin.Plugin {
+		p = New().(*Plugin)
+		p.rateLimit = 1
+		p.rateWindow = time.Minute
+		p.nowFn = func() time.Time { return now }
+		return p
+	}
+	env := plugintest.New(t, factory, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+	aliceReq := plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}
+
+	// Non-user scope returns no panels or actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+		t.Fatalf("network UI = %v, %v, %v", panels, actions, err)
+	}
+
+	// Initial empty counters.
+	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, aliceReq)
+	if err != nil || len(panels) != 1 || panels[0].Title != "Delivery" || len(actions) != 1 || actions[0].Key != "test" {
+		t.Fatalf("initial UI = %+v, %+v, %v", panels, actions, err)
+	}
+	if got := panels[0].Rows[0].Cells; !slices.Equal(got, []string{"0", "0", "0", "0", "—", "—"}) {
+		t.Fatalf("initial row = %v", got)
+	}
+
+	// Test action fails without URL configured.
+	if _, err := env.Manager.RunAction(ctx, pluginName, "test", aliceReq); err == nil {
+		t.Fatal("test action without URL succeeded")
+	}
+
+	secretURL := srv.URL + "/hooks/SECRET_TOKEN_XYZ?token=SUPER_SECRET"
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", secretURL)
+
+	// Successful test notification increments Sent and never leaks URL.
+	res, err := env.Manager.RunAction(ctx, pluginName, "test", aliceReq)
+	if err != nil || !strings.Contains(res.Message, "HTTP 200") {
+		t.Fatalf("test action = %v, %v", res, err)
+	}
+	if strings.Contains(res.Message, "SECRET_TOKEN_XYZ") || strings.Contains(res.Message, "SUPER_SECRET") || strings.Contains(res.Message, srv.URL) {
+		t.Fatalf("action message leaked URL: %q", res.Message)
+	}
+
+	// Failing test notification increments Failed, records sanitized error, never leaks URL.
+	statusCode.Store(http.StatusBadGateway)
+	if _, err := env.Manager.RunAction(ctx, pluginName, "test", aliceReq); err == nil {
+		t.Fatal("test action on 502 succeeded")
+	} else if strings.Contains(err.Error(), "SECRET_TOKEN_XYZ") || strings.Contains(err.Error(), "SUPER_SECRET") || strings.Contains(err.Error(), srv.URL) {
+		t.Fatalf("error leaked URL: %q", err)
+	}
+
+	// Also test transport error (closed server) does not leak URL into panel cells.
+	srv.Close()
+	if _, err := env.Manager.RunAction(ctx, pluginName, "test", aliceReq); err == nil {
+		t.Fatal("test action on closed server succeeded")
+	}
+
+	// Record a dropped and rate-limited event for alice.
+	p.recordDropped("alice")
+	p.recordRateLimited("alice")
+
+	panels, _, err = env.Manager.PluginUI(ctx, pluginName, aliceReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	cells := panels[0].Rows[0].Cells
+	for _, cell := range cells {
+		if strings.Contains(cell, "SECRET_TOKEN_XYZ") || strings.Contains(cell, "SUPER_SECRET") || strings.Contains(cell, srv.URL) {
+			t.Fatalf("panel cell leaked webhook URL: %q", cell)
+		}
+	}
+	if cells[0] != "1" || cells[1] != "2" || cells[2] != "1" || cells[3] != "1" || cells[4] != "2026-12-07T17:00:00Z" || cells[5] == "—" {
+		t.Fatalf("delivery row = %v", cells)
+	}
+
+	// Bob's panel is isolated from alice's counters and errors.
+	bobPanels, _, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: "bob"})
+	if err != nil {
+		t.Fatalf("bob PluginUI: %v", err)
+	}
+	if got := bobPanels[0].Rows[0].Cells; !slices.Equal(got, []string{"0", "0", "0", "0", "—", "—"}) {
+		t.Fatalf("bob row = %v", got)
+	}
+}

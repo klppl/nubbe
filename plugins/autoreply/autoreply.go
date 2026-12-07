@@ -8,7 +8,9 @@
 package autoreply
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +67,11 @@ type userNet struct {
 	network string
 }
 
+type repliedEntry struct {
+	nick string
+	at   time.Time
+}
+
 // Plugin sends one-time NOTICE auto-replies to private PRIVMSGs.
 type Plugin struct {
 	// Tunables (overridable in package tests).
@@ -74,7 +81,7 @@ type Plugin struct {
 
 	mu      sync.Mutex
 	nicks   map[userNet]string
-	replied map[userNet]map[string]struct{}
+	replied map[userNet]map[string]repliedEntry
 	sentAt  map[userNet][]time.Time
 }
 
@@ -84,6 +91,8 @@ var (
 	_ plugin.SettingsProvider    = (*Plugin)(nil)
 	_ plugin.ConnectionHook      = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 // New returns a new autoreply plugin instance.
@@ -93,7 +102,7 @@ func New() plugin.Plugin {
 		rateWindow: defaultRateWindow,
 		nowFn:      time.Now,
 		nicks:      make(map[userNet]string),
-		replied:    make(map[userNet]map[string]struct{}),
+		replied:    make(map[userNet]map[string]repliedEntry),
 		sentAt:     make(map[userNet][]time.Time),
 	}
 }
@@ -164,8 +173,12 @@ func (p *Plugin) OnDownstreamConnected(_ context.Context, ev *plugin.ConnEvent) 
 	if ev == nil || ev.User == "" || ev.Network == "" {
 		return
 	}
+	p.resetReplied(ev.User, ev.Network)
+}
+
+func (p *Plugin) resetReplied(user, network string) {
 	p.mu.Lock()
-	delete(p.replied, userNet{ev.User, ev.Network})
+	delete(p.replied, userNet{user, network})
 	p.mu.Unlock()
 }
 
@@ -265,11 +278,11 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 	if seen == nil {
-		seen = make(map[string]struct{})
+		seen = make(map[string]repliedEntry)
 		p.replied[key] = seen
 	}
 	if len(seen) < maxRepliedPerNet {
-		seen[senderKey] = struct{}{}
+		seen[senderKey] = repliedEntry{nick: sender, at: now.UTC()}
 	}
 	p.sentAt[key] = append(p.sentAt[key], now)
 	p.mu.Unlock()
@@ -333,4 +346,60 @@ func isIgnoredSender(nick string) bool {
 	}
 	_, ok := ignoredSenders[strings.ToLower(nick)]
 	return ok
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeNetwork {
+		return nil, nil
+	}
+	p.mu.Lock()
+	seen := p.replied[userNet{req.User, req.Network}]
+	entries := make([]repliedEntry, 0, len(seen))
+	for _, e := range seen {
+		entries = append(entries, e)
+	}
+	p.mu.Unlock()
+
+	slices.SortFunc(entries, func(a, b repliedEntry) int {
+		if c := b.at.Compare(a.at); c != 0 {
+			return c
+		}
+		return cmp.Compare(strings.ToLower(a.nick), strings.ToLower(b.nick))
+	})
+
+	rows := make([]plugin.PanelRow, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, plugin.PanelRow{
+			Cells: []string{e.nick, e.at.UTC().Format(time.RFC3339)},
+		})
+	}
+	return []plugin.Panel{{
+		Key:     "replied",
+		Title:   "Replied this away period",
+		Columns: []string{"Nick", "Time"},
+		Rows:    rows,
+		Empty:   "No auto-replies sent in this away period.",
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{{
+		Key:   "reset",
+		Label: "Reset",
+		Help:  "Clear the list of nicks already replied to during this away period.",
+		Scope: plugin.ScopeNetwork,
+	}}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	switch key {
+	case "reset":
+		p.resetReplied(req.User, req.Network)
+		return &plugin.ActionResult{Message: "Cleared auto-reply history for " + req.Network}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }

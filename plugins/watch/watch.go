@@ -98,6 +98,8 @@ var (
 	_ plugin.Initializer         = (*Plugin)(nil)
 	_ plugin.ConnectionHook      = (*Plugin)(nil)
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 // New returns a new watch plugin.
@@ -135,6 +137,13 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Unlock()
 	go p.writer(ctx)
 	return nil
+}
+
+func (p *Plugin) getHost() plugin.Host {
+	p.mu.Lock()
+	h := p.host
+	p.mu.Unlock()
+	return h
 }
 
 func (p *Plugin) writer(ctx context.Context) {
@@ -397,37 +406,42 @@ func (p *Plugin) lookup(h plugin.Host, user, network, nick string) (record, bool
 	return rec, true
 }
 
-func (p *Plugin) describe(rec record) string {
+func (p *Plugin) describeWhen(rec record) string {
 	t := time.Unix(rec.Time, 0)
 	ago := p.now().Sub(t).Round(time.Second)
 	if ago < 0 {
 		ago = 0
 	}
-	var what string
+	return fmt.Sprintf("%s ago (%s)", formatAgo(ago), t.UTC().Format("2006-01-02 15:04 MST"))
+}
+
+func describeWhat(rec record) string {
 	switch rec.What {
 	case "message":
 		if rec.Where != "" {
-			what = "talking in " + rec.Where
-		} else {
-			what = "sending you a private message"
+			return "talking in " + rec.Where
 		}
+		return "sending you a private message"
 	case "join":
-		what = "joining " + rec.Where
+		return "joining " + rec.Where
 	case "part":
-		what = "leaving " + rec.Where
+		return "leaving " + rec.Where
 	case "kick":
-		what = "being kicked from " + rec.Where + " by " + rec.Detail
+		return "being kicked from " + rec.Where + " by " + rec.Detail
 	case "quit":
-		what = "quitting"
 		if rec.Detail != "" {
-			what += " (" + rec.Detail + ")"
+			return "quitting (" + rec.Detail + ")"
 		}
+		return "quitting"
 	case "nick":
-		what = "changing nick (" + rec.Detail + ")"
+		return "changing nick (" + rec.Detail + ")"
 	default:
-		what = rec.What
+		return rec.What
 	}
-	return fmt.Sprintf("%s ago (%s), %s", formatAgo(ago), t.UTC().Format("2006-01-02 15:04 MST"), what)
+}
+
+func (p *Plugin) describe(rec record) string {
+	return p.describeWhen(rec) + ", " + describeWhat(rec)
 }
 
 func formatAgo(d time.Duration) string {
@@ -497,6 +511,73 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 	return nil
 }
 
+func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network string, candidates []string, strict bool) ([]string, error) {
+	nicks := splitNicks(h.Setting(user, network, keyNicks))
+	have := make(map[string]bool, len(nicks))
+	for _, n := range nicks {
+		have[ircLower(n)] = true
+	}
+	var added []string
+	for _, n := range candidates {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if strings.ContainsAny(n, " ,*?!@") {
+			if strict {
+				return nil, fmt.Errorf("invalid nick %q", n)
+			}
+			continue
+		}
+		if have[ircLower(n)] {
+			continue
+		}
+		have[ircLower(n)] = true
+		nicks = append(nicks, n)
+		added = append(added, n)
+	}
+	if len(added) == 0 {
+		return nil, nil
+	}
+	if err := h.SetSetting(ctx, user, network, keyNicks, strings.Join(nicks, "\n")); err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network string, targets []string) ([]string, error) {
+	del := make(map[string]bool, len(targets))
+	for _, n := range targets {
+		if n = strings.TrimSpace(n); n != "" {
+			del[ircLower(n)] = true
+		}
+	}
+	var keep, removed []string
+	for _, n := range splitNicks(h.Setting(user, network, keyNicks)) {
+		if del[ircLower(n)] {
+			removed = append(removed, n)
+		} else {
+			keep = append(keep, n)
+		}
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if err := h.SetSetting(ctx, user, network, keyNicks, strings.Join(keep, "\n")); err != nil {
+		return nil, err
+	}
+	for _, n := range removed {
+		k := cacheKey{user, network, ircLower(n)}
+		p.mu.Lock()
+		delete(p.cache, k)
+		p.mu.Unlock()
+		if err := h.Store().Delete(ctx, user, network, seenPrefix+k.nick); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
 func (p *Plugin) cmdAdd(ctx context.Context, cc *plugin.CommandContext, args []string) error {
 	network, args, err := networkArg(cc, args)
 	if err != nil {
@@ -505,26 +586,13 @@ func (p *Plugin) cmdAdd(ctx context.Context, cc *plugin.CommandContext, args []s
 	if len(args) == 0 {
 		return fmt.Errorf("usage: watch add [-network <name>] <nick>...")
 	}
-	nicks := splitNicks(cc.Host.Setting(cc.User, network, keyNicks))
-	have := make(map[string]bool)
-	for _, n := range nicks {
-		have[ircLower(n)] = true
-	}
-	var added []string
-	for _, n := range args {
-		if strings.ContainsAny(n, " ,*?!@") || have[ircLower(n)] {
-			continue
-		}
-		have[ircLower(n)] = true
-		nicks = append(nicks, n)
-		added = append(added, n)
+	added, err := p.addNicks(ctx, cc.Host, cc.User, network, args, false)
+	if err != nil {
+		return err
 	}
 	if len(added) == 0 {
 		cc.Reply("watch: nothing to add")
 		return nil
-	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyNicks, strings.Join(nicks, "\n")); err != nil {
-		return err
 	}
 	cc.Reply("watch: now watching " + strings.Join(added, ", ") + " on " + network)
 	return nil
@@ -538,33 +606,13 @@ func (p *Plugin) cmdDel(ctx context.Context, cc *plugin.CommandContext, args []s
 	if len(args) == 0 {
 		return fmt.Errorf("usage: watch del [-network <name>] <nick>...")
 	}
-	del := make(map[string]bool)
-	for _, n := range args {
-		del[ircLower(n)] = true
-	}
-	var keep, removed []string
-	for _, n := range splitNicks(cc.Host.Setting(cc.User, network, keyNicks)) {
-		if del[ircLower(n)] {
-			removed = append(removed, n)
-		} else {
-			keep = append(keep, n)
-		}
+	removed, err := p.removeNicks(ctx, cc.Host, cc.User, network, args)
+	if err != nil {
+		return err
 	}
 	if len(removed) == 0 {
 		cc.Reply("watch: none of those nicks are watched on " + network)
 		return nil
-	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyNicks, strings.Join(keep, "\n")); err != nil {
-		return err
-	}
-	for _, n := range removed {
-		k := cacheKey{cc.User, network, ircLower(n)}
-		p.mu.Lock()
-		delete(p.cache, k)
-		p.mu.Unlock()
-		if err := cc.Host.Store().Delete(ctx, cc.User, network, seenPrefix+k.nick); err != nil {
-			return err
-		}
 	}
 	cc.Reply("watch: no longer watching " + strings.Join(removed, ", ") + " on " + network)
 	return nil
@@ -595,4 +643,103 @@ func (p *Plugin) cmdSeen(_ context.Context, cc *plugin.CommandContext, args []st
 		cc.Reply(nick + " is not watched on " + network + ": only watched nicks are tracked (\"watch add " + nick + "\")")
 	}
 	return nil
+}
+
+// Panels implements plugin.PanelProvider.
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+	if req.Scope != plugin.ScopeNetwork {
+		return nil, nil
+	}
+	h := p.getHost()
+	if h == nil {
+		return nil, nil
+	}
+	nicks := splitNicks(h.Setting(req.User, req.Network, keyNicks))
+	rows := make([]plugin.PanelRow, 0, len(nicks))
+	for _, n := range nicks {
+		lastSeen := "Never"
+		what := "—"
+		if rec, ok := p.lookup(h, req.User, req.Network, n); ok {
+			lastSeen = p.describeWhen(rec)
+			what = describeWhat(rec)
+		}
+		rows = append(rows, plugin.PanelRow{
+			Cells: []string{n, lastSeen, what},
+			Actions: []plugin.RowAction{{
+				Action: "remove",
+				Label:  "Remove",
+				Values: map[string]string{"nick": n},
+			}},
+		})
+	}
+	return []plugin.Panel{{
+		Key:     "watched",
+		Title:   "Watched nicks",
+		Columns: []string{"Nick", "Last seen", "Where / What"},
+		Rows:    rows,
+		Empty:   "Not watching any nicks on this network.",
+	}}, nil
+}
+
+// Actions implements plugin.ActionProvider.
+func (p *Plugin) Actions() []plugin.Action {
+	return []plugin.Action{
+		{
+			Key:   "watch",
+			Label: "Watch nick",
+			Help:  "Add one or more nicks to watch on this network.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "nicks", Label: "Nicks", Help: "One nick per line", Type: plugin.SettingList},
+			},
+		},
+		{
+			Key:    "remove",
+			Label:  "Remove nick",
+			Help:   "Stop watching a nick and forget its last-seen record.",
+			Scope:  plugin.ScopeNetwork,
+			Danger: true,
+			Fields: []plugin.Setting{
+				{Key: "nick", Label: "Nick", Type: plugin.SettingText},
+			},
+		},
+	}
+}
+
+// RunAction implements plugin.ActionProvider.
+func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	h := p.getHost()
+	if h == nil {
+		return nil, fmt.Errorf("plugin not initialized")
+	}
+	switch key {
+	case "watch":
+		candidates := splitNicks(req.Values["nicks"])
+		if len(candidates) == 0 {
+			return nil, fmt.Errorf("at least one nick is required")
+		}
+		added, err := p.addNicks(ctx, h, req.User, req.Network, candidates, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(added) == 0 {
+			return &plugin.ActionResult{Message: "Already watching those nicks on " + req.Network}, nil
+		}
+		return &plugin.ActionResult{Message: "Now watching " + strings.Join(added, ", ") + " on " + req.Network}, nil
+	case "remove":
+		nick := strings.TrimSpace(req.Values["nick"])
+		if nick == "" {
+			return nil, fmt.Errorf("nick is required")
+		}
+		removed, err := p.removeNicks(ctx, h, req.User, req.Network, []string{nick})
+		if err != nil {
+			return nil, err
+		}
+		if len(removed) == 0 {
+			return nil, fmt.Errorf("%s is not watched on %s", nick, req.Network)
+		}
+		return &plugin.ActionResult{Message: "No longer watching " + strings.Join(removed, ", ") + " on " + req.Network}, nil
+	default:
+		return nil, plugin.ErrUnknownAction
+	}
 }
