@@ -3,6 +3,7 @@ package nubbe
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -310,4 +311,185 @@ func handleServicePluginSet(ctx *serviceContext, params []string) error {
 
 func handleServicePluginReset(ctx *serviceContext, params []string) error {
 	return setServicePluginSetting(ctx, params, true)
+}
+
+// popBoolFlag removes "-name" from params, wherever it appears.
+func popBoolFlag(params []string, name string) (rest []string, set bool) {
+	for _, p := range params {
+		if p == "-"+name || p == "--"+name {
+			set = true
+			continue
+		}
+		rest = append(rest, p)
+	}
+	return rest, set
+}
+
+// pluginUIScope resolves the -network and -server flags of "plugin ui/run"
+// into the admin service scope: username "" is the server scope.
+func pluginUIScope(ctx *serviceContext, params []string) (rest []string, username string, net *network, err error) {
+	params, netName, netSet, err := popNetworkFlag(params)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	params, server := popBoolFlag(params, "server")
+	if server {
+		if !ctx.admin {
+			return nil, "", nil, fmt.Errorf("-server requires bouncer administrator privileges")
+		}
+		if netSet {
+			return nil, "", nil, fmt.Errorf("-server and -network cannot be combined")
+		}
+		return params, "", nil, nil
+	}
+	if ctx.user == nil {
+		return nil, "", nil, fmt.Errorf("no user: use -server")
+	}
+	net, err = pluginNetwork(ctx, netName, netSet)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return params, ctx.user.Username, net, nil
+}
+
+func pluginUIScopeText(username string, net *network) string {
+	if username == "" {
+		return "the server"
+	}
+	return scopeText(net)
+}
+
+func handleServicePluginUI(ctx *serviceContext, params []string) error {
+	params, username, net, err := pluginUIScope(ctx, params)
+	if err != nil {
+		return err
+	}
+	if len(params) != 1 {
+		return fmt.Errorf("expected exactly one argument: the plugin name")
+	}
+	name := params[0]
+	ui, err := ctx.adminService().GetPluginUI(ctx, username, networkIDOf(net), name)
+	if err != nil {
+		return pluginServiceError(err, "failed to show plugin %q", name)
+	}
+	if len(ui.Panels) == 0 && len(ui.Actions) == 0 {
+		ctx.print(fmt.Sprintf("plugin %q has no panels or actions for %s", name, pluginUIScopeText(username, net)))
+		return nil
+	}
+	for _, p := range ui.Panels {
+		title := p.Title
+		if title == "" {
+			title = p.Key
+		}
+		ctx.print(fmt.Sprintf("== %s ==", title))
+		if len(p.Rows) == 0 {
+			empty := p.Empty
+			if empty == "" {
+				empty = "(empty)"
+			}
+			ctx.print("  " + empty)
+			continue
+		}
+		ctx.print("  " + strings.Join(p.Columns, " | "))
+		for _, r := range p.Rows {
+			line := "  " + strings.ReplaceAll(strings.Join(r.Cells, " | "), "\n", " ")
+			for _, ra := range r.Actions {
+				line += " [" + formatServiceRowAction(ra) + "]"
+			}
+			ctx.print(line)
+		}
+	}
+	for _, a := range ui.Actions {
+		line := "action " + a.Key
+		if a.Label != "" && a.Label != a.Key {
+			line += " (" + a.Label + ")"
+		}
+		if a.Help != "" {
+			line += ": " + a.Help
+		}
+		if a.Danger {
+			line += " [danger]"
+		}
+		if a.Confirm != "" {
+			line += " [needs -yes: " + a.Confirm + "]"
+		}
+		ctx.print(line)
+		for _, f := range a.Fields {
+			detail := f.Type
+			if len(f.Options) > 0 {
+				detail += ": " + strings.Join(f.Options, "|")
+			}
+			if f.Default != "" && f.Type != string(plugin.SettingSecret) {
+				detail += ", default " + f.Default
+			}
+			fl := fmt.Sprintf("  %s=<%s>", f.Key, detail)
+			if f.Label != "" && f.Label != f.Key {
+				fl += " " + f.Label
+			}
+			if f.Help != "" {
+				fl += ": " + f.Help
+			}
+			ctx.print(fl)
+		}
+	}
+	return nil
+}
+
+// formatServiceRowAction formats a row action as "plugin run" arguments.
+func formatServiceRowAction(ra adminapi.PluginRowAction) string {
+	parts := []string{ra.Action}
+	keys := make([]string, 0, len(ra.Values))
+	for k := range ra.Values {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		parts = append(parts, k+"="+ra.Values[k])
+	}
+	return strings.Join(parts, " ")
+}
+
+func handleServicePluginRun(ctx *serviceContext, params []string) error {
+	params, username, net, err := pluginUIScope(ctx, params)
+	if err != nil {
+		return err
+	}
+	params, yes := popBoolFlag(params, "yes")
+	if len(params) < 2 {
+		return fmt.Errorf("expected at least two arguments: the plugin name and the action")
+	}
+	name, key := params[0], params[1]
+	values := make(map[string]string)
+	for _, arg := range params[2:] {
+		k, v, ok := strings.Cut(arg, "=")
+		if !ok || k == "" {
+			return fmt.Errorf("invalid field %q: expected key=value", arg)
+		}
+		// Repeating a key builds a list value.
+		if prev := values[k]; prev != "" && v != "" {
+			v = prev + "\n" + v
+		}
+		values[k] = v
+	}
+	svc := ctx.adminService()
+	if !yes {
+		ui, err := svc.GetPluginUI(ctx, username, networkIDOf(net), name)
+		if err != nil {
+			return pluginServiceError(err, "failed to run %s %s", name, key)
+		}
+		for _, a := range ui.Actions {
+			if a.Key == key && a.Confirm != "" {
+				return fmt.Errorf("%s (add -yes to run %s %s)", a.Confirm, name, key)
+			}
+		}
+	}
+	msg, err := svc.RunPluginAction(ctx, username, networkIDOf(net), name, key, values)
+	if err != nil {
+		return pluginServiceError(err, "failed to run %s %s", name, key)
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("ran %s %s on %s", name, key, pluginUIScopeText(username, net))
+	}
+	ctx.print(msg)
+	return nil
 }

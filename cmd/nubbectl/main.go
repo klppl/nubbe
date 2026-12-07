@@ -49,6 +49,8 @@ API subcommands:
   api plugin list <user> [-network ID]
   api plugin enable|disable|inherit <user> <plugin> [-network ID]
   api plugin set <user> <plugin> [key=value...] [-stdin KEY] [-network ID]
+  api plugin ui [<user>] <plugin> [-network ID] [-server]
+  api plugin run [<user>] <plugin> <action> [key=value...] [-stdin KEY] [-network ID] [-server]
   api logs [-n 100] [-level info]
   api server info
   api server plugins

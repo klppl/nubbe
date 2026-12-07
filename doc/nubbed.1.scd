@@ -686,6 +686,15 @@ character.
 *plugin reset* <plugin> <key> [options...]
 	Reset a plugin setting to its default.
 
+*plugin ui* <plugin> [-network <name>] [-server]
+	Show a plugin's panels (tables) and actions (with their fields) for all
+	your networks, one network, or the whole server (*-server*, admins only).
+	Row buttons are shown as the arguments of *plugin run*.
+
+*plugin run* <plugin> <action> [key=value...] [-network <name>] [-server] [-yes]
+	Run a plugin action in the same scopes. Repeating a key builds a list
+	value. Actions asking for confirmation need *-yes*.
+
 *device-certificate status*
 	Show a list of saved device certificates.
 

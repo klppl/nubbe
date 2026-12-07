@@ -66,7 +66,7 @@ func (p *pluginUITestPlugin) RunAction(ctx context.Context, key string, req *plu
 	return &plugin.ActionResult{Message: fmt.Sprintf("%s/%s/%s text=%s n=%s", req.Scope, req.User, req.Network, req.Values["text"], req.Values["n"])}, nil
 }
 
-func startPluginUITestServer(t *testing.T) (adminapi.Service, int64) {
+func startPluginUITestServer(t *testing.T) (*Server, adminapi.Service, int64) {
 	t.Helper()
 	db := createTempSqliteDB(t)
 	srv := NewServer(db)
@@ -89,11 +89,11 @@ func startPluginUITestServer(t *testing.T) (adminapi.Service, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return svc, n.ID
+	return srv, svc, n.ID
 }
 
 func TestAdminServicePluginUI(t *testing.T) {
-	svc, netID := startPluginUITestServer(t)
+	_, svc, netID := startPluginUITestServer(t)
 	ctx := context.Background()
 
 	for _, tc := range []struct {
@@ -203,5 +203,67 @@ func TestAdminServicePluginUINoPlugins(t *testing.T) {
 	_, err := srv.AdminService().GetPluginUI(context.Background(), "", 0, "x")
 	if !errors.Is(err, adminapi.ErrInvalid) {
 		t.Errorf("err = %v, want invalid", err)
+	}
+}
+
+func TestService_pluginUI(t *testing.T) {
+	srv, svc, _ := startPluginUITestServer(t)
+	u := srv.getUser(testUsername)
+	if _, err := svc.CreateUser(context.Background(), "boss", adminapi.UserParams{Password: ptr(testPassword), Admin: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	boss := srv.getUser("boss")
+	run := func(u *user, line string) string {
+		t.Helper()
+		out, err := runServiceAs(t, srv, u, line)
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		return strings.Join(out, "\n")
+	}
+
+	out := run(u, "plugin ui "+pluginUITestName)
+	for _, want := range []string{"== Scope ==", "scope | user | network | admin", "user | " + testUsername + " |  | false [echo text=row]", "action echo (Echo)", "text=<text> Text", "n=<number>", "secret=<secret>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("plugin ui missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "hidden-default") {
+		t.Error("secret default leaked")
+	}
+	if out := run(u, "plugin ui "+pluginUITestName+" -network net"); !strings.Contains(out, "network | "+testUsername+" | net") {
+		t.Errorf("plugin ui -network:\n%s", out)
+	}
+	if out := run(u, "plugin run "+pluginUITestName+" echo text=a n=3 -network net"); out != "network/"+testUsername+"/net text=a n=3" {
+		t.Errorf("plugin run = %q", out)
+	}
+
+	// Server scope: administrators only, confirmation with -yes.
+	if out := run(boss, "plugin ui "+pluginUITestName+" -server"); !strings.Contains(out, "server |  |  | true") || !strings.Contains(out, "[danger] [needs -yes: Sure?]") {
+		t.Errorf("plugin ui -server:\n%s", out)
+	}
+	if _, err := runServiceAs(t, srv, boss, "plugin run "+pluginUITestName+" echo -server"); err == nil || !strings.Contains(err.Error(), "Sure?") {
+		t.Errorf("run without -yes: %v", err)
+	}
+	if out := run(boss, "plugin run "+pluginUITestName+" echo text=x -server -yes"); out != "server// text=x n=" {
+		t.Errorf("plugin run -server = %q", out)
+	}
+
+	for _, line := range []string{
+		"plugin ui",
+		"plugin ui nope",
+		"plugin ui " + pluginUITestName + " -server",
+		"plugin ui " + pluginUITestName + " -network nope",
+		"plugin run " + pluginUITestName,
+		"plugin run " + pluginUITestName + " nope",
+		"plugin run " + pluginUITestName + " echo n=many",
+		"plugin run " + pluginUITestName + " echo bogus",
+		"plugin run " + pluginUITestName + " echo zzz=1",
+		"plugin run " + pluginUITestName + " echo text=a text=b", // not a list
+		"plugin run " + pluginUITestName + " echo -server -yes",
+	} {
+		if _, err := runServiceAs(t, srv, u, line); err == nil {
+			t.Errorf("%q: expected an error", line)
+		}
 	}
 }

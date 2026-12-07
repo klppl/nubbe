@@ -12,7 +12,7 @@ import (
 	"github.com/klppl/nubbe/adminapi/httpapi"
 )
 
-const pluginUsage = "usage: nubbectl api plugin <list|enable|disable|inherit|set> <user> [plugin] [key=value...] [-network ID] [-stdin KEY]"
+const pluginUsage = "usage: nubbectl api plugin <list|enable|disable|inherit|set|ui|run> [user] [plugin] [action] [key=value...] [-network ID] [-server] [-stdin KEY]"
 
 // runAPIPlugin implements "nubbectl api plugin ...": per-user plugin
 // enablement and settings.
@@ -27,6 +27,9 @@ func runAPIPlugin(ctx context.Context, opts *apiOptions, args []string) error {
 		return errors.New(pluginUsage)
 	}
 	action := rest[0]
+	if action == "ui" || action == "run" {
+		return runAPIPluginUI(ctx, opts, action, rest[1:])
+	}
 
 	fs := newSubFlagSet("nubbectl api plugin "+action, opts.stderr)
 	opts.addCommonFlags(fs)
@@ -44,7 +47,7 @@ func runAPIPlugin(ctx context.Context, opts *apiOptions, args []string) error {
 		fs.StringVar(&stdinKey, "stdin", "", "read the value of this setting from stdin (for secrets)")
 		usage, minArgs, maxArgs = "<user> <plugin> [key=value...] [-stdin KEY] [-network ID]", 2, -1
 	default:
-		return fmt.Errorf("unknown plugin subcommand %q (expected list, enable, disable, inherit or set)", action)
+		return fmt.Errorf("unknown plugin subcommand %q (expected list, enable, disable, inherit, set, ui or run)", action)
 	}
 	pos, err := parseMixedArgs(fs, rest[1:])
 	if err != nil {

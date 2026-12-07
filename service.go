@@ -390,6 +390,16 @@ func init() {
 					desc:   "reset a plugin setting to its default",
 					handle: handleServicePluginReset,
 				},
+				"ui": {
+					usage:  "<plugin> [-network name] [-server]",
+					desc:   "show a plugin's panels and actions for all your networks, one network, or the whole server (admins, -server)",
+					handle: handleServicePluginUI,
+				},
+				"run": {
+					usage:  "<plugin> <action> [key=value...] [-network name] [-server] [-yes]",
+					desc:   "run a plugin action (see plugin ui); actions asking for confirmation need -yes",
+					handle: handleServicePluginRun,
+				},
 			},
 		},
 		"device-certificate": {
