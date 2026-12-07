@@ -1,0 +1,445 @@
+package engine
+
+import (
+	"bufio"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/klppl/nubbe/internal/engineproto"
+	"github.com/klppl/nubbe/xirc"
+	"gopkg.in/irc.v4"
+)
+
+type frame struct {
+	raw    string
+	replay string
+	at     time.Time
+}
+
+func (f frame) wire() string {
+	if f.replay != "" {
+		return f.replay
+	}
+	return f.raw
+}
+
+type stream struct {
+	conn          net.Conn
+	wake          chan struct{}
+	done          chan struct{}
+	stopping      bool
+	gapUntilReply bool
+	ending        bool
+	queue         []frame
+	bytes         int
+}
+
+type session struct {
+	engine                *Engine
+	id, addr, fingerprint string
+	upstream              net.Conn
+	connectedAt           time.Time
+	done                  chan struct{}
+	writeMu               sync.Mutex
+
+	// mu protects the attachment, state and queues. Socket I/O runs outside it.
+	mu          sync.Mutex
+	attached    *stream
+	closing     bool
+	dead        bool
+	state       tracker
+	snapshot    tracker
+	detachedAt  time.Time
+	buffer      []frame
+	bufferBytes int
+	gap         bool
+}
+
+func (s *session) info() (engineproto.SessionInfo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info := engineproto.SessionInfo{
+		Session:     s.id,
+		Addr:        s.addr,
+		Nick:        s.state.Nick,
+		Attached:    s.attached != nil,
+		ConnectedAt: s.connectedAt,
+		Channels:    len(s.state.Channels),
+		Buffered:    len(s.buffer),
+		Gap:         s.gap,
+	}
+	if !s.detachedAt.IsZero() {
+		at := s.detachedAt
+		info.DetachedAt = &at
+	}
+	return info, !s.dead && !s.closing
+}
+
+func (s *session) expired(cutoff time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.dead && !s.closing && s.attached == nil && !s.detachedAt.IsZero() && !s.detachedAt.After(cutoff)
+}
+
+func (s *session) attach(conn net.Conn) *stream {
+	s.mu.Lock()
+	if old := s.attached; old != nil {
+		old.stop()
+		s.mu.Unlock()
+		<-old.done
+		s.mu.Lock()
+	}
+	defer s.mu.Unlock()
+	if s.dead || s.closing {
+		return nil
+	}
+
+	st := &stream{
+		conn:          conn,
+		wake:          make(chan struct{}, 1),
+		done:          make(chan struct{}),
+		queue:         s.buffer,
+		bytes:         s.bufferBytes,
+		gapUntilReply: s.gap,
+	}
+	reply := &engineproto.Reply{
+		OK:         true,
+		LocalAddr:  s.upstream.LocalAddr().String(),
+		RemoteAddr: s.upstream.RemoteAddr().String(),
+	}
+	if !s.detachedAt.IsZero() {
+		if !s.gap {
+			// Start at the snapshot and advance as replay reaches the stream.
+			// A second detach during replay can then save the unsent tail.
+			s.state = s.snapshot
+		}
+		state := s.state.clone().SessionState
+		state.DetachedAt = s.detachedAt
+		state.Buffered = len(st.queue)
+		state.Gap = s.gap
+		reply.Resumed = true
+		reply.State = &state
+	}
+	s.snapshot = tracker{}
+	s.buffer = nil
+	s.bufferBytes = 0
+	s.gap = false
+	s.detachedAt = time.Time{}
+	s.attached = st
+	s.engine.options.Logger.Debug("engine stream attached", "session", s.id, "resumed", reply.Resumed)
+	go s.writeClient(st, reply)
+	return st
+}
+
+// stop is called with the session lock held. Closing the socket interrupts
+// even a blocked writer so it can recover the undelivered queue.
+func (st *stream) stop() {
+	st.stopping = true
+	st.conn.Close()
+	st.signal()
+}
+
+func (st *stream) signal() {
+	select {
+	case st.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *session) readClient(st *stream, r *bufio.Reader) {
+	defer func() {
+		s.mu.Lock()
+		st.stop()
+		s.mu.Unlock()
+		<-st.done
+	}()
+	for {
+		line, err := readLine(r)
+		if err != nil {
+			return
+		}
+		s.writeMu.Lock()
+		s.mu.Lock()
+		active := s.attached == st && !st.stopping && !s.closing && !s.dead
+		s.mu.Unlock()
+		if active {
+			err = s.writeUpstream(line, time.Now().Add(closeTimeout))
+		}
+		s.writeMu.Unlock()
+		if err != nil {
+			s.abortUpstream()
+		}
+		if !active || err != nil {
+			return
+		}
+	}
+}
+
+func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
+	defer close(st.done)
+	defer func() {
+		s.mu.Lock()
+		st.stop()
+		var pongs []string
+		if s.attached == st {
+			s.attached = nil
+			if !s.closing && !s.dead {
+				pongs = s.detach(st.queue, st.gapUntilReply)
+			}
+		}
+		s.mu.Unlock()
+		s.sendPongs(pongs)
+	}()
+
+	st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
+	if err := engineproto.WriteReply(st.conn, reply); err != nil {
+		return
+	}
+	s.mu.Lock()
+	st.gapUntilReply = false
+	s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		if st.stopping {
+			s.mu.Unlock()
+			return
+		}
+		if len(st.queue) == 0 {
+			st.queue = nil
+			ending := st.ending
+			s.mu.Unlock()
+			if ending {
+				return
+			}
+			<-st.wake
+			continue
+		}
+		f := st.queue[0]
+		s.mu.Unlock()
+
+		st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
+		if _, err := io.WriteString(st.conn, f.wire()); err != nil {
+			return
+		}
+		s.mu.Lock()
+		if s.attached == st {
+			s.state.track(rawMessage(f.raw), parseMessage(f.raw))
+			st.bytes -= len(f.wire())
+			st.queue[0] = frame{}
+			st.queue = st.queue[1:]
+		}
+		s.mu.Unlock()
+	}
+}
+
+// detach snapshots the state at the last successful stream write. An
+// undelivered line can be replayed, since the wire has no acknowledgement
+// beyond a successful write to the Unix socket.
+func (s *session) detach(pending []frame, overflow bool) []string {
+	s.detachedAt = s.engine.options.Now()
+	s.gap = overflow
+	s.engine.options.Logger.Debug("engine stream detached", "session", s.id)
+	if !overflow {
+		s.snapshot = s.state.clone()
+	}
+	var pongs []string
+	for _, f := range pending {
+		if pong := s.bufferFrame(f); pong != "" {
+			pongs = append(pongs, pong)
+		}
+	}
+	return pongs
+}
+
+func (s *session) bufferFrame(f frame) string {
+	msg := parseMessage(f.raw)
+	if msg != nil && msg.Command == "PING" {
+		pong := irc.Message{Command: "PONG", Params: msg.Params}
+		return pong.String() + "\r\n"
+	}
+	s.state.track(rawMessage(f.raw), msg)
+	if s.gap {
+		return ""
+	}
+	if f.replay == "" {
+		f.replay = withTimeTag(f, msg)
+	}
+	opts := s.engine.options
+	if len(s.buffer) >= opts.BufferLines || s.bufferBytes+len(f.replay) > opts.BufferBytes {
+		s.buffer = nil
+		s.bufferBytes = 0
+		s.snapshot = tracker{}
+		s.gap = true
+		return ""
+	}
+	s.buffer = append(s.buffer, f)
+	s.bufferBytes += len(f.replay)
+	return ""
+}
+
+func withTimeTag(f frame, msg *irc.Message) string {
+	if msg != nil {
+		if _, ok := msg.Tags["time"]; ok {
+			return f.raw
+		}
+	}
+	tag := "@time=" + f.at.UTC().Format(xirc.ServerTimeLayout)
+	if tags, ok := strings.CutPrefix(f.raw, "@"); ok {
+		return tag + ";" + tags
+	}
+	return tag + " " + f.raw
+}
+
+func (s *session) readServer() {
+	defer close(s.done)
+	r := bufio.NewReader(s.upstream)
+	for {
+		line, err := readLine(r)
+		if err != nil {
+			s.abortUpstream()
+			s.mu.Lock()
+			s.dead = true
+			st := s.attached
+			if st != nil {
+				st.ending = true
+				st.signal()
+			}
+			s.mu.Unlock()
+			s.engine.forget(s)
+			s.engine.options.Logger.Info("IRC upstream closed", "session", s.id, "addr", s.addr, "error", err)
+			if st != nil {
+				// Give queued final lines a chance to reach nubbed while
+				// ensuring a stalled stream still gets closed promptly.
+				timer := time.AfterFunc(time.Second, func() { st.conn.Close() })
+				<-st.done
+				timer.Stop()
+			}
+			return
+		}
+		s.receive(frame{raw: line, at: s.engine.options.Now()})
+	}
+}
+
+func (s *session) receive(f frame) {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return
+	}
+	var pongs []string
+	if st := s.attached; st != nil {
+		// Bound the live queue independently of small detach-buffer settings.
+		// If the consumer falls this far behind, detach with a gap.
+		if len(st.queue) >= max(DefaultBufferLines, s.engine.options.BufferLines) ||
+			st.bytes+len(f.raw) > max(DefaultBufferBytes, s.engine.options.BufferBytes) {
+			st.stop()
+			s.attached = nil
+			pongs = s.detach(st.queue, true)
+			if pong := s.bufferFrame(f); pong != "" {
+				pongs = append(pongs, pong)
+			}
+		} else {
+			st.queue = append(st.queue, f)
+			st.bytes += len(f.raw)
+			st.signal()
+		}
+	} else if pong := s.bufferFrame(f); pong != "" {
+		pongs = append(pongs, pong)
+	}
+	s.mu.Unlock()
+	s.sendPongs(pongs)
+}
+
+func (s *session) sendPongs(pongs []string) {
+	if len(pongs) == 0 {
+		return
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	closing := s.closing || s.dead
+	s.mu.Unlock()
+	if closing {
+		return
+	}
+	deadline := time.Now().Add(closeTimeout)
+	for _, pong := range pongs {
+		if err := s.writeUpstream(pong, deadline); err != nil {
+			s.abortUpstream()
+			return
+		}
+	}
+}
+
+func (s *session) writeUpstream(line string, deadline time.Time) error {
+	if err := s.upstream.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	_, err := io.WriteString(s.upstream, line)
+	return err
+}
+
+func (s *session) abortUpstream() {
+	conn := s.upstream
+	if secure, ok := conn.(*tls.Conn); ok {
+		conn = secure.NetConn()
+	}
+	conn.Close()
+}
+
+func (s *session) quit(message string, deadline time.Time) {
+	s.mu.Lock()
+	if s.dead {
+		s.mu.Unlock()
+		return
+	}
+	first := !s.closing
+	s.closing = true
+	if s.attached != nil {
+		s.attached.stop()
+	}
+	s.mu.Unlock()
+
+	timer := time.AfterFunc(time.Until(deadline), s.abortUpstream)
+	defer timer.Stop()
+	if first {
+		s.writeMu.Lock()
+		err := s.writeUpstream("QUIT :"+message+"\r\n", deadline)
+		s.writeMu.Unlock()
+		if err != nil {
+			s.abortUpstream()
+		}
+	}
+	<-s.done
+}
+
+func rawMessage(line string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+}
+
+func parseMessage(line string) *irc.Message {
+	msg, _ := irc.ParseMessage(rawMessage(line))
+	return msg
+}
+
+func readLine(r *bufio.Reader) (string, error) {
+	var line strings.Builder
+	for {
+		part, err := r.ReadSlice('\n')
+		if line.Len()+len(part) > engineproto.MaxLineLength {
+			return "", errors.New("IRC line too long")
+		}
+		if line.Len() == 0 && err == nil {
+			return string(part), nil
+		}
+		line.Write(part)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line.String(), err
+		}
+	}
+}

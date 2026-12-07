@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/klppl/nubbe/internal/engine"
+)
+
+var Version = "dev"
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("nubbe-engine", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	listen := flag.String("listen", "/run/nubbe-engine/engine.sock", "Unix socket path")
+	debug := flag.Bool("debug", false, "log debug messages")
+	version := flag.Bool("version", false, "print version and exit")
+	var options engine.Options
+	flag.IntVar(&options.BufferLines, "buffer-lines", engine.DefaultBufferLines, "maximum buffered lines per detached session")
+	flag.IntVar(&options.BufferBytes, "buffer-bytes", engine.DefaultBufferBytes, "maximum buffered bytes per detached session")
+	flag.DurationVar(&options.MaxDetach, "max-detach", engine.DefaultMaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
+	flag.Parse()
+	if *version {
+		fmt.Println(Version)
+		return nil
+	}
+	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 {
+		return errors.New("buffer limits and maximum detach duration must be non-negative")
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	options.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	listener, err := engine.Listen(*listen)
+	if err != nil {
+		return err
+	}
+	options.Logger.Info("engine listening", "socket", *listen)
+	return engine.New(options).Serve(ctx, listener)
+}
