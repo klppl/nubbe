@@ -59,6 +59,13 @@ type Database interface {
 	StoreDebugTarget(ctx context.Context, userID int64, network string) error
 	DeleteDebugTarget(ctx context.Context, userID int64, network string) error
 
+	ListServerPlugins(context.Context) ([]ServerPlugin, error)
+	StoreServerPlugin(context.Context, ServerPlugin) error
+	DeleteServerPlugin(context.Context, string) error
+	ListServerSettings(context.Context) (map[string]string, error)
+	StoreServerSetting(context.Context, string, string) error
+	DeleteServerSetting(context.Context, string) error
+
 	ListPluginData(ctx context.Context, userID int64) ([]PluginData, error)
 	StorePluginData(ctx context.Context, userID int64, d *PluginData) error
 	DeletePluginData(ctx context.Context, userID int64, d *PluginData) error

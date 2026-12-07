@@ -543,7 +543,7 @@ func (dc *downstreamConn) sendMessage(ctx context.Context, msg *irc.Message) {
 //
 // This can only called from the user goroutine.
 func (dc *downstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
-	if dc.registered && dc.user != nil && dc.srv.plugins != nil {
+	if dc.registered && dc.user != nil && dc.srv.pluginManager() != nil {
 		if msg = dc.srv.dispatchDownstreamSend(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
 			return
 		}
@@ -1999,7 +1999,7 @@ func (dc *downstreamConn) runUntilRegistered() error {
 }
 
 func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.Message) error {
-	if dc.user != nil && dc.srv.plugins != nil {
+	if dc.user != nil && dc.srv.pluginManager() != nil {
 		if msg = dc.srv.dispatchDownstreamMessage(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
 			return nil
 		}

@@ -228,6 +228,12 @@ func (p *Plugin) Settings() []plugin.Setting {
 }
 
 // Configure parses server-wide options from the plugin config block.
+func (*Plugin) ServerSettings() []plugin.Setting {
+	return []plugin.Setting{
+		{Key: "allow-private-targets", Label: "Allow private targets", Type: plugin.SettingBool, Default: "false", Help: ""},
+	}
+}
+
 func (p *Plugin) Configure(cfg map[string][]string) error {
 	p.allowPrivate = false
 	for key, vals := range cfg {

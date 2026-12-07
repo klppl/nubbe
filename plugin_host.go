@@ -70,13 +70,8 @@ func (h *serverPluginHost) Logger() *slog.Logger {
 // SetPlugins attaches a plugin manager to the server. It must be called before
 // Start.
 func (s *Server) SetPlugins(m *plugin.Manager) {
-	s.plugins = m
-	if m != nil {
-		s.pluginHost = &serverPluginHost{srv: s}
-		m.SetBackend(s.pluginHost)
-	} else {
-		s.pluginHost = nil
-	}
+	m.SetBackend(&serverPluginHost{srv: s})
+	s.plugins.Store(m)
 }
 
 func (dc *downstreamConn) networkName() string {
@@ -139,7 +134,7 @@ func (uc *upstreamConn) pluginMessageEvent(msg *irc.Message) plugin.MessageEvent
 
 func (uc *upstreamConn) dispatchUpstreamMessage(ctx context.Context, msg *irc.Message) *irc.Message {
 	ev := uc.pluginMessageEvent(msg)
-	if uc.srv.plugins.UpstreamMessage(ctx, &ev) == plugin.Drop {
+	if uc.srv.pluginManager().UpstreamMessage(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg
@@ -147,7 +142,7 @@ func (uc *upstreamConn) dispatchUpstreamMessage(ctx context.Context, msg *irc.Me
 
 func (uc *upstreamConn) dispatchUpstreamSend(ctx context.Context, msg *irc.Message) *irc.Message {
 	ev := uc.pluginMessageEvent(msg)
-	if uc.srv.plugins.UpstreamSend(ctx, &ev) == plugin.Drop {
+	if uc.srv.pluginManager().UpstreamSend(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg
@@ -159,7 +154,7 @@ func (s *Server) dispatchDownstreamSend(ctx context.Context, username, networkNa
 		Network: networkName,
 		Msg:     msg,
 	}
-	if s.plugins.DownstreamSend(ctx, &ev) == plugin.Drop {
+	if s.pluginManager().DownstreamSend(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg
@@ -171,7 +166,7 @@ func (s *Server) dispatchDownstreamMessage(ctx context.Context, username, networ
 		Network: networkName,
 		Msg:     msg,
 	}
-	if s.plugins.DownstreamMessage(ctx, &ev) == plugin.Drop {
+	if s.pluginManager().DownstreamMessage(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg
@@ -186,7 +181,7 @@ func (s *Server) dispatchUpstreamConnected(ctx context.Context, username, networ
 	if holdJoins != nil {
 		ev.SetJoinHolder(holdJoins)
 	}
-	s.plugins.UpstreamConnected(ctx, ev)
+	s.pluginManager().UpstreamConnected(ctx, ev)
 }
 
 func (dc *downstreamConn) remoteIP() string {
@@ -206,18 +201,18 @@ func remoteIPString(addr net.Addr) string {
 // dispatchConnectionAttempt runs AuthHook plugins for a new client
 // connection. It returns false if the connection must be closed.
 func (s *Server) dispatchConnectionAttempt(ctx context.Context, addr net.Addr) bool {
-	if s.plugins == nil {
+	if s.pluginManager() == nil {
 		return true
 	}
-	return s.plugins.ConnectionAttempt(ctx, &plugin.AuthEvent{RemoteIP: remoteIPString(addr)}) != plugin.Drop
+	return s.pluginManager().ConnectionAttempt(ctx, &plugin.AuthEvent{RemoteIP: remoteIPString(addr)}) != plugin.Drop
 }
 
 // dispatchAuthResult reports a client login attempt to AuthHook plugins.
 func (s *Server) dispatchAuthResult(ctx context.Context, addr net.Addr, username, mechanism string, err error) {
-	if s.plugins == nil {
+	if s.pluginManager() == nil {
 		return
 	}
-	s.plugins.AuthResult(ctx, &plugin.AuthEvent{
+	s.pluginManager().AuthResult(ctx, &plugin.AuthEvent{
 		RemoteIP:  remoteIPString(addr),
 		Username:  username,
 		Mechanism: mechanism,
@@ -226,7 +221,7 @@ func (s *Server) dispatchAuthResult(ctx context.Context, addr net.Addr, username
 }
 
 func (s *Server) dispatchUpstreamDisconnected(ctx context.Context, username, networkName, nick string, err error) {
-	s.plugins.UpstreamDisconnected(ctx, &plugin.ConnEvent{
+	s.pluginManager().UpstreamDisconnected(ctx, &plugin.ConnEvent{
 		User:    username,
 		Network: networkName,
 		Nick:    nick,
@@ -235,7 +230,7 @@ func (s *Server) dispatchUpstreamDisconnected(ctx context.Context, username, net
 }
 
 func (s *Server) dispatchDownstreamConnected(ctx context.Context, username, networkName, remoteIP string) {
-	s.plugins.DownstreamConnected(ctx, &plugin.ConnEvent{
+	s.pluginManager().DownstreamConnected(ctx, &plugin.ConnEvent{
 		User:     username,
 		Network:  networkName,
 		RemoteIP: remoteIP,
@@ -243,7 +238,7 @@ func (s *Server) dispatchDownstreamConnected(ctx context.Context, username, netw
 }
 
 func (s *Server) dispatchDownstreamDisconnected(ctx context.Context, username, networkName, remoteIP string) {
-	s.plugins.DownstreamDisconnected(ctx, &plugin.ConnEvent{
+	s.pluginManager().DownstreamDisconnected(ctx, &plugin.ConnEvent{
 		User:     username,
 		Network:  networkName,
 		RemoteIP: remoteIP,
@@ -253,7 +248,7 @@ func (s *Server) dispatchDownstreamDisconnected(ctx context.Context, username, n
 func (s *Server) matchPluginCommand(words []string) (plugin.Command, []string, bool) {
 	var best plugin.Command
 	bestLen := 0
-	for _, cmd := range s.plugins.Commands() {
+	for _, cmd := range s.pluginManager().Commands() {
 		cmdWords := strings.Fields(cmd.Name)
 		if len(cmdWords) == 0 || len(cmdWords) > len(words) || len(cmdWords) <= bestLen {
 			continue
@@ -304,7 +299,7 @@ func (s *Server) handlePluginServiceCommand(ctx *serviceContext, words []string)
 }
 
 func (s *Server) appendPluginCommandHelp(admin bool, l *[]string) {
-	for _, cmd := range s.plugins.Commands() {
+	for _, cmd := range s.pluginManager().Commands() {
 		if cmd.Admin && !admin {
 			continue
 		}
@@ -334,5 +329,5 @@ func (s *Server) handlePluginServiceHelp(ctx *serviceContext, params []string) b
 // pluginManager returns the current plugin manager, or nil. Use it instead
 // of reading s.plugins directly: the manager may be replaced at runtime.
 func (s *Server) pluginManager() *plugin.Manager {
-	return s.plugins
+	return s.plugins.Load()
 }

@@ -672,7 +672,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		msg.Tags["time"] = uc.user.FormatServerTime(t)
 	}
 
-	if uc.registered && uc.srv.plugins != nil {
+	if uc.registered && uc.srv.pluginManager() != nil {
 		if msg = uc.dispatchUpstreamMessage(ctx, msg); msg == nil {
 			return nil
 		}
@@ -2204,7 +2204,7 @@ func (uc *upstreamConn) readMessages(ch chan<- event) error {
 }
 
 func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
-	if uc.registered && uc.srv.plugins != nil {
+	if uc.registered && uc.srv.pluginManager() != nil {
 		if msg = uc.dispatchUpstreamSend(ctx, msg); msg == nil {
 			return
 		}

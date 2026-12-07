@@ -54,6 +54,8 @@ API subcommands:
   api logs [-n 100] [-level info]
   api server info
   api server plugins
+  api server plugin list|load|unload|config
+  api server settings show|set|reset
   api server traffic [-user <name>]
   api server broadcast <message...>
 `

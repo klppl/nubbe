@@ -174,3 +174,13 @@ CREATE TRIGGER MessageFTSUpdate AFTER UPDATE ON Message BEGIN
 	INSERT INTO MessageFTS(MessageFTS, rowid, text) VALUES ('delete', old.id, old.text);
 	INSERT INTO MessageFTS(rowid, text) VALUES (new.id, new.text);
 END;
+
+CREATE TABLE server_plugin (
+	name TEXT PRIMARY KEY NOT NULL,
+	config TEXT NOT NULL,
+	position INTEGER NOT NULL
+);
+CREATE TABLE server_setting (
+	key TEXT PRIMARY KEY NOT NULL,
+	value TEXT NOT NULL
+);

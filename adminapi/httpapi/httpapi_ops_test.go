@@ -126,7 +126,7 @@ func TestOpsHTTPMethodsAndErrors(t *testing.T) {
 		want   int
 	}{
 		{http.MethodPost, "/v1/server/info", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/v1/server/plugins", http.StatusMethodNotAllowed},
+		{http.MethodPatch, "/v1/server/plugins", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/v1/server/traffic", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/v1/server/broadcast", http.StatusMethodNotAllowed},
 	} {

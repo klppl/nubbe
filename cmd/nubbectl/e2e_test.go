@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/adminapi/httpapi"
 )
 
@@ -189,6 +190,40 @@ func TestEndToEndNubbedAndNubbectl(t *testing.T) {
 	}
 	if len(users) != 0 {
 		t.Fatalf("expected 0 users after delete, got %d", len(users))
+	}
+
+	// Load an admin-managed module, then exercise file precedence on SIGHUP.
+	runCtl("", "api", "server", "plugin", "load", "highlight")
+	runCtl("", "api", "server", "settings", "set", "title", "Administrative title")
+	reloaded := cfgContent + "title \"Reloaded file title\"\nplugin highlight {\nkeyword \"reloaded keyword\"\n}\n"
+	if err := os.WriteFile(cfgPath, []byte(reloaded), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	client := httpapi.NewClient(sockPath)
+	defer client.CloseIdleConnections()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		catalog, err := client.ListServerPlugins(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(catalog) > 0 && catalog[0].Name == "highlight" && catalog[0].Source == adminapi.PluginSourceConfig {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("configuration did not reload: %+v\n%s", catalog, daemonLogs.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if out := runCtl("", "api", "server", "info"); !strings.Contains(out, "Administrative title") {
+		t.Fatalf("override lost after SIGHUP: %s", out)
+	}
+	runCtl("", "api", "server", "settings", "reset", "title")
+	if out := runCtl("", "api", "server", "info"); !strings.Contains(out, "Reloaded file title") {
+		t.Fatalf("reset did not recover file title: %s", out)
 	}
 
 	// 9. Graceful shutdown removes socket.

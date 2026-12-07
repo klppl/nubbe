@@ -1,52 +1,101 @@
 {{define "content"}}
 {{template "server_nav" .}}
 
-<div class="table-wrap">
-	<table>
-		<thead>
-			<tr>
-				<th>Plugin</th>
-				<th>Status</th>
-				<th>Hooks</th>
-				<th>BouncerServ commands</th>
-			</tr>
-		</thead>
-		<tbody>
-			{{range .Plugins}}
-			<tr>
-				<td><strong>{{.Name}}</strong></td>
-				<td>
-					{{if .Disabled}}
-					<span class="badge badge-disconnected">disabled</span>
-					{{else}}
-					<span class="badge badge-connected">enabled</span>
-					{{end}}
-				</td>
-				<td>
-					{{if .Hooks}}
-					<div class="tag-list">
-						{{range .Hooks}}<span class="badge badge-info mono">{{.}}</span>{{end}}
-					</div>
-					{{else}}
-					<span class="muted">—</span>
-					{{end}}
-				</td>
-				<td>
-					{{if .Commands}}
-					<div class="tag-list">
-						{{range .Commands}}<code class="cmd-tag">{{.}}</code>{{end}}
-					</div>
-					{{else}}
-					<span class="muted">—</span>
-					{{end}}
-				</td>
-			</tr>
-			{{else}}
-			<tr>
-				<td colspan="4" class="muted">No plugins enabled.</td>
-			</tr>
+{{range .Plugins}}
+<article class="card">
+	<h2 class="section-title">{{.Name}}</h2>
+	{{if .Description}}<p>{{.Description}}</p>{{end}}
+	{{if .Disabled}}
+	<span class="badge badge-disconnected">disabled after repeated panics</span>
+	{{else if .Loaded}}
+	<span class="badge badge-connected">loaded</span>
+	{{else}}
+	<span class="badge badge-disconnected">unloaded</span>
+	{{end}}
+	{{if eq .Source "config"}}<span class="badge badge-info">From config file</span>{{end}}
+	{{if eq .Source "admin"}}<span class="badge badge-info">Admin managed</span>{{end}}
+	{{if and .Loaded (not .Disabled)}}<p><a class="btn btn-sm" href="{{url (printf "/server/plugins/%s" (pathEscape .Name))}}">Open plugin page</a></p>{{end}}
+	{{if .Hooks}}
+	<p>Hooks</p>
+	<div class="tag-list">{{range .Hooks}}<span class="badge badge-info mono">{{.}}</span>{{end}}</div>
+	{{end}}
+	{{if .Commands}}
+	<p>BouncerServ commands</p>
+	<div class="tag-list">{{range .Commands}}<code class="cmd-tag">{{.}}</code>{{end}}</div>
+	{{end}}
+	{{if .Loaded}}<p><a href="{{url .DetailPath}}">Plugin details</a></p>{{end}}
+
+	{{$p := .}}
+	{{if eq .Source "config"}}
+		{{if .Fields}}
+		<dl class="kv-grid">
+			{{range .Fields}}
+			<div class="kv-item"><dt>{{.Label}}</dt><dd>
+				{{if eq .Type "secret"}}{{if .HasSecret}}Set{{else}}Not set{{end}}
+				{{else if .Value}}<pre class="motd-pre">{{.Value}}</pre>
+				{{else if .Default}}{{.Default}}{{else}}—{{end}}
+			</dd></div>
 			{{end}}
-		</tbody>
-	</table>
-</div>
+		</dl>
+		{{end}}
+	{{else}}
+		{{if or .Configurable (not .Loaded)}}
+		<form method="post" action="{{url "/server/plugins"}}">
+			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+			<input type="hidden" name="name" value="{{.Name}}">
+			{{range .Fields}}
+			<div class="field">
+				<label for="plugin-{{$p.Name}}-{{.Key}}">{{.Label}}</label>
+				{{if eq .Type "list"}}
+				<textarea id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" rows="3">{{.Value}}</textarea>
+				<p class="help">One value per line.</p>
+				{{else if eq .Type "bool"}}
+				<select id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}">
+					<option value="">Default{{if .Default}} ({{.Default}}){{end}}</option>
+					<option value="true"{{if eq .Value "true"}} selected{{end}}>Yes</option>
+					<option value="false"{{if eq .Value "false"}} selected{{end}}>No</option>
+				</select>
+				{{else if eq .Type "select"}}
+				{{$value := .Value}}
+				<select id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}">
+					<option value="">Default{{if .Default}} ({{.Default}}){{end}}</option>
+					{{range .Options}}<option value="{{.}}"{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}
+				</select>
+				{{else if eq .Type "secret"}}
+				<input id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" type="password" autocomplete="new-password">
+				{{if .HasSecret}}<label><input type="checkbox" name="clear.{{.Key}}" value="yes"> Clear stored value</label>{{end}}
+				{{else}}
+				<input id="plugin-{{$p.Name}}-{{.Key}}" name="setting.{{.Key}}" type="{{if eq .Type "number"}}number{{else}}text{{end}}" value="{{.Value}}" placeholder="{{.Default}}">
+				{{end}}
+				{{if .Help}}<p class="help">{{.Help}}</p>{{end}}
+			</div>
+			{{end}}
+			{{if and .Configurable (not .Typed)}}
+			<div class="field">
+				<label for="plugin-{{.Name}}-raw">Plugin options</label>
+				<textarea id="plugin-{{.Name}}-raw" name="raw" rows="4" autocomplete="off"></textarea>
+				<p class="help">Enter the complete configuration, one scfg directive per line. Double-quote values with spaces. Stored values are write-only.</p>
+			</div>
+			{{end}}
+			{{if .Loaded}}
+			<button class="btn" type="submit" name="action" value="config">Save configuration</button>
+			{{else}}
+			<label><input type="checkbox" name="confirm" value="yes" required> Confirm loading {{.Name}}</label>
+			<button class="btn" type="submit" name="action" value="load">Load</button>
+			{{end}}
+		</form>
+		{{end}}
+		{{if .Loaded}}
+		<form method="post" action="{{url "/server/plugins"}}">
+			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+			<input type="hidden" name="name" value="{{.Name}}">
+			<label><input type="checkbox" name="confirm" value="yes" required> Confirm unloading {{.Name}}</label>
+			<button class="btn" type="submit" name="action" value="unload">Unload</button>
+		</form>
+		{{end}}
+	{{end}}
+</article>
+{{else}}
+<p class="muted">No plugins compiled into this build.</p>
+{{end}}
 {{end}}

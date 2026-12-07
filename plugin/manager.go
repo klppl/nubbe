@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -31,21 +32,28 @@ type Options struct {
 	// MaxPanics is the number of recovered panics before a plugin is
 	// automatically disabled. Defaults to DefaultMaxPanics when <= 0.
 	MaxPanics int
+	// Reuse retains unchanged entries from a manager using the same backend.
+	Reuse *Manager
 }
 
 type pluginEntry struct {
-	name     string
-	plugin   Plugin
-	hooks    []string
-	commands []string
-	panics   atomic.Int64
-	disabled atomic.Bool
+	name        string
+	plugin      Plugin
+	hooks       []string
+	commands    []string
+	commandDefs []Command
+	config      map[string][]string
+	cancel      context.CancelFunc
+	panics      atomic.Int64
+	disabled    atomic.Bool
 
-	description  string
-	optIn        bool
-	settings     []Setting
-	settingByKey map[string]Setting
-	host         *scopedHost // nil until SetBackend
+	description         string
+	optIn               bool
+	settings            []Setting
+	settingByKey        map[string]Setting
+	serverSettings      []Setting
+	typedServerSettings bool
+	host                *scopedHost // nil until SetBackend
 }
 
 // Info describes an enabled plugin managed by a Manager.
@@ -95,6 +103,7 @@ type cmdEntry struct {
 // A nil *Manager is safe to use: all dispatch methods are allocation-free
 // no-ops returning Continue or nil.
 type Manager struct {
+	registry  *Registry
 	logger    *slog.Logger
 	maxPanics int64
 
@@ -107,6 +116,7 @@ type Manager struct {
 	conn           []connEntry
 	auth           []authEntry
 	initializers   []initEntry
+	reused         map[string]bool
 	commands       []cmdEntry
 }
 
@@ -128,9 +138,11 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 
 	m := &Manager{
 		logger:    logger,
+		registry:  reg,
 		maxPanics: int64(maxPanics),
 		entries:   make([]*pluginEntry, 0, len(configs)),
 		byName:    make(map[string]*pluginEntry, len(configs)),
+		reused:    make(map[string]bool),
 	}
 
 	seenCmds := make(map[string]string)
@@ -142,83 +154,55 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 		if _, dup := m.byName[pc.Name]; dup {
 			return nil, fmt.Errorf("plugin: %q configured more than once", pc.Name)
 		}
-		factory, ok := reg.Lookup(pc.Name)
-		if !ok {
-			return nil, fmt.Errorf("plugin: unknown plugin %q", pc.Name)
-		}
-		p := factory()
-		if p == nil {
-			return nil, fmt.Errorf("plugin: factory for %q returned nil", pc.Name)
-		}
-
-		if c, ok := p.(Configurable); ok {
-			if err := c.Configure(cloneConfig(pc.Config)); err != nil {
-				return nil, fmt.Errorf("plugin: configuring %q: %w", pc.Name, err)
+		var entry *pluginEntry
+		if opts.Reuse != nil && opts.Reuse.registry == reg {
+			old := opts.Reuse.byName[pc.Name]
+			if old != nil && maps.EqualFunc(old.config, pc.Config, slices.Equal[[]string]) {
+				entry = old
+				m.reused[pc.Name] = true
 			}
-		} else if len(pc.Config) > 0 {
-			return nil, fmt.Errorf("plugin: %q does not accept configuration", pc.Name)
 		}
+		if entry == nil {
+			var err error
+			entry, err = newPluginEntry(reg, pc, true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p := entry.plugin
 
-		entry := &pluginEntry{
-			name:   pc.Name,
-			plugin: p,
-		}
 		m.entries = append(m.entries, entry)
 		m.byName[pc.Name] = entry
 
 		if h, ok := p.(UpstreamMessageHook); ok {
-			entry.hooks = append(entry.hooks, "upstream-message")
 			m.upstreamMsg = append(m.upstreamMsg, upstreamMsgEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(UpstreamSendHook); ok {
-			entry.hooks = append(entry.hooks, "upstream-send")
 			m.upstreamSend = append(m.upstreamSend, upstreamSendEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(DownstreamSendHook); ok {
-			entry.hooks = append(entry.hooks, "downstream-send")
 			m.downstreamSend = append(m.downstreamSend, downstreamSendEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(DownstreamMessageHook); ok {
-			entry.hooks = append(entry.hooks, "downstream-message")
 			m.downstreamMsg = append(m.downstreamMsg, downstreamMsgEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(ConnectionHook); ok {
-			entry.hooks = append(entry.hooks, "connection")
 			m.conn = append(m.conn, connEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(AuthHook); ok {
-			entry.hooks = append(entry.hooks, "auth")
 			m.auth = append(m.auth, authEntry{entry: entry, hook: h})
 		}
 		if h, ok := p.(Initializer); ok {
 			m.initializers = append(m.initializers, initEntry{entry: entry, init: h})
 		}
-		if err := entry.loadMeta(p); err != nil {
-			return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
-		}
-		if err := validateActions(entry); err != nil {
-			return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
-		}
-		if cp, ok := p.(CommandProvider); ok {
-			for _, cmd := range cp.Commands() {
-				if cmd.Name == "" {
-					return nil, fmt.Errorf("plugin: %q registered a command with an empty name", pc.Name)
-				}
-				if cmd.Handler == nil {
-					return nil, fmt.Errorf("plugin: %q registered command %q with nil handler", pc.Name, cmd.Name)
-				}
-				key := strings.ToLower(cmd.Name)
-				if prev, exists := seenCmds[key]; exists {
-					return nil, fmt.Errorf("plugin: command %q from %q conflicts with %q", cmd.Name, pc.Name, prev)
-				}
-				seenCmds[key] = pc.Name
-
-				wrapped := cmd
-				origHandler := cmd.Handler
-				wrapped.Handler = m.wrapCommandHandler(entry, cmd.Name, origHandler)
-				entry.commands = append(entry.commands, cmd.Name)
-				m.commands = append(m.commands, cmdEntry{entry: entry, cmd: wrapped})
+		for _, cmd := range entry.commandDefs {
+			key := strings.ToLower(cmd.Name)
+			if prev, exists := seenCmds[key]; exists {
+				return nil, fmt.Errorf("plugin: command %q from %q conflicts with %q", cmd.Name, pc.Name, prev)
 			}
+			seenCmds[key] = pc.Name
+			cmd.Handler = m.wrapCommandHandler(entry, cmd.Name, cmd.Handler)
+			m.commands = append(m.commands, cmdEntry{entry: entry, cmd: cmd})
 		}
 	}
 

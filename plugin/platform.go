@@ -70,7 +70,7 @@ type OptIn interface {
 // Initializer is implemented by plugins that need their Host outside of
 // hooks (e.g. to run background workers). Init is called once, after the
 // bouncer core is ready and before any hook. The context is cancelled on
-// shutdown.
+// shutdown or when the instance is unloaded or reconfigured.
 type Initializer interface {
 	Init(ctx context.Context, host Host) error
 }

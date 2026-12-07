@@ -90,6 +90,7 @@ func TestPostgresMigrations(t *testing.T) {
 	}
 
 	// The migrated schema must support the latest columns.
+	testServerOptionsRoundTrip(t, db)
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }
 
@@ -136,4 +137,17 @@ func TestPostgresDebugTargets(t *testing.T) {
 	defer db.Close()
 
 	testDebugTargets(t, db)
+}
+
+func TestPostgresServerOptions(t *testing.T) {
+	source, ok := os.LookupEnv("NUBBE_TEST_POSTGRES")
+	if !ok {
+		t.Skip("set NUBBE_TEST_POSTGRES to a connection string to execute PostgreSQL tests")
+	}
+	db, err := OpenTempPostgresDB(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	testServerOptionsRoundTrip(t, db)
 }

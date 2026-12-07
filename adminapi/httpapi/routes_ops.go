@@ -6,6 +6,11 @@ import "net/http"
 func (h *handler) registerOpsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/server/info", h.handleServerInfo)
 	mux.HandleFunc("/v1/server/plugins", h.handleServerPlugins)
+	mux.HandleFunc("GET /v1/server/plugins/catalog", h.handleServerPluginCatalog)
+	mux.HandleFunc("PUT /v1/server/plugins/{name}", h.handleServerPluginChange)
+	mux.HandleFunc("DELETE /v1/server/plugins/{name}", h.handleServerPluginChange)
+	mux.HandleFunc("/v1/server/settings", h.handleServerSettings)
+	mux.HandleFunc("/v1/server/settings/{key}", h.handleServerSetting)
 	mux.HandleFunc("/v1/server/traffic", h.handleServerTraffic)
 	mux.HandleFunc("/v1/server/broadcast", h.handleServerBroadcast)
 }
@@ -24,8 +29,12 @@ func (h *handler) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleServerPlugins(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		h.handleServerPluginLoad(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
+		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
 		return
 	}
 	plugins, err := h.svc.ListPlugins(r.Context())

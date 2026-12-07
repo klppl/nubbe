@@ -201,3 +201,17 @@ func TestPanelsAndActions(t *testing.T) {
 		}
 	}
 }
+
+func TestServerSettings(t *testing.T) {
+	meta, err := plugin.DefaultRegistry.ServerMetadata("fail2ban")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := plugin.NormalizeServerConfig(meta, map[string][]string{
+		"timeout": {"2m"}, "window": {"3m"}, "count": {" 04 "}, "allow": {"192.0.2.1\n2001:db8::/32"},
+	})
+	if err != nil || cfg["count"][0] != "4" || len(cfg["allow"]) != 2 {
+		t.Fatalf("typed options = %v, %v", cfg, err)
+	}
+	plugintest.New(t, New, cfg)
+}

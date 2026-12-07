@@ -110,8 +110,26 @@ plugin highlight {
    A plugin with no options can be enabled as `plugin <name>` or
    `plugin <name> {}`.
 
-   Changes to `plugin` directives require a restart of `nubbed`; on `SIGHUP`,
-   `nubbed` logs a warning if the plugin configuration differs from startup.
+   `SIGHUP` applies changes to these directives. Administrators can also load,
+   configure and unload compiled-in plugins from the web admin Plugins tab
+   or with `nubbectl api server plugin`. The configuration file takes
+   precedence and its plugins appear first, in file order. Admin-managed
+   plugins persist in the database and run in load order. When both sources
+   name the same plugin, Nubbe logs a warning and uses the file entry.
+
+   `ServerSettingsProvider` declares typed server options for `Configure`.
+   Nubbe ignores `Setting.Scope` for these declarations. A list maps to repeated
+   values. Plugins with no schema accept a flat scfg configuration, with one
+   directive per line. Single or double quotes group values containing spaces.
+   A backslash escapes the next character, lines starting with `#` are comments,
+   and repeating a key appends values. Nested blocks are rejected. Raw options
+   are write-only. For typed settings, secret values are also write-only.
+   An omitted secret is preserved on update and an explicit empty value clears it.
+
+   A manager refresh keeps instances whose name and configuration have stayed
+   the same. A configuration that fails to construct or initialize leaves
+   the active manager intact. Unloading cancels the plugin's initializer context
+   and preserves its per-user and per-network data.
 
 See `plugins/highlight` for a complete working example, `plugin/plugintest`
 for testing a plugin against the real `plugin.Manager` with an in-memory
@@ -120,8 +138,8 @@ bouncer integration tests.
 
 ## Per-user platform
 
-Compiled-in plugins are loaded server-wide by the `plugin` config blocks, but
-each user decides how they apply to them, like ZNC user and network modules.
+Administrators load compiled-in plugins server-wide. Each user decides how
+the loaded plugins apply to their networks, like ZNC user and network modules.
 
 - **Enablement.** A loaded plugin is enabled for every user unless it
   implements `OptIn` (then disabled until enabled). Users override it for all
@@ -150,7 +168,7 @@ each user decides how they apply to them, like ZNC user and network modules.
   (`OnConnectionAttempt`, return `Drop` to refuse by IP) and login results
   (`OnAuthResult`). They run on connection goroutines and are server-wide.
 - **Background work.** Implement `Initializer` to get your `Host` and a context
-  cancelled on shutdown, e.g. to run a delivery worker. `Describer` provides a
+  cancelled on shutdown, unload or reconfiguration, e.g. to run a delivery worker. `Describer` provides a
   one-line description for the UI.
 
 - **Panels and actions.** Implement `PanelProvider` (read-only tables, e.g. a
@@ -188,7 +206,7 @@ storage and settings never leak between plugins.
 
 `plugin.Manager` is wired into the bouncer core (via `Server.SetPlugins` and
 `plugin_host.go`) and invokes hooks at these choke points. When no plugins are
-configured, `srv.plugins` is `nil` and every call site skips event construction:
+configured, `srv.pluginManager()` returns `nil` and every call site skips event construction:
 
 - **Incoming upstream** (`upstream.go`, `(*upstreamConn).handleMessage`): only
   when `uc.registered`, right after message normalization (stripping
@@ -221,7 +239,7 @@ configured, `srv.plugins` is `nil` and every call site skips event construction:
 
 ## Bundled plugins
 
-Enable a bundled plugin with a `plugin <name>` block in the config file; users
+Enable a bundled plugin in the server Plugins tab or in a `plugin <name>` block; users
 then enable, disable and configure it from the web admin UI, BouncerServ
 (`plugin ...`) or `nubbectl api plugin ...`.
 

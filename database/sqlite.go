@@ -1488,3 +1488,43 @@ func (db *SqliteDB) DeletePluginData(ctx context.Context, userID int64, d *Plugi
 		userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
 	return err
 }
+
+func (db *SqliteDB) ListServerPlugins(ctx context.Context) ([]ServerPlugin, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return listServerPlugins(ctx, db.db)
+}
+func (db *SqliteDB) StoreServerPlugin(ctx context.Context, p ServerPlugin) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return storeServerPlugin(ctx, db.db, p)
+}
+func (db *SqliteDB) DeleteServerPlugin(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, "DELETE FROM server_plugin WHERE name = $1", name)
+	return err
+}
+func (db *SqliteDB) ListServerSettings(ctx context.Context) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return listServerSettings(ctx, db.db)
+}
+func (db *SqliteDB) StoreServerSetting(ctx context.Context, key, value string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, "INSERT INTO server_setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
+	return err
+}
+func (db *SqliteDB) DeleteServerSetting(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
+	return err
+}

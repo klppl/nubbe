@@ -54,6 +54,12 @@ func (p *Plugin) Name() string {
 }
 
 // Configure accepts the "keyword" key (one or more non-empty values).
+func (*Plugin) ServerSettings() []plugin.Setting {
+	return []plugin.Setting{
+		{Key: "keyword", Label: "Keywords", Type: plugin.SettingList, Default: "", Help: ""},
+	}
+}
+
 func (p *Plugin) Configure(cfg map[string][]string) error {
 	p.keywords = nil
 	for key, vals := range cfg {

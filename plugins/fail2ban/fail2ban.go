@@ -55,6 +55,15 @@ func init() { plugin.Register(New) }
 func (*guard) Name() string        { return "fail2ban" }
 func (*guard) Description() string { return "Temporarily bans IPs after repeated failed IRC logins." }
 
+func (*guard) ServerSettings() []plugin.Setting {
+	return []plugin.Setting{
+		{Key: "timeout", Label: "Ban duration", Type: plugin.SettingText, Default: "15m", Help: "Go duration, for example 10m"},
+		{Key: "count", Label: "Failed attempts", Type: plugin.SettingNumber, Default: "5", Help: ""},
+		{Key: "window", Label: "Failure window", Type: plugin.SettingText, Default: "15m", Help: "Go duration, for example 5m"},
+		{Key: "allow", Label: "Allowed IP addresses or CIDRs", Type: plugin.SettingList, Default: "", Help: ""},
+	}
+}
+
 func (g *guard) Configure(cfg map[string][]string) error {
 	for key, values := range cfg {
 		if key != "allow" && len(values) != 1 {

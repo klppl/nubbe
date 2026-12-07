@@ -129,11 +129,12 @@ type Server struct {
 	stopWG sync.WaitGroup
 	stopCh chan struct{}
 
-	lock        sync.Mutex
-	listeners   map[net.Listener]struct{}
-	listenAddrs []string
-	users       map[string]*user
-	shutdown    bool
+	lock          sync.Mutex
+	listeners     map[net.Listener]struct{}
+	listenAddrs   []string
+	tlsConfigured bool
+	users         map[string]*user
+	shutdown      bool
 
 	metrics struct {
 		downstreams int64Gauge
@@ -148,10 +149,15 @@ type Server struct {
 		workerPanicsTotal          prometheus.Counter
 	}
 
-	webPush    *database.WebPushConfig
-	plugins    *plugin.Manager
-	pluginHost *serverPluginHost
-	pluginData *pluginDataCache
+	webPush           *database.WebPushConfig
+	plugins           atomic.Pointer[plugin.Manager]
+	pluginMu          sync.Mutex
+	pluginStarted     bool
+	filePlugins       []plugin.PluginConfig
+	settingsMu        sync.Mutex
+	fileConfig        *Config
+	settingsOverrides map[string]string
+	pluginData        *pluginDataCache
 	// pluginCtx is cancelled on shutdown, see plugin.Initializer.
 	pluginCtx    context.Context
 	pluginCancel context.CancelFunc
@@ -207,6 +213,13 @@ func (s *Server) SetListeners(addrs []string) {
 	s.lock.Unlock()
 }
 
+// SetTLSConfigured records whether a certificate is configured, without exposing its paths.
+func (s *Server) SetTLSConfigured(configured bool) {
+	s.lock.Lock()
+	s.tlsConfigured = configured
+	s.lock.Unlock()
+}
+
 func (s *Server) Start() error {
 	s.registerMetrics()
 
@@ -225,7 +238,7 @@ func (s *Server) Start() error {
 		return err
 	}
 
-	if err := s.plugins.Init(s.pluginCtx); err != nil {
+	if err := s.startPlugins(); err != nil {
 		return err
 	}
 
@@ -381,7 +394,9 @@ func (s *Server) Shutdown() {
 	s.Logger.Info("shutting down server")
 
 	close(s.stopCh)
+	s.pluginMu.Lock()
 	s.pluginCancel()
+	s.pluginMu.Unlock()
 
 	s.lock.Lock()
 	s.shutdown = true

@@ -233,4 +233,15 @@ var sqliteMigrations = []string{
 			UNIQUE(user, plugin, network, kind, key)
 		);
 	`,
+	`
+CREATE TABLE server_plugin (
+	name TEXT PRIMARY KEY NOT NULL,
+	config TEXT NOT NULL,
+	position INTEGER NOT NULL
+);
+CREATE TABLE server_setting (
+	key TEXT PRIMARY KEY NOT NULL,
+	value TEXT NOT NULL
+);
+	`,
 }

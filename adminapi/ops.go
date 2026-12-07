@@ -19,6 +19,7 @@ type ServerInfo struct {
 	Hostname          string
 	Title             string
 	Listeners         []string
+	TLSConfigured     bool
 	MaxUserNetworks   int
 	MOTD              string
 	UpstreamTLSPolicy string

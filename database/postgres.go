@@ -1300,3 +1300,25 @@ func (db *PostgresDB) DeletePluginData(ctx context.Context, userID int64, d *Plu
 		userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
 	return err
 }
+
+func (db *PostgresDB) ListServerPlugins(ctx context.Context) ([]ServerPlugin, error) {
+	return listServerPlugins(ctx, db.db)
+}
+func (db *PostgresDB) StoreServerPlugin(ctx context.Context, p ServerPlugin) error {
+	return storeServerPlugin(ctx, db.db, p)
+}
+func (db *PostgresDB) DeleteServerPlugin(ctx context.Context, name string) error {
+	_, err := db.db.ExecContext(ctx, "DELETE FROM server_plugin WHERE name = $1", name)
+	return err
+}
+func (db *PostgresDB) ListServerSettings(ctx context.Context) (map[string]string, error) {
+	return listServerSettings(ctx, db.db)
+}
+func (db *PostgresDB) StoreServerSetting(ctx context.Context, key, value string) error {
+	_, err := db.db.ExecContext(ctx, "INSERT INTO server_setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
+	return err
+}
+func (db *PostgresDB) DeleteServerSetting(ctx context.Context, key string) error {
+	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
+	return err
+}
