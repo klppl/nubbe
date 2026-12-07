@@ -126,25 +126,28 @@ func (u *user) handlePluginSend(ctx context.Context, e eventPluginSend) {
 	net.forEachDownstream(sendToDC)
 }
 
-func (s *Server) dispatchUpstreamMessage(ctx context.Context, username, networkName string, msg *irc.Message) *irc.Message {
-	ev := plugin.MessageEvent{
-		User:    username,
-		Network: networkName,
-		Msg:     msg,
+func (uc *upstreamConn) pluginMessageEvent(msg *irc.Message) plugin.MessageEvent {
+	return plugin.MessageEvent{
+		User:         uc.user.Username,
+		Network:      uc.network.GetName(),
+		Nick:         uc.nick,
+		ChannelTypes: uc.availableChannelTypes,
+		StatusMsg:    uc.availableStatusMsg,
+		Msg:          msg,
 	}
-	if s.plugins.UpstreamMessage(ctx, &ev) == plugin.Drop {
+}
+
+func (uc *upstreamConn) dispatchUpstreamMessage(ctx context.Context, msg *irc.Message) *irc.Message {
+	ev := uc.pluginMessageEvent(msg)
+	if uc.srv.plugins.UpstreamMessage(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg
 }
 
-func (s *Server) dispatchUpstreamSend(ctx context.Context, username, networkName string, msg *irc.Message) *irc.Message {
-	ev := plugin.MessageEvent{
-		User:    username,
-		Network: networkName,
-		Msg:     msg,
-	}
-	if s.plugins.UpstreamSend(ctx, &ev) == plugin.Drop {
+func (uc *upstreamConn) dispatchUpstreamSend(ctx context.Context, msg *irc.Message) *irc.Message {
+	ev := uc.pluginMessageEvent(msg)
+	if uc.srv.plugins.UpstreamSend(ctx, &ev) == plugin.Drop {
 		return nil
 	}
 	return ev.Msg

@@ -95,6 +95,11 @@ type MessageEvent struct {
 	User string
 	// Network is the user's network name, or empty when not bound to a network.
 	Network string
+	// Nick, ChannelTypes and StatusMsg describe the registered upstream on
+	// upstream message events. ChannelTypes and StatusMsg follow ISUPPORT.
+	Nick         string
+	ChannelTypes string
+	StatusMsg    string
 	// Msg is the IRC message being processed. Follow copy-on-write rules before
 	// mutating it.
 	Msg *irc.Message

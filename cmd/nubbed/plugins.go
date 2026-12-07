@@ -9,6 +9,8 @@ import (
 	"github.com/klppl/nubbe/plugin"
 
 	// Compiled-in plugins enabled in this build.
+	_ "github.com/klppl/nubbe/plugins/fail2ban"
+	_ "github.com/klppl/nubbe/plugins/fish"
 	_ "github.com/klppl/nubbe/plugins/highlight"
 )
 
