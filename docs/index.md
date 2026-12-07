@@ -19,8 +19,7 @@ Nubbe keeps your IRC connections open on a server. Your phone, laptop and web
 client all connect to Nubbe and see the same channels, nicks and history, even
 for what happened while you were offline.
 
-It builds on [soju](https://codeberg.org/emersion/soju)'s modern core and adds
-the admin comfort of ZNC.
+It's built on a modern IRCv3 core and adds the admin comfort of ZNC.
 
 ## Highlights
 

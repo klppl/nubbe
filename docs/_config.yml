@@ -27,7 +27,7 @@ gh_edit_view_mode: edit
 
 back_to_top: true
 back_to_top_text: Back to top
-footer_content: Nubbe is an independent fork of <a href="https://codeberg.org/emersion/soju">soju</a>. AGPLv3.
+footer_content: Nubbe is free software under the AGPLv3.
 
 callouts:
   note:

@@ -1,8 +1,7 @@
 # Nubbe
 
 An IRC bouncer: it stays connected for you, keeps your chat history, and lets
-all your devices share one IRC identity. Built on [soju]'s modern IRCv3 core,
-with the admin comfort of ZNC.
+all your devices share one IRC identity, with the admin comfort of ZNC.
 
 **Documentation: <https://klppl.github.io/nubbe/>**
 
@@ -41,13 +40,9 @@ pages. `GOFLAGS=-tags=moderncsqlite` builds without cgo. Developer notes are in
 
 Report bugs and send patches on [GitHub][issues].
 
-## Credits and license
+## License
 
-Nubbe is an independent fork of [soju] by Simon Ser and the soju contributors,
-not affiliated with or endorsed by the soju project (see NOTICE). AGPLv3, see
-LICENSE.
-
-Copyright (C) 2020 The soju Contributors
+AGPLv3, see LICENSE. Based on [soju]; see NOTICE.
 
 [soju]: https://codeberg.org/emersion/soju
 [Getting started]: https://klppl.github.io/nubbe/getting-started
