@@ -342,12 +342,12 @@ func init() {
 					handle: handleServiceChannelStatus,
 				},
 				"create": {
-					usage:  "<name> [-detached true|false] [-relay-detached default|none|highlight|message] [-reattach-on default|none|highlight|message] [-detach-after <duration>] [-detach-on default|none|highlight|message]",
+					usage:  "<name> [-detached true|false] [-key <key>] [-relay-detached default|none|highlight|message] [-reattach-on default|none|highlight|message] [-detach-after <duration>] [-detach-on default|none|highlight|message]",
 					desc:   "create a channel",
 					handle: handleServiceChannelCreate,
 				},
 				"update": {
-					usage:  "<name> [-detached true|false] [-relay-detached default|none|highlight|message] [-reattach-on default|none|highlight|message] [-detach-after <duration>] [-detach-on default|none|highlight|message]",
+					usage:  "<name> [-detached true|false] [-key <key>] [-relay-detached default|none|highlight|message] [-reattach-on default|none|highlight|message] [-detach-after <duration>] [-detach-on default|none|highlight|message]",
 					desc:   "update a channel",
 					handle: handleServiceChannelUpdate,
 				},
@@ -1268,31 +1268,22 @@ func handleServiceChannelStatus(ctx *serviceContext, params []string) error {
 	}
 
 	n := 0
+	svc := ctx.adminService()
 
-	sendNetwork := func(net *network) {
-		var channels []*database.Channel
-		net.channels.ForEach(func(_ string, ch *database.Channel) {
-			channels = append(channels, ch)
-		})
-
-		sort.Slice(channels, func(i, j int) bool {
-			return strings.ReplaceAll(channels[i].Name, "#", "") <
-				strings.ReplaceAll(channels[j].Name, "#", "")
-		})
+	sendNetwork := func(net *network) error {
+		channels, err := svc.ListChannels(ctx, ctx.user.Username, net.ID)
+		if err != nil {
+			return channelServiceError(err, "failed to list channels")
+		}
 
 		for _, ch := range channels {
-			var uch *upstreamChannel
-			if net.conn != nil {
-				uch = net.conn.channels.Get(ch.Name)
-			}
-
 			name := ch.Name
 			if *networkName == "" {
 				name += "/" + net.GetName()
 			}
 
 			var status string
-			if uch != nil {
+			if ch.Joined {
 				status = "joined"
 			} else if net.conn != nil {
 				status = "parted"
@@ -1309,18 +1300,23 @@ func handleServiceChannelStatus(ctx *serviceContext, params []string) error {
 
 			n++
 		}
+		return nil
 	}
 
 	if *networkName == "" {
 		for _, net := range ctx.user.networks {
-			sendNetwork(net)
+			if err := sendNetwork(net); err != nil {
+				return err
+			}
 		}
 	} else {
 		net := ctx.user.getNetwork(*networkName)
 		if net == nil {
 			return fmt.Errorf("unknown network %q", *networkName)
 		}
-		sendNetwork(net)
+		if err := sendNetwork(net); err != nil {
+			return err
+		}
 	}
 
 	if n == 0 {
@@ -1346,13 +1342,14 @@ func parseFilter(filter string) (database.MessageFilter, error) {
 
 type channelFlagSet struct {
 	*flag.FlagSet
-	Detached                                         *bool
-	RelayDetached, ReattachOn, DetachAfter, DetachOn *string
+	Detached                                              *bool
+	Key, RelayDetached, ReattachOn, DetachAfter, DetachOn *string
 }
 
 func newChannelFlagSet() *channelFlagSet {
 	fs := &channelFlagSet{FlagSet: newFlagSet()}
 	fs.Var(boolPtrFlag{&fs.Detached}, "detached", "")
+	fs.Var(stringPtrFlag{&fs.Key}, "key", "")
 	fs.Var(stringPtrFlag{&fs.RelayDetached}, "relay-detached", "")
 	fs.Var(stringPtrFlag{&fs.ReattachOn}, "reattach-on", "")
 	fs.Var(stringPtrFlag{&fs.DetachAfter}, "detach-after", "")
@@ -1360,36 +1357,23 @@ func newChannelFlagSet() *channelFlagSet {
 	return fs
 }
 
-func (fs *channelFlagSet) update(channel *database.Channel) error {
-	if fs.RelayDetached != nil {
-		filter, err := parseFilter(*fs.RelayDetached)
-		if err != nil {
-			return err
-		}
-		channel.RelayDetached = filter
-	}
-	if fs.ReattachOn != nil {
-		filter, err := parseFilter(*fs.ReattachOn)
-		if err != nil {
-			return err
-		}
-		channel.ReattachOn = filter
+// params converts the flags to admin service parameters.
+func (fs *channelFlagSet) params() (adminapi.ChannelParams, error) {
+	p := adminapi.ChannelParams{
+		Detached:      fs.Detached,
+		Key:           fs.Key,
+		RelayDetached: fs.RelayDetached,
+		ReattachOn:    fs.ReattachOn,
+		DetachOn:      fs.DetachOn,
 	}
 	if fs.DetachAfter != nil {
 		dur, err := time.ParseDuration(*fs.DetachAfter)
 		if err != nil || dur < 0 {
-			return fmt.Errorf("unknown duration for -detach-after %q (duration format: 0, 300s, 22h30m, ...)", *fs.DetachAfter)
+			return p, fmt.Errorf("unknown duration for -detach-after %q (duration format: 0, 300s, 22h30m, ...)", *fs.DetachAfter)
 		}
-		channel.DetachAfter = dur
+		p.DetachAfter = &dur
 	}
-	if fs.DetachOn != nil {
-		filter, err := parseFilter(*fs.DetachOn)
-		if err != nil {
-			return err
-		}
-		channel.DetachOn = filter
-	}
-	return nil
+	return p, nil
 }
 
 func stripNetworkSuffix(ctx *serviceContext, name string) (string, *network, error) {
@@ -1431,34 +1415,13 @@ func handleServiceChannelCreate(ctx *serviceContext, params []string) error {
 	if err != nil {
 		return err
 	}
-	if name == "" || strings.ContainsAny(name, illegalChanChars) {
-		return fmt.Errorf("invalid channel name: %v", name)
-	}
-	if network.conn != nil && !network.conn.isChannel(name) {
-		return fmt.Errorf("not a channel name: %v", name)
-	}
-	if network.channels.Get(name) != nil {
-		return fmt.Errorf("channel %q already exists", name)
-	}
-
-	ch := database.Channel{
-		Name: name,
-	}
-	if err := fs.update(&ch); err != nil {
+	p, err := fs.params()
+	if err != nil {
 		return err
 	}
 
-	network.channels.Set(ch.Name, &ch)
-
-	if err := ctx.srv.db.StoreChannel(ctx, network.ID, &ch); err != nil {
-		return fmt.Errorf("failed to create channel: %v", err)
-	}
-
-	if network.conn != nil {
-		network.conn.SendMessage(ctx, &irc.Message{
-			Command: "JOIN",
-			Params:  []string{ch.Name},
-		})
+	if err := ctx.adminService().CreateChannel(ctx, ctx.user.Username, network.ID, name, p); err != nil {
+		return channelServiceError(err, "failed to create channel")
 	}
 
 	ctx.print(fmt.Sprintf("created channel %q", name))
@@ -1483,30 +1446,13 @@ func handleServiceChannelUpdate(ctx *serviceContext, params []string) error {
 	if err != nil {
 		return err
 	}
-
-	ch := network.channels.Get(name)
-	if ch == nil {
-		return fmt.Errorf("unknown channel %q", name)
-	}
-
-	if err := fs.update(ch); err != nil {
+	p, err := fs.params()
+	if err != nil {
 		return err
 	}
 
-	if fs.Detached != nil && *fs.Detached != ch.Detached {
-		if *fs.Detached {
-			network.detach(ctx, ch)
-		} else {
-			network.attach(ctx, ch)
-		}
-	}
-
-	if network.conn != nil {
-		network.conn.updateChannelAutoDetach(name)
-	}
-
-	if err := ctx.srv.db.StoreChannel(ctx, network.ID, ch); err != nil {
-		return fmt.Errorf("failed to update channel: %v", err)
+	if err := ctx.adminService().UpdateChannel(ctx, ctx.user.Username, network.ID, name, p); err != nil {
+		return channelServiceError(err, "failed to update channel")
 	}
 
 	ctx.print(fmt.Sprintf("updated channel %q", name))
@@ -1524,15 +1470,8 @@ func handleServiceChannelDelete(ctx *serviceContext, params []string) error {
 		return err
 	}
 
-	if err := network.deleteChannel(ctx, name); err != nil {
-		return fmt.Errorf("failed to delete channel: %v", err)
-	}
-
-	if uc := network.conn; uc != nil && uc.channels.Has(name) {
-		uc.SendMessage(ctx, &irc.Message{
-			Command: "PART",
-			Params:  []string{name},
-		})
+	if err := ctx.adminService().DeleteChannel(ctx, ctx.user.Username, network.ID, name); err != nil {
+		return channelServiceError(err, "failed to delete channel")
 	}
 
 	ctx.print(fmt.Sprintf("deleted channel %q", name))
