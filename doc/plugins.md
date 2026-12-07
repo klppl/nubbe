@@ -214,3 +214,4 @@ then enable, disable and configure it from the web admin UI, BouncerServ
 | Plugin | What it does |
 | --- | --- |
 | `highlight` | Notifies clients when upstream messages match configured keywords. |
+| `ignore` | Drops messages, notices, CTCPs and invites from ignored nicks or masks before they reach clients or chat history ([docs](plugins/ignore.md)). |

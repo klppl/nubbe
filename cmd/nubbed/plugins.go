@@ -10,6 +10,7 @@ import (
 
 	// Compiled-in plugins enabled in this build.
 	_ "github.com/klppl/nubbe/plugins/highlight"
+	_ "github.com/klppl/nubbe/plugins/ignore"
 )
 
 func initPlugins(configs []plugin.PluginConfig, log *slog.Logger) (*plugin.Manager, error) {
