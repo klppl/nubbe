@@ -1,0 +1,245 @@
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/plugintest"
+)
+
+const (
+	user    = "alice"
+	network = "libera"
+)
+
+type clock struct{ t atomic.Int64 }
+
+func (c *clock) Now() time.Time      { return time.Unix(c.t.Load(), 0) }
+func (c *clock) Add(d time.Duration) { c.t.Add(int64(d / time.Second)) }
+
+func newClock(start int64) *clock {
+	c := &clock{}
+	c.t.Store(start)
+	return c
+}
+
+func newEnv(t *testing.T) (*plugintest.Env, *Plugin, *clock) {
+	t.Helper()
+	var p *Plugin
+	clk := newClock(1_800_000_000)
+	env := plugintest.New(t, func() plugin.Plugin {
+		p = New().(*Plugin)
+		p.writeInterval = time.Hour
+		p.flushInterval = time.Hour
+		p.now = clk.Now
+		return p
+	}, nil)
+	env.Backend.NetworkNames[user] = []string{network}
+	return env, p, clk
+}
+
+func notices(sent []plugintest.Sent) []string {
+	var out []string
+	for _, s := range sent {
+		if !s.Upstream && s.Msg.Command == "NOTICE" && s.Msg.Prefix.Name == "BouncerServ" {
+			out = append(out, s.Msg.Params[1])
+		}
+	}
+	return out
+}
+
+func stored(t *testing.T, env *plugintest.Env, nick string) (record, bool) {
+	t.Helper()
+	raw, ok := env.Host.Store().Get(user, network, seenPrefix+nick)
+	if !ok {
+		return record{}, false
+	}
+	var rec record
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		t.Fatalf("bad record %q: %v", raw, err)
+	}
+	return rec, true
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func cmd(t *testing.T, env *plugintest.Env, words ...string) string {
+	t.Helper()
+	replies, err := env.Command(user, network, false, words...)
+	if err != nil {
+		t.Fatalf("%v: %v", words, err)
+	}
+	return strings.Join(replies, "\n")
+}
+
+func TestAddListDel(t *testing.T) {
+	env, _, _ := newEnv(t)
+	if s := cmd(t, env, "watch", "list"); !strings.Contains(s, "not watching anyone") {
+		t.Fatalf("list = %q", s)
+	}
+	cmd(t, env, "watch", "add", "Bob", "carol", "bob", "bad,nick")
+	if got := env.Host.Setting(user, network, keyNicks); got != "Bob\ncarol" {
+		t.Fatalf("nicks = %q", got)
+	}
+	if s := cmd(t, env, "watch", "add", "BOB"); !strings.Contains(s, "nothing to add") {
+		t.Fatalf("add = %q", s)
+	}
+	s := cmd(t, env, "watch", "list")
+	if !strings.Contains(s, "Bob: never seen") || !strings.Contains(s, "carol: never seen") {
+		t.Fatalf("list = %q", s)
+	}
+	cmd(t, env, "watch", "del", "bob")
+	if got := env.Host.Setting(user, network, keyNicks); got != "carol" {
+		t.Fatalf("nicks = %q", got)
+	}
+	if _, err := env.Command(user, "", false, "watch", "list"); err == nil {
+		t.Fatal("list without a network succeeded")
+	}
+	if s, err := env.Command(user, "", false, "watch", "list", "-network", network); err != nil || !strings.Contains(strings.Join(s, ""), "carol") {
+		t.Fatalf("list -network = %v, %v", s, err)
+	}
+}
+
+func TestEventsAndNotices(t *testing.T) {
+	env, _, clk := newEnv(t)
+	cmd(t, env, "watch", "add", "bob", "dave")
+
+	for _, line := range []string{
+		":carol!c@host JOIN #chan",
+		":carol!c@host PRIVMSG #chan :hi",
+		":irc.server.example NOTICE alice :server notice",
+	} {
+		if m := env.Upstream(user, network, line); m == nil {
+			t.Fatalf("%q dropped", line)
+		}
+	}
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("unexpected sends for unwatched nicks: %v", sent)
+	}
+
+	env.Upstream(user, network, ":Bob!b@host JOIN #chan")
+	env.Upstream(user, network, ":bob!b@host PRIVMSG #chan :hello")
+	env.Upstream(user, network, ":bob!b@host PART #chan :later")
+	env.Upstream(user, network, ":op!o@host KICK #other bob :out")
+	env.Upstream(user, network, ":bob!b@host NICK dave")
+	env.Upstream(user, network, ":dave!b@host QUIT :Ping timeout")
+	got := notices(env.Backend.Sent())
+	want := []string{
+		"watch: Bob (Bob!b@host) joined #chan",
+		"watch: bob left #chan (later)",
+		"watch: bob was kicked from #other by op",
+		"watch: bob is now known as dave",
+		"watch: dave quit (Ping timeout)",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notices = %q, want %q", got, want)
+	}
+
+	clk.Add(90 * time.Minute)
+	if s := cmd(t, env, "seen", "BOB"); !strings.Contains(s, "1h30m ago") || !strings.Contains(s, "changing nick (dave)") {
+		t.Fatalf("seen bob = %q", s)
+	}
+	if s := cmd(t, env, "seen", "dave"); !strings.Contains(s, "quitting (Ping timeout)") {
+		t.Fatalf("seen dave = %q", s)
+	}
+	if s := cmd(t, env, "seen", "zed"); !strings.Contains(s, "not watched") {
+		t.Fatalf("seen zed = %q", s)
+	}
+
+	// Private messages don't reveal a channel.
+	env.Upstream(user, network, ":bob!b@host PRIVMSG alice :psst")
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "sending you a private message") {
+		t.Fatalf("seen bob = %q", s)
+	}
+
+	// notify off: still recorded, no notice.
+	if err := env.Host.SetSetting(context.Background(), user, network, keyNotify, "false"); err != nil {
+		t.Fatal(err)
+	}
+	env.Upstream(user, network, ":bob!b@host JOIN #quiet")
+	if got := notices(env.Backend.Sent()); len(got) != 0 {
+		t.Fatalf("notices with notify off: %q", got)
+	}
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "joining #quiet") {
+		t.Fatalf("seen bob = %q", s)
+	}
+}
+
+func TestThrottledWritesAndFlush(t *testing.T) {
+	env, p, clk := newEnv(t)
+	cmd(t, env, "watch", "add", "bob")
+
+	// The first sighting is written right away.
+	env.Upstream(user, network, ":bob!b@host JOIN #a")
+	waitFor(t, func() bool { _, ok := stored(t, env, "bob"); return ok })
+
+	// Further activity within the write interval stays in memory.
+	env.Upstream(user, network, ":bob!b@host PRIVMSG #b :x")
+	time.Sleep(20 * time.Millisecond)
+	if rec, _ := stored(t, env, "bob"); rec.What != "join" {
+		t.Fatalf("stored = %+v, want the throttled join", rec)
+	}
+	// ...but is visible right away.
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "talking in #b") {
+		t.Fatalf("seen = %q", s)
+	}
+
+	// Disconnecting flushes it.
+	env.Manager.UpstreamDisconnected(context.Background(), &plugin.ConnEvent{User: user, Network: network})
+	waitFor(t, func() bool { rec, _ := stored(t, env, "bob"); return rec.What == "message" && rec.Where == "#b" })
+
+	// After the write interval, activity is written again.
+	clk.Add(2 * time.Hour)
+	env.Upstream(user, network, ":bob!b@host PART #b")
+	waitFor(t, func() bool { rec, _ := stored(t, env, "bob"); return rec.What == "part" })
+
+	// Shutdown flushes pending records.
+	env.Upstream(user, network, ":bob!b@host JOIN #c")
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := p.Init(ctx, env.Host); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	waitFor(t, func() bool { rec, _ := stored(t, env, "bob"); return rec.What == "join" && rec.Where == "#c" })
+
+	// Records survive a restart (read back from storage).
+	p.mu.Lock()
+	clear(p.cache)
+	p.mu.Unlock()
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "joining #c") {
+		t.Fatalf("seen from storage = %q", s)
+	}
+	if s := cmd(t, env, "watch", "list"); !strings.Contains(s, "bob: last seen") {
+		t.Fatalf("list = %q", s)
+	}
+
+	// Unwatching forgets the record.
+	cmd(t, env, "watch", "del", "bob")
+	if _, ok := stored(t, env, "bob"); ok {
+		t.Fatal("record kept after watch del")
+	}
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "not watched") {
+		t.Fatalf("seen = %q", s)
+	}
+}
+
+func TestRegistered(t *testing.T) {
+	if !slices.Contains(plugin.Registered(), pluginName) {
+		t.Fatalf("%s not registered", pluginName)
+	}
+}

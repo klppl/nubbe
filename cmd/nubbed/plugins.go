@@ -12,6 +12,9 @@ import (
 	_ "github.com/klppl/nubbe/plugins/fail2ban"
 	_ "github.com/klppl/nubbe/plugins/fish"
 	_ "github.com/klppl/nubbe/plugins/highlight"
+	_ "github.com/klppl/nubbe/plugins/nickserv"
+	_ "github.com/klppl/nubbe/plugins/qauth"
+	_ "github.com/klppl/nubbe/plugins/watch"
 )
 
 func initPlugins(configs []plugin.PluginConfig, log *slog.Logger) (*plugin.Manager, error) {
