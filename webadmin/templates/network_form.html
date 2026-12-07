@@ -3,7 +3,8 @@
 	<h1>{{if .IsNew}}Add network for {{.TargetUser}}{{else}}Edit network for {{.TargetUser}}{{end}}</h1>
 	<div class="actions">
 		{{if not .IsNew}}<a class="btn" href="{{url (printf "/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}">Channels</a>
-		<a class="btn" href="{{url (printf "/users/%s/networks/%d/auth" (pathEscape .TargetUser) .NetworkID)}}">Authentication</a>{{end}}
+		<a class="btn" href="{{url (printf "/users/%s/networks/%d/auth" (pathEscape .TargetUser) .NetworkID)}}">Authentication</a>
+		<a class="btn" href="{{url (printf "/users/%s/networks/%d/plugins" (pathEscape .TargetUser) .NetworkID)}}">Plugins</a>{{end}}
 		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
 	</div>
 </div>

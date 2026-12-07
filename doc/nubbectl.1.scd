@@ -178,6 +178,25 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api channel delete* <user> <network-id> <name>
 	Part and forget a channel.
 
+*api plugin list* <user> [-network <id>]
+	List the plugins loaded on the server, their state for the user (all
+	networks, or one network) and their settings for that scope. Secret
+	settings only report whether a value is set.
+
+*api plugin enable* <user> <plugin> [-network <id>]++
+*api plugin disable* <user> <plugin> [-network <id>]++
+*api plugin inherit* <user> <plugin> [-network <id>]
+	Enable or disable a plugin for all the user's networks or one network, or
+	remove that choice (*inherit*).
+
+*api plugin set* <user> <plugin> [key=value...] [-stdin <key>] [-network <id>]
+	Change plugin settings: user-wide settings without *-network*,
+	per-network settings with it. Either all values are valid and stored, or
+	none is. An empty value (_key=_) resets a setting to its default;
+	repeating a key builds a list value. *-stdin* reads the value of one
+	setting from the first line of standard input, to keep secrets out of
+	the command line.
+
 *api logs* [options...]
 	Show recent daemon log entries, newest first.
 

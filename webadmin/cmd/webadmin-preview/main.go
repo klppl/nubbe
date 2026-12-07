@@ -40,9 +40,10 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	svc := memory.New(memory.Options{
-		Hostname:  "nubbe-preview.local",
-		Version:   "preview-dev",
-		StartedAt: time.Now().UTC().Add(-3*time.Hour - 14*time.Minute),
+		Hostname:    "nubbe-preview.local",
+		Version:     "preview-dev",
+		StartedAt:   time.Now().UTC().Add(-3*time.Hour - 14*time.Minute),
+		UserPlugins: previewUserPlugins,
 	})
 
 	if err := seed(context.Background(), svc, *password); err != nil {
@@ -141,6 +142,7 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 		return err
 	}
 	seedChannels(ctx, svc, "alice", aliceLibera.ID)
+	seedUserPlugins(svc, "alice", aliceLibera.ID)
 
 	aliceOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
 		Name:    strPtr("OFTC"),
@@ -253,4 +255,43 @@ func seedChannels(ctx context.Context, svc *memory.Service, username string, net
 		}
 		_ = svc.SetChannelState(username, networkID, ch.name, ch.members > 0, ch.topic, ch.members)
 	}
+}
+
+// previewUserPlugins are fake plugin declarations for the plugin pages.
+var previewUserPlugins = []memory.PluginDecl{
+	{
+		Name:        "ignore",
+		Description: "Drops messages from ignored senders before they reach clients or chat history.",
+		Settings: []adminapi.PluginSetting{
+			{Key: "masks", Label: "Ignored masks", Help: "nick or nick!user@host globs.", Type: "list", Scope: "network"},
+			{Key: "global-masks", Label: "Ignored on all networks", Help: "nick!user@host globs applied to every network.", Type: "list", Scope: "user"},
+		},
+	},
+	{
+		Name:        "nickserv",
+		Description: "Identifies with NickServ when connecting.",
+		OptIn:       true,
+		Settings: []adminapi.PluginSetting{
+			{Key: "account", Label: "Account", Type: "text", Scope: "network"},
+			{Key: "password", Label: "Password", Type: "secret", Scope: "network"},
+			{Key: "hold-joins", Label: "Wait for identification before joining channels", Type: "bool", Scope: "network", Default: "true"},
+		},
+	},
+	{
+		Name:        "away",
+		Description: "Sets you away when no client is attached.",
+		Settings: []adminapi.PluginSetting{
+			{Key: "message", Label: "Away message", Type: "text", Scope: "user", Default: "Detached"},
+			{Key: "delay", Label: "Delay (seconds)", Type: "number", Scope: "user", Default: "30"},
+			{Key: "mode", Label: "Mode", Type: "select", Scope: "user", Options: []string{"away", "nick-suffix"}, Default: "away"},
+		},
+	},
+}
+
+func seedUserPlugins(svc *memory.Service, username string, networkID int64) {
+	svc.SetUserPluginValue(username, networkID, "ignore", "masks", "spammer\n*!*@*.example.net")
+	svc.SetUserPluginValue(username, networkID, "nickserv", "enabled", "true")
+	svc.SetUserPluginValue(username, networkID, "nickserv", "account", username)
+	svc.SetUserPluginValue(username, networkID, "nickserv", "password", "preview-password")
+	svc.SetUserPluginValue(username, 0, "away", "delay", "120")
 }

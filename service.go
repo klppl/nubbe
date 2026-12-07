@@ -353,6 +353,45 @@ func init() {
 				},
 			},
 		},
+		"plugin": {
+			children: serviceCommandSet{
+				"list": {
+					usage:  "[-network name]",
+					desc:   "show the plugins loaded on this server and whether they are enabled for you (on all networks, or one network)",
+					handle: handleServicePluginList,
+				},
+				"show": {
+					usage:  "<plugin> [-network name]",
+					desc:   "show a plugin's state and settings",
+					handle: handleServicePluginShow,
+				},
+				"enable": {
+					usage:  "<plugin> [-network name]",
+					desc:   "enable a plugin for all your networks, or one network",
+					handle: handleServicePluginEnable,
+				},
+				"disable": {
+					usage:  "<plugin> [-network name]",
+					desc:   "disable a plugin for all your networks, or one network",
+					handle: handleServicePluginDisable,
+				},
+				"inherit": {
+					usage:  "<plugin> [-network name]",
+					desc:   "remove your enable/disable choice: a network inherits your choice for all networks, which inherits the plugin default",
+					handle: handleServicePluginInherit,
+				},
+				"set": {
+					usage:  "<plugin> <key> <value...> [-network name]",
+					desc:   "change a plugin setting (each value is one item of a list setting); per-network settings apply to the current network unless -network is given",
+					handle: handleServicePluginSet,
+				},
+				"reset": {
+					usage:  "<plugin> <key> [-network name]",
+					desc:   "reset a plugin setting to its default",
+					handle: handleServicePluginReset,
+				},
+			},
+		},
 		"device-certificate": {
 			children: serviceCommandSet{
 				"status": {

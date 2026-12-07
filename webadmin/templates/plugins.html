@@ -1,0 +1,90 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>{{if .NetworkID}}Plugins for {{.NetworkName}}{{else}}Plugins{{if ne .TargetUser .CurrentUser.Username}} for {{.TargetUser}}{{end}}{{end}}</h1>
+	<div class="actions">
+		{{if .NetworkID}}
+		<a class="btn" href="{{url (printf "/users/%s/plugins" (pathEscape .TargetUser))}}">All networks</a>
+		<a class="btn" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}">Back to network settings</a>
+		{{else}}
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Networks</a>
+		<a class="btn" href="{{url (printf "/users/%s/edit" (pathEscape .TargetUser))}}">Back to account</a>
+		{{end}}
+	</div>
+</div>
+
+{{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+{{if .Flash}}<div class="alert alert-ok" role="status">{{.Flash}}</div>{{end}}
+
+<p class="muted">{{if .NetworkID}}Choices made here apply to this network only and override the choices for all networks.{{else}}Choices made here apply to all networks. Plugins with per-network settings are configured from each network's plugin page.{{end}}</p>
+
+{{if .Notice}}
+<div class="card"><p class="muted">{{.Notice}}</p></div>
+{{end}}
+
+{{range $p := .Plugins}}
+{{$base := printf "%s/%s" $.BasePath (pathEscape $p.Name)}}
+<section class="card plugin-card">
+	<div class="plugin-head">
+		<h2>{{$p.Name}}</h2>
+		{{if $p.Enabled}}<span class="badge badge-connected">Enabled</span>{{else}}<span class="badge badge-disabled">Disabled</span>{{end}}
+		{{if $p.OptIn}}<span class="badge badge-info">Opt-in</span>{{end}}
+	</div>
+	{{if $p.Description}}<p>{{$p.Description}}</p>{{end}}
+
+	<form class="plugin-state" method="post" action="{{url (printf "%s/enabled" $base)}}">
+		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+		<label for="plugin-{{$p.Name}}-state">State</label>
+		<select id="plugin-{{$p.Name}}-state" name="state">
+			<option value="inherit"{{if eq $p.State "inherit"}} selected{{end}}>{{$p.InheritLabel}}</option>
+			<option value="enabled"{{if eq $p.State "enabled"}} selected{{end}}>Enabled</option>
+			<option value="disabled"{{if eq $p.State "disabled"}} selected{{end}}>Disabled</option>
+		</select>
+		<button class="btn btn-sm" type="submit">Apply</button>
+	</form>
+
+	{{if $p.Settings}}
+	<form class="plugin-settings" method="post" action="{{url (printf "%s/settings" $base)}}">
+		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+		{{range $st := $p.Settings}}
+		{{$name := printf "setting.%s" $st.Key}}
+		{{if eq $st.Type "bool"}}
+		<div class="checkbox-row">
+			<input type="hidden" name="{{$name}}" value="false">
+			<input id="{{$st.ID}}" name="{{$name}}" type="checkbox" value="true"{{if $st.Checked}} checked{{end}}>
+			<label for="{{$st.ID}}">{{$st.Label}}</label>
+		</div>
+		{{if $st.Help}}<p class="help">{{$st.Help}}</p>{{end}}
+		{{else}}
+		<div class="form-group">
+			<label for="{{$st.ID}}">{{$st.Label}}
+			{{if eq $st.Type "secret"}}{{if $st.IsSet}}<span class="badge badge-info">set</span>{{else}}<span class="badge badge-disabled">not set</span>{{end}}{{end}}
+			</label>
+			{{if eq $st.Type "secret"}}
+			<div class="plugin-secret">
+				<input id="{{$st.ID}}" name="{{$name}}" type="password" autocomplete="new-password" placeholder="{{if $st.IsSet}}Leave empty to keep the current value{{else}}Not set{{end}}">
+				{{if $st.IsSet}}<button class="btn btn-sm btn-danger" type="submit" formaction="{{url (printf "%s/clear" $base)}}" name="key" value="{{$st.Key}}">Clear</button>{{end}}
+			</div>
+			{{else if eq $st.Type "select"}}
+			<select id="{{$st.ID}}" name="{{$name}}">
+				{{range $st.Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+			</select>
+			{{else if eq $st.Type "list"}}
+			<textarea id="{{$st.ID}}" name="{{$name}}" placeholder="{{$st.Default}}">{{$st.Value}}</textarea>
+			{{else if eq $st.Type "number"}}
+			<input id="{{$st.ID}}" name="{{$name}}" type="number" step="1" value="{{$st.Value}}" placeholder="{{$st.Default}}">
+			{{else}}
+			<input id="{{$st.ID}}" name="{{$name}}" type="text" value="{{$st.Value}}" placeholder="{{$st.Default}}">
+			{{end}}
+			{{if $st.Help}}<p class="help">{{$st.Help}}{{if eq $st.Type "list"}} One entry per line.{{end}}</p>{{else if eq $st.Type "list"}}<p class="help">One entry per line.</p>{{end}}
+		</div>
+		{{end}}
+		{{end}}
+		<button class="btn btn-primary" type="submit">Save settings</button>
+		<p class="help">Empty fields use the default shown in grey.</p>
+	</form>
+	{{else}}
+	<p class="muted">No settings {{if $.NetworkID}}for this network{{else}}for all networks{{end}}.</p>
+	{{end}}
+</section>
+{{end}}
+{{end}}

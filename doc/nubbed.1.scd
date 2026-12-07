@@ -651,6 +651,41 @@ character.
 *channel delete* <name>
 	Leave and forget a channel.
 
+*plugin list* [options...]
+	Show the plugins loaded on this server, whether each one is enabled for
+	you, and whether that is your choice or inherited. Without options, shows
+	the state for all your networks.
+
+	Options are:
+
+	*-network* <name>
+		Show the state for one network.
+
+*plugin show* <plugin> [options...]
+	Show a plugin's description, state and settings for all your networks and
+	for the current network (or the one given with *-network*). Secret
+	settings only show whether a value is set.
+
+*plugin enable* <plugin> [options...]++
+*plugin disable* <plugin> [options...]
+	Enable or disable a plugin for all your networks, or with *-network* only
+	for one network. A per-network choice overrides the choice for all
+	networks, which overrides the plugin default (enabled, except for opt-in
+	plugins).
+
+*plugin inherit* <plugin> [options...]
+	Remove the enable/disable choice for all your networks, or with
+	*-network* for one network.
+
+*plugin set* <plugin> <key> <value...> [options...]
+	Change a plugin setting. For list settings, each value is one item (quote
+	items containing spaces); for other settings, the values are joined with
+	spaces. Per-network settings apply to the current network unless
+	*-network* is given.
+
+*plugin reset* <plugin> <key> [options...]
+	Reset a plugin setting to its default.
+
 *device-certificate status*
 	Show a list of saved device certificates.
 

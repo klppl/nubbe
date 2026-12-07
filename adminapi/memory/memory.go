@@ -28,6 +28,9 @@ type Options struct {
 	StartedAt  time.Time
 	BcryptCost int // 0 uses bcrypt.DefaultCost
 	MaxLogs    int // 0 defaults to 1000
+	// UserPlugins declares fake plugins for the per-user plugin pages (see
+	// userplugins.go). Nil means no plugins are loaded.
+	UserPlugins []PluginDecl
 }
 
 type userEntry struct {
@@ -59,6 +62,10 @@ type Service struct {
 	plugins    []adminapi.PluginInfo
 	traffic    map[int64]adminapi.TrafficStats
 	broadcasts []string
+
+	// User plugins area state, see userplugins.go.
+	userPlugins      []PluginDecl
+	userPluginValues map[userPluginKey]string
 }
 
 // New creates a new in-memory adminapi.Service.
@@ -100,6 +107,9 @@ func New(opts Options) *Service {
 		dummyHash:  dummy,
 		nextNetID:  1,
 		users:      make(map[string]*userEntry),
+
+		userPlugins:      clonePluginDecls(opts.UserPlugins),
+		userPluginValues: make(map[userPluginKey]string),
 	}
 }
 
