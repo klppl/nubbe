@@ -36,6 +36,8 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   - **Plugins (`/server/plugins`)**: lists enabled compiled-in plugins, the hook
     interfaces each implements, the BouncerServ commands it provides, and
     whether it has been automatically disabled after repeated panics.
+  - **Plugin page (`/server/plugins/{name}`)**: the plugin's server-wide
+    panels and actions (see *Plugin panels and actions* below).
   - **Traffic (`/server/traffic`)**: per-user totals and per-network upstream
     IRC byte and message counters (human-readable sizes) measured since each
     network's current upstream connection was established, with user filtering
@@ -120,6 +122,47 @@ list|enable|disable|inherit|set`, and in the JSON API:
 
 Secret settings are returned with an empty `value` and `is_set`. When no
 plugins are loaded, the API answers `400 invalid` and the page says so.
+
+The admin *Users* list links each user's *Plugins* page, and the networks
+list each network's.
+
+### Plugin panels and actions
+
+Plugins implementing `PanelProvider` / `ActionProvider` (see
+[plugins.md](plugins.md)) get ZNC-style module pages without any template of
+their own. On each enabled plugin's card, below its settings:
+
+- **Panels** are read-only tables (*Empty* text when there are no rows).
+  Row buttons are small POST forms carrying the row's preset values.
+- **Actions** are forms generated from the action's fields, typed like the
+  settings form; secret fields are never prefilled. *Danger* actions use a
+  red button.
+- **Confirmation**: there are no JavaScript dialogs under the strict CSP.
+  Action forms carry a required "confirm" checkbox showing the plugin's
+  *Confirm* text; row buttons of such actions open a confirmation page that
+  re-posts the preset values (never secret ones). The server rejects an
+  unconfirmed run either way.
+- After a run, the browser is redirected back to the card with the result
+  (or the error) as a one-shot message kept server-side per session, never
+  in the URL.
+
+Server-wide panels and actions are on the admin-only page
+`/server/plugins/{name}`. Non-admins only see and run their own user and
+network scopes; every POST needs the session's CSRF token.
+
+The same is available as BouncerServ `plugin ui|run` (with `-server` for
+admins; actions with a confirmation need `-yes`), as `nubbectl api plugin
+ui|run`, and in the JSON API:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/v1/plugins/{name}/ui` | server-wide panels and actions |
+| `POST` | `/v1/plugins/{name}/actions/{action}` | run a server-wide action: `{"field": "value", ...}` → `{"message": "..."}` |
+| `GET` | `/v1/users/{u}/plugins/{name}/ui[?network=ID]` | panels and actions of the user or network scope |
+| `POST` | `/v1/users/{u}/plugins/{name}/actions/{action}[?network=ID]` | run an action of that scope |
+
+Disabled plugins answer `400 invalid`; unknown plugins and actions `404`;
+invalid field values and plugin failures `400` with the plugin's message.
 
 ## Security model
 

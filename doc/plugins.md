@@ -159,7 +159,13 @@ each user decides how they apply to them, like ZNC user and network modules.
   (`ScopeServer`, admins only). The web admin UI, JSON API and nubbectl render
   them generically, like ZNC module pages. Field values are validated against
   the declared fields before `RunAction` is called. Both run on web/API
-  goroutines, so they must be safe for concurrent use.
+  goroutines (and on the caller's user goroutine for BouncerServ `plugin
+  ui|run`), so they must be safe for concurrent use and must not wait for a
+  user's event loop. `UIRequest.Admin` is true for the server scope and, in
+  user and network scopes, reports whether the *target* user is an
+  administrator (an admin acting for another user gets that user's view).
+  Return errors with user-facing messages: they are shown as-is. See
+  [webadmin.md](webadmin.md#plugin-panels-and-actions).
 
 Every hook, command and `Init` receives a `Host` scoped to the plugin, so
 storage and settings never leak between plugins.

@@ -197,6 +197,17 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	setting from the first line of standard input, to keep secrets out of
 	the command line.
 
+*api plugin ui* [<user>] <plugin> [-network <id>] [-server]
+	Show a plugin's panels (tables, with the *plugin run* arguments of each
+	row's buttons) and actions (with their fields) for the user, one of the
+	user's networks, or the whole server (no user, or *-server*).
+
+*api plugin run* [<user>] <plugin> <action> [key=value...] [-stdin <key>] [-network <id>] [-server]
+	Run a plugin action in the same scopes and print its result. Field
+	values are validated against the action's fields; empty fields use their
+	defaults; repeating a key builds a list value; *-stdin* reads one field
+	from standard input. Actions run without asking for confirmation.
+
 *api logs* [options...]
 	Show recent daemon log entries, newest first.
 

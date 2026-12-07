@@ -1,0 +1,18 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>{{.Action}}</h1>
+</div>
+
+<section class="card">
+	<p><strong>{{.Plugin}}</strong>: {{.Confirm}}</p>
+	<form method="post" action="{{url .Path}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<input type="hidden" name="confirm" value="yes">
+		{{range .Values}}<input type="hidden" name="{{.Key}}" value="{{.Val}}">{{end}}
+		<div class="actions">
+			<button type="submit" class="btn{{if .Danger}} btn-danger{{else}} btn-primary{{end}}">{{.Action}}</button>
+			<a class="btn" href="{{url .Return}}">Cancel</a>
+		</div>
+	</form>
+</section>
+{{end}}

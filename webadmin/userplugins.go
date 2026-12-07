@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	registerPage("plugins", "templates/plugins.html")
+	registerPage("plugins", "templates/plugins.html", "templates/plugin_ui.html")
 }
 
 // registerUserPluginRoutes registers the web routes of the userplugins area:
@@ -48,6 +48,8 @@ type pluginView struct {
 	State        string
 	InheritLabel string
 	Settings     []pluginSettingView
+	// UI holds the plugin's panels and actions (nil if disabled).
+	UI *pluginUIView
 }
 
 type pluginsPageData struct {
@@ -176,7 +178,12 @@ func (s *server) loadPluginsPage(r *http.Request, user string, networkID int64) 
 		}
 	}
 	for _, p := range plugins {
-		d.Plugins = append(d.Plugins, newPluginView(p, inherited[p.Name], networkID))
+		v := newPluginView(p, inherited[p.Name], networkID)
+		if p.Enabled {
+			actionsBase := d.BasePath + "/" + url.PathEscape(p.Name) + "/actions"
+			v.UI = s.loadPluginUIView(r, user, networkID, p.Name, actionsBase)
+		}
+		d.Plugins = append(d.Plugins, v)
 	}
 	return d, nil
 }
@@ -188,8 +195,11 @@ func (s *server) renderPluginsPage(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	d.Error = errMsg
-	if r.Method == http.MethodGet && r.URL.Query().Get("saved") != "" {
-		d.Flash = "Plugin settings saved."
+	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("saved") != "" {
+			d.Flash = "Plugin settings saved."
+		}
+		s.popFlash(r, &d.basePageData)
 	}
 	s.renderPage(w, status, "plugins", d)
 }

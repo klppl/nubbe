@@ -66,6 +66,10 @@ type Service struct {
 	// User plugins area state, see userplugins.go.
 	userPlugins      []PluginDecl
 	userPluginValues map[userPluginKey]string
+
+	// Plugin panels and actions, see pluginui.go.
+	pluginUIs  map[pluginUIKey]*PluginUIDecl
+	actionRuns []PluginActionRun
 }
 
 // New creates a new in-memory adminapi.Service.

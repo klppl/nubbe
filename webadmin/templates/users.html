@@ -35,6 +35,7 @@
 					<div class="actions">
 						<a class="btn btn-sm" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit</a>
 						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks" (pathEscape .Username))}}">Networks</a>
+						<a class="btn btn-sm" href="{{url (printf "/users/%s/plugins" (pathEscape .Username))}}">Plugins</a>
 						<form class="inline-form" method="post" action="{{url (printf "/users/%s/delete" (pathEscape .Username))}}">
 							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 							<button type="submit" class="btn btn-danger btn-sm">Delete</button>

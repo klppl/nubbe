@@ -23,7 +23,7 @@
 
 {{range $p := .Plugins}}
 {{$base := printf "%s/%s" $.BasePath (pathEscape $p.Name)}}
-<section class="card plugin-card">
+<section class="card plugin-card" id="plugin-{{$p.Name}}">
 	<div class="plugin-head">
 		<h2>{{$p.Name}}</h2>
 		{{if $p.Enabled}}<span class="badge badge-connected">Enabled</span>{{else}}<span class="badge badge-disabled">Disabled</span>{{end}}
@@ -84,6 +84,12 @@
 	</form>
 	{{else}}
 	<p class="muted">No settings {{if $.NetworkID}}for this network{{else}}for all networks{{end}}.</p>
+	{{end}}
+
+	{{if not $p.UI.Empty}}
+	<div class="plugin-ui">
+		{{template "plugin_ui" $p.UI}}
+	</div>
 	{{end}}
 </section>
 {{end}}

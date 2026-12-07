@@ -54,6 +54,8 @@ type server struct {
 	userRL   *rateLimiter
 	tmpls    *templateSet
 	mux      *http.ServeMux
+
+	flashes flashStore // one-shot messages after redirects, see pluginui.go
 }
 
 // New constructs an http.Handler serving the Nubbe web admin interface.
@@ -171,6 +173,7 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.registerNetAuthRoutes()
 	s.registerOpsRoutes()
 	s.registerUserPluginRoutes()
+	s.registerPluginUIRoutes()
 }
 
 func (s *server) securityHeaders(next http.Handler) http.Handler {
