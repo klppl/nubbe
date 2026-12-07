@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -495,21 +496,9 @@ func parsePlugins(dirs []*scfg.Directive) ([]plugin.PluginConfig, error) {
 		}
 		seen[name] = struct{}{}
 
-		var cfg map[string][]string
-		if len(dir.Children) > 0 {
-			cfg = make(map[string][]string, len(dir.Children))
-			for _, child := range dir.Children {
-				if len(child.Children) > 0 {
-					return nil, fmt.Errorf("directive plugin %q: key %q does not accept nested blocks", name, child.Name)
-				}
-				if len(child.Params) == 0 {
-					if _, exists := cfg[child.Name]; !exists {
-						cfg[child.Name] = []string{}
-					}
-					continue
-				}
-				cfg[child.Name] = append(cfg[child.Name], child.Params...)
-			}
+		cfg, err := pluginOptions(dir.Children)
+		if err != nil {
+			return nil, fmt.Errorf("directive plugin %q: %w", name, err)
 		}
 
 		out = append(out, plugin.PluginConfig{
@@ -518,6 +507,35 @@ func parsePlugins(dirs []*scfg.Directive) ([]plugin.PluginConfig, error) {
 		})
 	}
 	return out, nil
+}
+
+// ReadPluginOptions parses a flat scfg block for a server plugin.
+func ReadPluginOptions(r io.Reader) (map[string][]string, error) {
+	block, err := scfg.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	return pluginOptions(block)
+}
+
+func pluginOptions(block scfg.Block) (map[string][]string, error) {
+	if len(block) == 0 {
+		return nil, nil
+	}
+	cfg := make(map[string][]string, len(block))
+	for _, directive := range block {
+		if directive.Children != nil {
+			return nil, fmt.Errorf("key %q does not accept nested blocks", directive.Name)
+		}
+		if len(directive.Params) == 0 {
+			if _, exists := cfg[directive.Name]; !exists {
+				cfg[directive.Name] = []string{}
+			}
+			continue
+		}
+		cfg[directive.Name] = append(cfg[directive.Name], directive.Params...)
+	}
+	return cfg, nil
 }
 
 func parseDriverSource(name string, params []string) (driver, source string, err error) {

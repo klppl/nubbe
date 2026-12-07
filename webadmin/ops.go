@@ -24,6 +24,8 @@ func init() {
 func (s *server) registerOpsRoutes() {
 	s.mux.Handle("GET /server", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerInfo))))
 	s.mux.Handle("GET /server/plugins", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPlugins))))
+	s.mux.Handle("POST /server/plugins", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPluginsPost))))
+	s.mux.Handle("POST /server/settings/{key}", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerSettingPost))))
 	s.mux.Handle("GET /server/traffic", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerTraffic))))
 	s.mux.Handle("GET /fragments/server/traffic", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerTrafficFragment))))
 	s.mux.Handle("GET /server/broadcast", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerBroadcastGet))))
@@ -32,8 +34,9 @@ func (s *server) registerOpsRoutes() {
 
 type serverInfoPageData struct {
 	basePageData
-	Tab  string
-	Info *adminapi.ServerInfo
+	Tab      string
+	Info     *adminapi.ServerInfo
+	Settings []adminapi.ServerSetting
 }
 
 func (s *server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
@@ -42,32 +45,43 @@ func (s *server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
-	d := serverInfoPageData{
-		basePageData: s.newBaseData(r, "Server info — Nubbe admin", "server"),
-		Tab:          "info",
-		Info:         info,
-	}
-	s.renderPage(w, http.StatusOK, "server_info", d)
-}
-
-type serverPluginsPageData struct {
-	basePageData
-	Tab     string
-	Plugins []adminapi.PluginInfo
-}
-
-func (s *server) handleServerPlugins(w http.ResponseWriter, r *http.Request) {
-	plugins, err := s.svc.ListPlugins(r.Context())
+	settings, err := s.svc.GetServerSettings(r.Context())
 	if err != nil {
 		s.handleServiceError(w, r, err)
 		return
 	}
-	d := serverPluginsPageData{
-		basePageData: s.newBaseData(r, "Plugins — Nubbe admin", "server"),
-		Tab:          "plugins",
-		Plugins:      plugins,
+	d := serverInfoPageData{
+		basePageData: s.newBaseData(r, "Server info — Nubbe admin", "server"),
+		Tab:          "info",
+		Info:         info,
+		Settings:     settings,
 	}
-	s.renderPage(w, http.StatusOK, "server_plugins", d)
+	if r.URL.Query().Get("saved") == "1" {
+		d.Flash = "Server setting saved."
+	}
+	s.renderPage(w, http.StatusOK, "server_info", d)
+}
+
+func (s *server) handleServerSettingPost(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	var err error
+	switch r.PostForm.Get("action") {
+	case "reset":
+		err = s.svc.ResetServerSetting(r.Context(), key)
+	case "save":
+		if !r.PostForm.Has("value") {
+			err = adminapi.InvalidError("value is required")
+		} else {
+			err = s.svc.UpdateServerSetting(r.Context(), key, r.PostForm.Get("value"))
+		}
+	default:
+		err = adminapi.InvalidError("unknown action")
+	}
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, s.url("/server?saved=1"), http.StatusSeeOther)
 }
 
 type trafficRow struct {

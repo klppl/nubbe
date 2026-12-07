@@ -23,6 +23,7 @@ func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, er
 	cfg := s.srv.Config()
 
 	s.srv.lock.Lock()
+	tlsConfigured := s.srv.tlsConfigured
 	rawListeners := slices.Clone(s.srv.listenAddrs)
 	if len(rawListeners) == 0 && len(s.srv.listeners) > 0 {
 		rawListeners = make([]string, 0, len(s.srv.listeners))
@@ -45,6 +46,7 @@ func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, er
 
 	return &adminapi.ServerInfo{
 		Hostname:          cfg.Hostname,
+		TLSConfigured:     tlsConfigured,
 		Title:             cfg.Title,
 		Listeners:         listeners,
 		MaxUserNetworks:   cfg.MaxUserNetworks,
@@ -86,7 +88,7 @@ func (s *adminService) ListPlugins(ctx context.Context) ([]adminapi.PluginInfo, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	infos := s.srv.plugins.PluginInfos()
+	infos := s.srv.pluginManager().PluginInfos()
 	out := make([]adminapi.PluginInfo, len(infos))
 	for i, info := range infos {
 		out[i] = adminapi.PluginInfo{

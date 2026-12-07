@@ -155,3 +155,13 @@ CREATE TABLE "Message" (
 CREATE INDEX "MessageIndex" ON "Message" (target, time);
 CREATE INDEX "Message_target_index" ON "MessageTarget" (target);
 CREATE INDEX "MessageSearchIndex" ON "Message" USING GIN (text_search);
+
+CREATE TABLE server_plugin (
+	name TEXT PRIMARY KEY NOT NULL,
+	config TEXT NOT NULL,
+	position INTEGER NOT NULL
+);
+CREATE TABLE server_setting (
+	key TEXT PRIMARY KEY NOT NULL,
+	value TEXT NOT NULL
+);

@@ -259,6 +259,9 @@ func (m *Manager) SetBackend(b Backend) {
 		return
 	}
 	for _, e := range m.entries {
+		if m.reused[e.name] {
+			continue
+		}
 		if b == nil {
 			e.host = nil
 		} else {
@@ -267,7 +270,7 @@ func (m *Manager) SetBackend(b Backend) {
 	}
 }
 
-// Init calls Init on every Initializer plugin, in configured order.
+// Init starts each new Initializer in configured order. Lifecycle calls must be serialized.
 func (m *Manager) Init(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -276,7 +279,20 @@ func (m *Manager) Init(ctx context.Context) error {
 		if ie.entry.host == nil {
 			return fmt.Errorf("plugin: Init called before SetBackend")
 		}
-		if err := m.callInit(ctx, ie); err != nil {
+	}
+	var started []*pluginEntry
+	for _, ie := range m.initializers {
+		if ie.entry.cancel != nil {
+			continue
+		}
+		pluginCtx, cancel := context.WithCancel(ctx)
+		ie.entry.cancel = cancel
+		started = append(started, ie.entry)
+		if err := m.callInit(pluginCtx, ie); err != nil {
+			for _, entry := range started {
+				entry.cancel()
+				entry.cancel = nil
+			}
 			return fmt.Errorf("plugin: initializing %q: %w", ie.entry.name, err)
 		}
 	}

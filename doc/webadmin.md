@@ -29,13 +29,15 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
 - **Server operations (`/server`)** *(admins only)*: tabbed overview of daemon
   operations corresponding to ZNC's global settings, modules, traffic, and
   broadcast pages:
-  - **Info (`/server`)**: read-only summary of the active configuration
-    (hostname, title, listener URLs, max user networks, MOTD, upstream TLS
-    policy, database driver, and message store kind). Secrets, credentials, and
-    database DSNs are never exposed.
-  - **Plugins (`/server/plugins`)**: lists enabled compiled-in plugins, the hook
-    interfaces each implements, the BouncerServ commands it provides, and
-    whether it has been automatically disabled after repeated panics.
+  - **Info (`/server`)**: edit the title, MOTD and max networks per user.
+    Overrides are stored in the database and take effect immediately. Each
+    setting shows its source and can be reset to the current file value.
+    Listeners, TLS configuration, database and message-store settings are
+    read-only. Authentication and upstream TLS policy also follow the file.
+  - **Plugins (`/server/plugins`)**: browse compiled-in modules, confirm loads
+    and unloads, and edit options for admin-managed modules. Modules loaded
+    from the configuration file are read-only and take precedence over a
+    database entry with the same name.
   - **Traffic (`/server/traffic`)**: per-user totals and per-network upstream
     IRC byte and message counters (human-readable sizes) measured since each
     network's current upstream connection was established, with user filtering
@@ -50,6 +52,26 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   (`GET /v1/server/info`, `GET /v1/server/plugins`,
   `GET /v1/server/traffic[?username=]`, `POST /v1/server/broadcast`) and via
   `nubbectl api server info|plugins|traffic|broadcast`.
+
+### Server plugin and setting commands
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/v1/server/plugins/catalog` | List compiled-in plugins and effective configuration |
+| POST | `/v1/server/plugins` | Load with `{"name":"highlight","config":{"keyword":["alert"]}}` |
+| PUT | `/v1/server/plugins/{name}` | Replace options with a JSON object mapping keys to arrays of strings |
+| DELETE | `/v1/server/plugins/{name}` | Unload an admin-managed plugin |
+| GET | `/v1/server/settings` | List editable settings with effective values and sources |
+| PUT | `/v1/server/settings/{key}` | Set an override with `{"value":"..."}` |
+| DELETE | `/v1/server/settings/{key}` | Reset a setting to the config file |
+
+Use `nubbectl api server plugin list|load|unload|config` with `-config FILE`
+to read plugin options in scfg format. For example, run
+`nubbectl api server plugin load highlight -config highlight.scfg`.
+Use `nubbectl api server settings show|set|reset` with the keys `title`,
+`motd` and `max-user-networks`. The limit applies when users add networks.
+A value of `-1` allows unlimited networks. Settings that affect who can
+authenticate or connect insecurely require configuration-file changes.
 
 ## Channels
 

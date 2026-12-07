@@ -854,7 +854,7 @@ func (u *user) run() {
 			if !dc.impersonating {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
-			if u.srv.plugins != nil {
+			if u.srv.pluginManager() != nil {
 				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
 		case eventDownstreamDisconnected:
@@ -884,7 +884,7 @@ func (u *user) run() {
 			if !dc.impersonating {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
-			if removed && u.srv.plugins != nil {
+			if removed && u.srv.pluginManager() != nil {
 				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
 		case eventDownstreamMessage:
@@ -954,7 +954,7 @@ func (u *user) run() {
 
 func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn) {
 	defer func() {
-		if u.srv.plugins != nil {
+		if u.srv.pluginManager() != nil {
 			u.srv.dispatchUpstreamDisconnected(ctx, u.Username, uc.network.GetName(), uc.nick, uc.network.lastError)
 		}
 	}()
@@ -1475,7 +1475,7 @@ func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
 		time.AfterFunc(joinDelay, release(false))
 	}
 
-	if u.srv.plugins != nil {
+	if u.srv.pluginManager() != nil {
 		var mu sync.Mutex
 		open := true
 		hold := func() func() {

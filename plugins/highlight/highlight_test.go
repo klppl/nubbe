@@ -12,6 +12,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/plugintest"
 	"github.com/klppl/nubbe/plugins/highlight"
 )
 
@@ -195,4 +196,16 @@ func TestHighlightLogsSendError(t *testing.T) {
 	if !strings.Contains(buf.String(), "queue full") {
 		t.Fatalf("expected send error to be logged, got:\n%s", buf.String())
 	}
+}
+
+func TestServerSettings(t *testing.T) {
+	meta, err := plugin.DefaultRegistry.ServerMetadata("highlight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := plugin.NormalizeServerConfig(meta, map[string][]string{"keyword": {"one\ntwo"}})
+	if err != nil || !slices.Equal(cfg["keyword"], []string{"one", "two"}) {
+		t.Fatalf("typed keywords = %v, %v", cfg, err)
+	}
+	plugintest.New(t, highlight.New, cfg)
 }

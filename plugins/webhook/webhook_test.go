@@ -599,3 +599,15 @@ func TestBoundedQueueDropsWhenFull(t *testing.T) {
 		t.Fatalf("Dropped() = %d, want 3", got)
 	}
 }
+
+func TestServerSettings(t *testing.T) {
+	meta, err := plugin.DefaultRegistry.ServerMetadata("webhook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := plugin.NormalizeServerConfig(meta, map[string][]string{"allow-private-targets": {"1"}})
+	if err != nil || !slices.Equal(cfg["allow-private-targets"], []string{"true"}) {
+		t.Fatalf("typed options = %v, %v", cfg, err)
+	}
+	plugintest.New(t, New, cfg)
+}

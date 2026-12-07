@@ -237,7 +237,7 @@ func handleServicePluginInherit(ctx *serviceContext, params []string) error {
 
 // pluginSettingDecl returns the declaration of a plugin setting.
 func pluginSettingDecl(srv *Server, name, key string) (plugin.Setting, error) {
-	infos := srv.plugins.PluginInfos()
+	infos := srv.pluginManager().PluginInfos()
 	if len(infos) == 0 {
 		return plugin.Setting{}, errNoPlugins
 	}

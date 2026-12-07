@@ -42,9 +42,13 @@ marked as away by default.
 
 nubbed will reload the configuration file, the TLS certificate/key and the MOTD
 file when it receives the HUP signal. The configuration options _listen_, _db_,
-_message-store_, _plugin_ and the path of _log-file_ cannot be reloaded. On HUP,
+_message-store_ and the path of _log-file_ cannot be reloaded. On HUP,
 the log file is also reopened, so that it can be rotated by external tools such
 as logrotate.
+
+Administrators can override the title, MOTD and maximum user network count
+while nubbed is running. Overrides are stored in the database and reapplied
+on HUP. Resetting an override restores the current configuration-file value.
 
 Administrators can broadcast a message to all bouncer users via _/notice
 $<hostname> <text>_, or via _/notice $\* <text>_ if the connection isn't bound
@@ -407,8 +411,11 @@ The following directives are supported:
 	}
 	```
 
-	Changes to _plugin_ directives require a restart of nubbed. On HUP, nubbed
-	logs a warning if the plugin configuration has changed.
+	nubbed applies plugin directive changes on HUP. Administrators may also load
+	and configure plugins from the web admin interface or with _nubbectl api
+	server plugin_. These entries persist in the database and run after plugins
+	from the configuration file, which take precedence over an entry with the
+	same name.
 
 # SECURITY
 

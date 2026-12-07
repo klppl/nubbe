@@ -3,10 +3,12 @@ package memory
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/plugin"
 )
 
 func (s *Service) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, error) {
@@ -17,23 +19,31 @@ func (s *Service) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, error) 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	info := s.baseServerInfo()
+	for key, value := range s.settingsOverrides {
+		switch key {
+		case "title":
+			info.Title = value
+		case "motd":
+			info.MOTD = value
+		case "max-user-networks":
+			info.MaxUserNetworks, _ = strconv.Atoi(value)
+		}
+	}
+	return info, nil
+}
+
+func (s *Service) baseServerInfo() *adminapi.ServerInfo {
 	if s.serverInfo != nil {
 		cp := *s.serverInfo
-		cp.Listeners = slices.Clone(s.serverInfo.Listeners)
-		if cp.Listeners == nil {
-			cp.Listeners = []string{}
-		}
-		return &cp, nil
+		cp.Listeners = append([]string{}, s.serverInfo.Listeners...)
+		return &cp
+	}
+	return &adminapi.ServerInfo{
+		Hostname: s.hostname, Listeners: []string{}, MaxUserNetworks: -1,
+		UpstreamTLSPolicy: "allow", DatabaseDriver: "memory", MessageStore: "memory",
 	}
 
-	return &adminapi.ServerInfo{
-		Hostname:          s.hostname,
-		Listeners:         []string{},
-		MaxUserNetworks:   -1,
-		UpstreamTLSPolicy: "allow",
-		DatabaseDriver:    "memory",
-		MessageStore:      "memory",
-	}, nil
 }
 
 func (s *Service) ListPlugins(ctx context.Context) ([]adminapi.PluginInfo, error) {
@@ -52,6 +62,16 @@ func (s *Service) ListPlugins(ctx context.Context) ([]adminapi.PluginInfo, error
 			Commands: slices.Clone(p.Commands),
 			Disabled: p.Disabled,
 		}
+	}
+	for _, p := range s.adminPlugins {
+		if slices.ContainsFunc(s.plugins, func(info adminapi.PluginInfo) bool { return info.Name == p.Name }) {
+			continue
+		}
+		meta, err := plugin.DefaultRegistry.ServerMetadata(p.Name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, adminapi.PluginInfo{Name: p.Name, Hooks: meta.Hooks, Commands: meta.Commands})
 	}
 	return out, nil
 }

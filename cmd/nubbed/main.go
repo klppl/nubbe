@@ -207,15 +207,16 @@ func main() {
 	}
 
 	srv := nubbe.NewServer(db)
-	srv.SetConfig(serverCfg)
-	srv.SetListeners(cfg.Listen)
 	srv.SetLogging(logs)
+	if err := srv.SetFileConfig(context.Background(), serverCfg); err != nil {
+		fatal("failed to apply server settings", "err", err)
+	}
+	srv.SetListeners(cfg.Listen)
+	srv.SetTLSConfigured(cfg.TLS != nil)
 
-	pluginMgr, err := initPlugins(cfg.Plugins, logger)
-	if err != nil {
+	if err := srv.SetFilePlugins(context.Background(), cfg.Plugins); err != nil {
 		fatal("failed to initialize plugins", "err", err)
 	}
-	srv.SetPlugins(pluginMgr)
 
 	var tlsCfg *tls.Config
 	if cfg.TLS != nil {
@@ -435,11 +436,15 @@ func main() {
 				if err := logs.Apply(logOptions(raw.Log)); err != nil {
 					logger.Warn("failed to apply log configuration", "err", err)
 				}
-				if !pluginConfigsEqual(cfg.Plugins, raw.Plugins) {
-					logger.Warn("plugin configuration changed; restart required to apply changes")
+				if err := srv.SetFilePlugins(context.Background(), raw.Plugins); err != nil {
+					logger.Error("failed to reload plugins", "err", err)
 				}
 				warnConfig(raw)
-				srv.SetConfig(serverCfg)
+				// The message store is selected at startup.
+				serverCfg.MsgStore = srv.Config().MsgStore
+				if err := srv.SetFileConfig(context.Background(), serverCfg); err != nil {
+					logger.Error("failed to reload server settings", "err", err)
+				}
 			}
 		case syscall.SIGINT, syscall.SIGTERM:
 			for _, httpSrv := range httpServers {

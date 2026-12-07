@@ -2,6 +2,31 @@
 {{template "server_nav" .}}
 
 <div class="card">
+	<h2 class="section-title">Edit server settings</h2>
+	{{range .Settings}}
+	<form method="post" action="{{url (printf "/server/settings/%s" .Key)}}">
+		<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+		<div class="field">
+			<label for="server-{{.Key}}">{{if eq .Key "title"}}Title{{else if eq .Key "motd"}}MOTD{{else}}Max networks per user{{end}}</label>
+			<span class="badge badge-info">{{if eq .Source "override"}}Override{{else}}Config file{{end}}</span>
+			{{if eq .Key "motd"}}
+			<textarea id="server-{{.Key}}" name="value" rows="4">{{.Value}}</textarea>
+			{{else if eq .Key "max-user-networks"}}
+			<input id="server-{{.Key}}" name="value" type="number" min="-1" value="{{.Value}}" required>
+			<p class="help">Use -1 for unlimited networks.</p>
+			{{else}}
+			<input id="server-{{.Key}}" name="value" type="text" value="{{.Value}}">
+			{{end}}
+		</div>
+		<button class="btn" type="submit" name="action" value="save">Save</button>
+		{{if eq .Source "override"}}
+		<button class="btn" type="submit" name="action" value="reset" formnovalidate>Reset to config file</button>
+		{{end}}
+	</form>
+	{{end}}
+</div>
+
+<div class="card">
 	<h2 class="section-title">Running configuration</h2>
 	<p class="help">Read-only summary of the active daemon configuration. Secrets and database credentials are never shown.</p>
 
@@ -11,12 +36,8 @@
 			<dd class="mono">{{if .Info.Hostname}}{{.Info.Hostname}}{{else}}—{{end}}</dd>
 		</div>
 		<div class="kv-item">
-			<dt>Title</dt>
-			<dd>{{if .Info.Title}}{{.Info.Title}}{{else}}<span class="muted">—</span>{{end}}</dd>
-		</div>
-		<div class="kv-item">
-			<dt>Max networks per user</dt>
-			<dd>{{if lt .Info.MaxUserNetworks 0}}Unlimited (-1){{else}}{{.Info.MaxUserNetworks}}{{end}}</dd>
+			<dt>Listener TLS certificate</dt>
+			<dd>{{if .Info.TLSConfigured}}Configured{{else}}Not configured{{end}}</dd>
 		</div>
 		<div class="kv-item">
 			<dt>Upstream TLS policy</dt>
@@ -54,12 +75,4 @@
 	{{end}}
 </div>
 
-<div class="card">
-	<h2 class="section-title">MOTD</h2>
-	{{if .Info.MOTD}}
-	<pre class="motd-pre">{{.Info.MOTD}}</pre>
-	{{else}}
-	<p class="muted">No MOTD configured.</p>
-	{{end}}
-</div>
 {{end}}

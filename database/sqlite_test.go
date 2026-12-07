@@ -60,6 +60,7 @@ func TestSqliteMigrations(t *testing.T) {
 	}
 
 	// The migrated schema must support the latest columns.
+	testServerOptionsRoundTrip(t, db)
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
 }
 
@@ -91,4 +92,13 @@ func TestSqliteDebugTargets(t *testing.T) {
 	defer db.Close()
 
 	testDebugTargets(t, db)
+}
+
+func TestSqliteServerOptions(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	testServerOptionsRoundTrip(t, db)
 }

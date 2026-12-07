@@ -14,6 +14,7 @@ type ServerInfo struct {
 	Listeners         []string `json:"listeners"`
 	MaxUserNetworks   int      `json:"max_user_networks"`
 	MOTD              string   `json:"motd"`
+	TLSConfigured     bool     `json:"tls_configured"`
 	UpstreamTLSPolicy string   `json:"upstream_tls_policy"`
 	DatabaseDriver    string   `json:"database_driver"`
 	MessageStore      string   `json:"message_store"`
@@ -59,6 +60,7 @@ func FromServerInfo(info *adminapi.ServerInfo) ServerInfo {
 		Listeners:         nonNilSlice(info.Listeners),
 		MaxUserNetworks:   info.MaxUserNetworks,
 		MOTD:              info.MOTD,
+		TLSConfigured:     info.TLSConfigured,
 		UpstreamTLSPolicy: info.UpstreamTLSPolicy,
 		DatabaseDriver:    info.DatabaseDriver,
 		MessageStore:      info.MessageStore,
@@ -72,6 +74,7 @@ func (i ServerInfo) toAPI() *adminapi.ServerInfo {
 		Listeners:         slices.Clone(i.Listeners),
 		MaxUserNetworks:   i.MaxUserNetworks,
 		MOTD:              i.MOTD,
+		TLSConfigured:     i.TLSConfigured,
 		UpstreamTLSPolicy: i.UpstreamTLSPolicy,
 		DatabaseDriver:    i.DatabaseDriver,
 		MessageStore:      i.MessageStore,

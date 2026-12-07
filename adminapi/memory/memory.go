@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/plugin"
 )
 
 var _ adminapi.Service = (*Service)(nil)
@@ -58,10 +59,12 @@ type Service struct {
 	logs      []adminapi.LogRecord
 
 	// Ops area state.
-	serverInfo *adminapi.ServerInfo
-	plugins    []adminapi.PluginInfo
-	traffic    map[int64]adminapi.TrafficStats
-	broadcasts []string
+	serverInfo        *adminapi.ServerInfo
+	plugins           []adminapi.PluginInfo
+	adminPlugins      []plugin.PluginConfig
+	settingsOverrides map[string]string
+	traffic           map[int64]adminapi.TrafficStats
+	broadcasts        []string
 
 	// User plugins area state, see userplugins.go.
 	userPlugins      []PluginDecl

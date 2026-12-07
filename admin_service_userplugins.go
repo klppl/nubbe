@@ -58,8 +58,8 @@ func (s *adminService) userPluginScope(ctx context.Context, username string, net
 	return "", adminapi.ErrNotFound
 }
 
-func (s *adminService) pluginInfo(name string) (plugin.Info, error) {
-	infos := s.srv.plugins.PluginInfos()
+func userPluginInfo(manager *plugin.Manager, name string) (plugin.Info, error) {
+	infos := manager.PluginInfos()
 	if len(infos) == 0 {
 		return plugin.Info{}, errNoPlugins
 	}
@@ -92,7 +92,8 @@ func settingScope(networkID int64) plugin.Scope {
 }
 
 func (s *adminService) ListUserPlugins(ctx context.Context, username string, networkID int64) ([]adminapi.UserPlugin, error) {
-	infos := s.srv.plugins.PluginInfos()
+	manager := s.srv.pluginManager()
+	infos := manager.PluginInfos()
 	if len(infos) == 0 {
 		return nil, errNoPlugins
 	}
@@ -115,7 +116,7 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 			OptIn:       info.OptIn,
 			Enabled:     !info.OptIn,
 		}
-		if host := s.srv.plugins.HostFor(info.Name); host != nil {
+		if host := manager.HostFor(info.Name); host != nil {
 			up.Enabled = host.Enabled(username, network)
 		}
 		if v, ok := data.get(info.Name, plugin.KindSetting, username, network, plugin.EnabledKey); ok {
@@ -140,7 +141,7 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 }
 
 func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string, networkID int64, name string, enabled *bool) error {
-	if _, err := s.pluginInfo(name); err != nil {
+	if _, err := userPluginInfo(s.srv.pluginManager(), name); err != nil {
 		return err
 	}
 	network, err := s.userPluginScope(ctx, username, networkID)
@@ -154,7 +155,8 @@ func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string
 }
 
 func (s *adminService) SetUserPluginSettings(ctx context.Context, username string, networkID int64, name string, values map[string]string) error {
-	info, err := s.pluginInfo(name)
+	manager := s.srv.pluginManager()
+	info, err := userPluginInfo(manager, name)
 	if err != nil {
 		return err
 	}
@@ -177,7 +179,7 @@ func (s *adminService) SetUserPluginSettings(ctx context.Context, username strin
 			}
 			return adminapi.InvalidError(fmt.Sprintf("setting %q applies to all networks: set it without a network", key))
 		}
-		_, v, err := s.srv.plugins.ValidateSetting(name, network, key, values[key])
+		_, v, err := manager.ValidateSetting(name, network, key, values[key])
 		if err != nil {
 			return adminapi.InvalidError(err.Error())
 		}

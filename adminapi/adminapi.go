@@ -127,6 +127,8 @@ type Service interface {
 	ChannelService
 	NetworkAuthService
 	OpsService
+	ServerPluginService
+	ServerSettingsService
 	UserPluginService
 	PluginUIService
 
