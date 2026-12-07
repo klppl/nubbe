@@ -310,7 +310,7 @@ func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
 			}
 
 			if c.logger.Enabled(ctx, slog.LevelDebug) {
-				c.logger.Debug("irc traffic", "dir", "out", "line", msg.String())
+				c.logger.Debug("irc traffic", "dir", "out", "line", redactIRCLine(msg))
 			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if err := c.conn.WriteMessage(msg); err != nil {
@@ -364,7 +364,7 @@ func (c *conn) ReadMessage() (*irc.Message, error) {
 		c.traffic.messagesIn.Add(1)
 	}
 	if c.logger.Enabled(context.Background(), slog.LevelDebug) {
-		c.logger.Debug("irc traffic", "dir", "in", "line", msg.String())
+		c.logger.Debug("irc traffic", "dir", "in", "line", redactIRCLine(msg))
 	}
 	return msg, nil
 }
