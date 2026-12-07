@@ -1,62 +1,55 @@
-# [Nubbe]
+# Nubbe
 
-Nubbe is an IRC bouncer forked from soju, aiming to be a more flexible,
-admin-friendly bouncer in the spirit of ZNC while keeping soju's modern core:
-[IRCv3], multiple users, multiple networks, chat history playback, detached
-channels and SQLite/PostgreSQL storage. Nubbe connects to upstream IRC servers
-on behalf of the user to provide extra functionality.
+An IRC bouncer: it stays connected for you, keeps your chat history, and lets
+all your devices share one IRC identity. Built on [soju]'s modern IRCv3 core,
+with the admin comfort of ZNC.
 
-## Usage
+**Documentation: <https://klppl.github.io/nubbe/>**
 
-* [Getting started]
-* [Man page]
-* [User-contributed resources]
+- Multiple users and networks, SQLite or PostgreSQL
+- Chat history for clients (IRCv3 `chathistory`), detached channels, push
+- Web admin for users, networks, channels, plugins, logs and traffic
+- Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
+- Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`
+- Static binaries and a container image for amd64 and arm64
 
-## Building and installing
+## Quick start
 
-Dependencies:
+Write a `config` file ([example][Getting started]), then:
 
-- Go
-- BSD or GNU make
-- a C89 compiler (optional, for SQLite)
-- scdoc (optional, for man pages)
+```sh
+docker run -d --name nubbe -p 6697:6697 \
+  -v "$PWD/config:/etc/nubbe/config:ro" -v "$PWD/data:/var/lib/nubbe" \
+  ghcr.io/klppl/nubbe:latest
+docker exec -it nubbe nubbectl api user create alex -admin
+```
 
-For end users, a `Makefile` is provided:
+See [Getting started] for TLS and connecting clients.
+Binaries are on the [releases page].
 
-    make
-    sudo make install
+## Building
 
-This builds and installs `nubbed` (the daemon), `nubbectl` and `nubbedb`.
+```sh
+make && sudo make install
+```
 
-For development, you can use `go run ./cmd/nubbed` as usual. See the
-[development setup] page.
-
-To link with the system libsqlite3, set `GOFLAGS="-tags=libsqlite3"`. To disable
-SQLite support, set `GOFLAGS="-tags=nosqlite"`. To use an alternative SQLite
-library that does not require CGO, set `GOFLAGS="-tags=moderncsqlite"`. To
-build with PAM authentication support, set `GOFLAGS="-tags=pam"`.
+Builds `nubbed` (daemon), `nubbectl` and `nubbedb`. Needs Go; scdoc for man
+pages. `GOFLAGS=-tags=moderncsqlite` builds without cgo. Developer notes are in
+[doc/](doc/), starting with [doc/dev-setup.md](doc/dev-setup.md).
 
 ## Contributing
 
-Send patches and report bugs on [GitHub][issue tracker].
+Report bugs and send patches on [GitHub][issues].
 
-## Credits
+## Credits and license
 
-Nubbe is an independent fork of [soju] by Simon Ser (emersion) and the soju
-contributors. It is not affiliated with or endorsed by the upstream soju
-project. See NOTICE.
-
-## License
-
-AGPLv3, see LICENSE.
+Nubbe is an independent fork of [soju] by Simon Ser and the soju contributors,
+not affiliated with or endorsed by the soju project (see NOTICE). AGPLv3, see
+LICENSE.
 
 Copyright (C) 2020 The soju Contributors
 
-[Nubbe]: https://github.com/klppl/nubbe
 [soju]: https://codeberg.org/emersion/soju
-[Getting started]: doc/getting-started.md
-[Man page]: doc/nubbed.1.scd
-[User-contributed resources]: contrib/README.md
-[development setup]: doc/dev-setup.md
-[issue tracker]: https://github.com/klppl/nubbe/issues
-[IRCv3]: https://ircv3.net/
+[Getting started]: https://klppl.github.io/nubbe/getting-started
+[releases page]: https://github.com/klppl/nubbe/releases
+[issues]: https://github.com/klppl/nubbe/issues

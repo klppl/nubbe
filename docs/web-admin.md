@@ -1,0 +1,53 @@
+---
+title: Web admin
+nav_order: 4
+---
+
+# Web admin
+
+A built-in, server-rendered admin site. No JavaScript build and no external
+assets. Admins manage everything; other users manage their own account.
+
+## Turn it on
+
+Add a listener to the config and restart (or reload with `SIGHUP`):
+
+```
+# loopback only: reach it through an SSH tunnel or a local proxy
+listen http+admin://127.0.0.1:8080
+# HTTPS with the certificate from the tls directive
+listen https+admin://:8443
+# behind a TLS proxy on another host, such as Cloudflare Tunnel
+listen http+admin+insecure://:8080
+```
+
+Sign in with your Nubbe username and password.
+
+## What's in it
+
+| Page | What you can do |
+|---|---|
+| **Dashboard** | Version, uptime and live connection state of every network |
+| **My networks** | Add, edit, delete and reconnect networks; SASL, client certificates |
+| **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
+| **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
+| **Account** | Nick, real name, password and login certificates |
+| **Users** *(admin)* | Create, edit, disable and delete users |
+| **Logs** *(admin)* | Recent daemon logs, filtered by level |
+| **Server** *(admin)* | Title, MOTD and network limit; load and unload plugins; traffic; broadcast |
+
+Changes take effect right away. Server settings and plugins changed here are
+stored in the database and override the config file; each one shows where its
+value comes from and can be reset.
+
+## Security
+
+- Passwords and secrets are never shown back, only "set" or "not set".
+- CSRF tokens, strict cookies, a strict Content Security Policy and login rate
+  limiting are always on.
+- `+insecure` listeners still mark cookies `Secure`, so browsers must reach them
+  over HTTPS.
+
+{: .tip }
+Everything here is also available from your IRC client with
+[`/msg *nubbe`](commands) and from scripts with [`nubbectl api`](nubbectl).

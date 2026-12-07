@@ -1,0 +1,46 @@
+---
+title: Coming from ZNC
+nav_order: 9
+---
+
+# Coming from ZNC
+
+Most ZNC ideas map one to one. The biggest difference: clients fetch history
+themselves with IRCv3 `chathistory` instead of receiving a replayed buffer, so
+nothing is lost or replayed twice across devices.
+
+| ZNC | Nubbe |
+|---|---|
+| `/msg *status …` | `/msg *nubbe …` (`*status` works too) |
+| `/msg *status loadmod --type=global x` | `server plugin load x`, or *Server → Plugins* |
+| `/msg *x …` for each module | `plugin x …`, or just `x` |
+| webadmin | [Web admin](web-admin) |
+| Playback buffers, `clientbuffer` | Chat history and client names (`alex/libera@phone`) |
+| `/znc jump` | *Reconnect* button, or `nubbectl api network reconnect` |
+| `detach` module | `channel update #chan -detached true` |
+| `log` module | `message-store fs <dir>` (ZNC's log format) |
+| `nickserv`, `keepnick` | [nickserv](plugins/nickserv) plugin (or SASL) |
+| `q` | [qauth](plugins/qauth) |
+| `crypt` | [fish](plugins/fish) |
+| `fail2ban` | [fail2ban](plugins/fail2ban) |
+| `clientnotify` | [clientnotify](plugins/clientnotify) |
+| `away`, `autoreply` | Automatic away when no client is connected, plus [autoreply](plugins/autoreply) |
+| `cert` | `certfp generate` (SASL EXTERNAL) |
+
+## Importing your ZNC config
+
+`znc-import` copies users, networks and channels from a `znc.conf` into
+Nubbe's database. Run it from a source checkout, with Nubbe stopped, pointing
+at your Nubbe config:
+
+```sh
+git clone https://github.com/klppl/nubbe && cd nubbe
+go run ./contrib/znc-import -config /etc/nubbe/config ~/.znc/configs/znc.conf
+```
+
+Add `-user <name>` or `-network <name>` (repeatable) to import only some of
+them. Passwords can't be converted: set each user's password afterwards in the
+web admin or with `nubbectl api user update <name> -password-prompt`.
+
+Modules aren't imported. Load the matching [plugins](plugins/) and set them up
+per user.

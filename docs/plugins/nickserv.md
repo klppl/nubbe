@@ -1,0 +1,46 @@
+---
+title: nickserv
+parent: Plugins
+nav_order: 7
+---
+
+# nickserv
+
+Identifies to NickServ on connect, ghosts whoever has your nick, and takes your nick back when it frees up.
+
+## Turn it on
+
+Admin: `/msg *nubbe server plugin load nickserv` or *Server → Plugins*. Then it's on for every user.
+
+{: .tip }
+If the network supports SASL, use that instead: `/msg *nubbe sasl set-plain <account> <password>`. Keep this plugin for keepnick, or for networks without SASL.
+
+## Settings
+
+| Key | Scope | Default | Meaning |
+|---|---|---|---|
+| `password` | network |  | NickServ password (never shown). |
+| `account` | network | your nick | Account to identify as. |
+| `nick` | network | learned | The nick you want. |
+| `ghost` | network | `true` | Ghost whoever uses your nick on connect. |
+| `keepnick` | network | `true` | Reclaim your nick when it frees up. |
+| `service` | network | `NickServ` | Services bot nick. |
+
+## Commands
+
+Send these to `*nubbe` (`/msg *nubbe …`):
+
+```
+nickserv set <password>
+nickserv status
+nickserv identify
+nickserv clear
+```
+
+## In the web admin
+
+Network plugin page: status, **Identify now** and **Regain nick**.
+
+## Good to know
+
+Channel joins wait until NickServ confirms (up to 10 seconds), so channels that need a registered nick work on the first try.

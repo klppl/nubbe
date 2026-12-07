@@ -1,0 +1,44 @@
+title: Nubbe
+description: A modern IRC bouncer with a web admin, plugins and ZNC-style control.
+url: https://klppl.github.io
+baseurl: /nubbe
+
+remote_theme: just-the-docs/just-the-docs
+plugins:
+  - jekyll-remote-theme
+
+color_scheme: dark
+search_enabled: true
+heading_anchors: true
+
+aux_links:
+  GitHub:
+    - https://github.com/klppl/nubbe
+  Releases:
+    - https://github.com/klppl/nubbe/releases
+aux_links_new_tab: true
+
+gh_edit_link: true
+gh_edit_link_text: Edit this page on GitHub
+gh_edit_repository: https://github.com/klppl/nubbe
+gh_edit_branch: main
+gh_edit_source: docs
+gh_edit_view_mode: edit
+
+back_to_top: true
+back_to_top_text: Back to top
+footer_content: Nubbe is an independent fork of <a href="https://codeberg.org/emersion/soju">soju</a>. AGPLv3.
+
+callouts:
+  note:
+    title: Note
+    color: blue
+  tip:
+    title: Tip
+    color: green
+  warning:
+    title: Warning
+    color: red
+
+exclude:
+  - README.md

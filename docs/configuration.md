@@ -1,0 +1,80 @@
+---
+title: Configuration
+nav_order: 7
+---
+
+# Configuration
+{: .no_toc }
+
+Nubbe reads `/etc/nubbe/config` (or `-config <path>`). One directive per line,
+`#` starts a comment. Reload with `SIGHUP` (`docker kill -s HUP nubbe`): most
+settings, plugins and log options apply without a restart.
+
+1. TOC
+{:toc}
+
+---
+
+## Example
+
+```
+hostname irc.example.org
+title "Example bouncer"
+tls /etc/nubbe/certs/fullchain.pem /etc/nubbe/certs/privkey.pem
+db sqlite3 /var/lib/nubbe/main.db
+
+listen ircs://:6697
+listen https+admin://:8443
+listen unix+admin:///run/nubbe/admin
+listen unix+adminapi:///run/nubbe/adminapi
+
+plugin fail2ban {
+	count 5
+	timeout 15m
+}
+```
+
+## Listeners
+
+`listen <uri>`, repeat for each. Plain-text listeners must use a loopback
+address unless the scheme ends in `+insecure`.
+
+| URI | For |
+|---|---|
+| `ircs://[host][:6697]` | IRC clients over TLS (the default) |
+| `irc://localhost[:6667]` | Plain IRC on loopback, behind a TLS proxy |
+| `irc+insecure://[host][:6667]` | Plain IRC on any address (VPN, Docker network) |
+| `wss://`, `ws+insecure://` | WebSocket, for web clients like gamja |
+| `https+admin://[:8443]` | Web admin over HTTPS (uses `tls`) |
+| `http+admin://localhost[:8080]` | Web admin, loopback only |
+| `http+admin+insecure://[:8080]` | Web admin behind a TLS proxy on another host |
+| `unix+admin://[path]` | `nubbectl` chat commands |
+| `unix+adminapi://[path]` | JSON API for `nubbectl api` (full admin access, mode 0600) |
+| `http+prometheus://localhost:<port>` | Prometheus metrics |
+| `ident://[:113]` | Ident server |
+
+## Common directives
+
+| Directive | Meaning |
+|---|---|
+| `hostname <name>` | Server name shown to clients |
+| `title <text>` | Network name for clients not bound to a network *(editable live)* |
+| `motd <path>` | MOTD file *(editable live)* |
+| `tls <cert> <key>` | Certificate for `ircs`, `wss` and `https+admin` |
+| `db sqlite3 <path>` / `db postgres "<dsn>"` | Where users, networks and channels live |
+| `message-store db\|fs <dir>\|memory` | Where chat history lives (default: `db`) |
+| `max-user-networks <n>` | Networks per user, `-1` for unlimited *(editable live)* |
+| `message-expiry <duration>` | Delete history older than this |
+| `disable-inactive-user <duration>` | Disable users who haven't connected for this long |
+| `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |
+| `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
+| `upstream-insecure allow\|admin-only\|deny` | Who may skip upstream TLS verification |
+| `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
+| `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
+| `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
+
+Settings marked *editable live* can also be changed in the web admin or with
+`/msg *nubbe server set`. Those overrides are stored in the database.
+
+The complete reference is the
+[nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/doc/nubbed.1.scd).
