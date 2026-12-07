@@ -1,0 +1,1015 @@
+// Package webhook implements a Nubbe notification plugin that delivers push
+// notifications to external HTTP/HTTPS webhooks (Discord, Slack, ntfy, or
+// generic JSON) when a user is highlighted or receives a private message.
+//
+// Outbound HTTP requests are performed asynchronously by a background worker
+// started in Init, with a bounded queue, per-user rate limiting with coalescing
+// of excess messages, bounded retries with backoff, and dial-time SSRF
+// protection.
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/klppl/nubbe/plugin"
+)
+
+const (
+	pluginName = "webhook"
+
+	defaultQueueSize     = 256
+	defaultRateLimit     = 20
+	defaultRateWindow    = time.Minute
+	defaultHTTPTimeout   = 10 * time.Second
+	defaultMaxRetries    = 2
+	defaultMaxConcurrent = 4
+	discordMaxLen        = 2000
+)
+
+var defaultRetryBackoffs = []time.Duration{
+	500 * time.Millisecond,
+	1500 * time.Millisecond,
+}
+
+var serviceNicks = map[string]struct{}{
+	"nickserv":    {},
+	"chanserv":    {},
+	"memoserv":    {},
+	"hostserv":    {},
+	"operserv":    {},
+	"botserv":     {},
+	"global":      {},
+	"authserv":    {},
+	"statserv":    {},
+	"infoserv":    {},
+	"helpserv":    {},
+	"saslserv":    {},
+	"bouncerserv": {},
+	"alis":        {},
+	"gameserv":    {},
+	"groupserv":   {},
+	"projectserv": {},
+	"rootserv":    {},
+	"seenserv":    {},
+	"userserv":    {},
+	"q":           {},
+	"x":           {},
+	"s":           {},
+	"l":           {},
+}
+
+func init() {
+	plugin.Register(New)
+}
+
+type userNet struct {
+	user    string
+	network string
+}
+
+type deliveryJob struct {
+	user     string
+	network  string
+	target   string
+	sender   string
+	text     string
+	kind     string // "highlight", "private", "test", "summary"
+	isAction bool
+	at       time.Time
+	url      string
+	format   string
+}
+
+type userRateState struct {
+	sent        []time.Time
+	suppressed  int
+	lastNetwork string
+	lastFormat  string
+	lastURL     string
+}
+
+// Plugin delivers highlight and private message notifications to user-configured
+// webhooks.
+type Plugin struct {
+	allowPrivate bool
+
+	// Tunables (overridable in package tests).
+	queueSize     int
+	rateLimit     int
+	rateWindow    time.Duration
+	httpTimeout   time.Duration
+	maxRetries    int
+	retryBackoffs []time.Duration
+	nowFn         func() time.Time
+	resolver      ipResolver
+
+	mu      sync.RWMutex
+	nicks   map[userNet]string
+	host    plugin.Host
+	client  *http.Client
+	queue   chan deliveryJob
+	dropped atomic.Int64
+}
+
+var (
+	_ plugin.Plugin              = (*Plugin)(nil)
+	_ plugin.Describer           = (*Plugin)(nil)
+	_ plugin.Configurable        = (*Plugin)(nil)
+	_ plugin.SettingsProvider    = (*Plugin)(nil)
+	_ plugin.Initializer         = (*Plugin)(nil)
+	_ plugin.ConnectionHook      = (*Plugin)(nil)
+	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
+	_ plugin.CommandProvider     = (*Plugin)(nil)
+)
+
+// New returns a new webhook plugin instance with default settings.
+func New() plugin.Plugin {
+	return &Plugin{
+		queueSize:     defaultQueueSize,
+		rateLimit:     defaultRateLimit,
+		rateWindow:    defaultRateWindow,
+		httpTimeout:   defaultHTTPTimeout,
+		maxRetries:    defaultMaxRetries,
+		retryBackoffs: defaultRetryBackoffs,
+		nowFn:         time.Now,
+		nicks:         make(map[userNet]string),
+		queue:         make(chan deliveryJob, defaultQueueSize),
+	}
+}
+
+// Name returns "webhook".
+func (p *Plugin) Name() string { return pluginName }
+
+// Description returns a short description for UIs and help text.
+func (p *Plugin) Description() string {
+	return "Send push notifications to a webhook (Discord, Slack, ntfy, generic) on highlights and private messages."
+}
+
+// Settings declares the user-editable webhook settings.
+func (p *Plugin) Settings() []plugin.Setting {
+	return []plugin.Setting{
+		{
+			Key:   "url",
+			Label: "Webhook URL",
+			Help:  "Target http:// or https:// URL for push notifications (write-only).",
+			Type:  plugin.SettingSecret,
+			Scope: plugin.ScopeUser,
+		},
+		{
+			Key:     "format",
+			Label:   "Payload format",
+			Help:    "Outbound request format: discord, slack, ntfy, or generic JSON.",
+			Type:    plugin.SettingSelect,
+			Scope:   plugin.ScopeUser,
+			Options: []string{"discord", "slack", "ntfy", "generic"},
+			Default: "generic",
+		},
+		{
+			Key:     "when",
+			Label:   "When to notify",
+			Help:    "Send notifications only when detached (no clients connected to the network) or always.",
+			Type:    plugin.SettingSelect,
+			Scope:   plugin.ScopeUser,
+			Options: []string{"detached", "always"},
+			Default: "detached",
+		},
+		{
+			Key:     "highlights",
+			Label:   "Notify on highlights",
+			Help:    "Notify when your current nick or a keyword is mentioned in a channel.",
+			Type:    plugin.SettingBool,
+			Scope:   plugin.ScopeUser,
+			Default: "true",
+		},
+		{
+			Key:     "private",
+			Label:   "Notify on private messages",
+			Help:    "Notify on private PRIVMSG and NOTICE messages sent to your nick.",
+			Type:    plugin.SettingBool,
+			Scope:   plugin.ScopeUser,
+			Default: "true",
+		},
+		{
+			Key:   "keywords",
+			Label: "Extra highlight keywords",
+			Help:  "Extra words or phrases to trigger highlights (one per line, case-insensitive, word boundary).",
+			Type:  plugin.SettingList,
+			Scope: plugin.ScopeUser,
+		},
+	}
+}
+
+// Configure parses server-wide options from the plugin config block.
+func (p *Plugin) Configure(cfg map[string][]string) error {
+	p.allowPrivate = false
+	for key, vals := range cfg {
+		switch key {
+		case "allow-private-targets":
+			if len(vals) != 1 {
+				return fmt.Errorf("webhook: allow-private-targets expects exactly one boolean value")
+			}
+			v, err := strconv.ParseBool(strings.TrimSpace(vals[0]))
+			if err != nil {
+				return fmt.Errorf("webhook: invalid allow-private-targets %q: %w", vals[0], err)
+			}
+			p.allowPrivate = v
+		default:
+			return fmt.Errorf("webhook: unknown config key %q", key)
+		}
+	}
+	return nil
+}
+
+// Init starts the background webhook delivery worker.
+func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	if p.queueSize <= 0 {
+		p.queueSize = defaultQueueSize
+	}
+	if cap(p.queue) != p.queueSize {
+		p.queue = make(chan deliveryJob, p.queueSize)
+	}
+	if p.client == nil {
+		p.client = newHTTPClient(p.allowPrivate, p.httpTimeout, p.resolver)
+	}
+	p.mu.Unlock()
+
+	go p.runWorker(ctx)
+	return nil
+}
+
+// Dropped returns the number of notifications dropped because the queue was full.
+func (p *Plugin) Dropped() int64 {
+	return p.dropped.Load()
+}
+
+// Commands returns the BouncerServ commands provided by webhook.
+func (p *Plugin) Commands() []plugin.Command {
+	return []plugin.Command{
+		{
+			Name:    "webhook test",
+			Desc:    "send a test notification to your configured webhook",
+			Handler: p.handleTestCommand,
+		},
+	}
+}
+
+func (p *Plugin) handleTestCommand(ctx context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
+	if cmdCtx == nil || cmdCtx.Host == nil {
+		return errors.New("webhook: missing command context")
+	}
+	targetURL := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "url"))
+	if targetURL == "" {
+		cmdCtx.Reply("webhook test: no URL configured (set the 'url' setting first)")
+		return nil
+	}
+	if _, err := validateWebhookURL(targetURL); err != nil {
+		cmdCtx.Reply("webhook test: failed: " + err.Error())
+		return nil
+	}
+
+	format := cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "format")
+	if format == "" {
+		format = "generic"
+	}
+	netName := cmdCtx.Network
+	if netName == "" {
+		netName = "bouncer"
+	}
+
+	job := deliveryJob{
+		user:    cmdCtx.User,
+		network: netName,
+		target:  "*",
+		sender:  "BouncerServ",
+		text:    "Test notification from Nubbe webhook plugin",
+		kind:    "test",
+		at:      p.now(),
+		url:     targetURL,
+		format:  format,
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, p.httpTimeout)
+	defer cancel()
+
+	status, err := p.deliverOnce(reqCtx, job)
+	if err != nil {
+		cmdCtx.Reply("webhook test: failed: " + sanitizeErr(err, targetURL))
+		return nil
+	}
+	cmdCtx.Reply(fmt.Sprintf("webhook test: delivered (HTTP %d)", status))
+	return nil
+}
+
+// OnUpstreamConnected records the user's current nick for the network.
+func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
+	if ev == nil || ev.User == "" || ev.Network == "" || ev.Nick == "" {
+		return
+	}
+	p.mu.Lock()
+	p.nicks[userNet{ev.User, ev.Network}] = ev.Nick
+	p.mu.Unlock()
+}
+
+// OnUpstreamDisconnected clears tracked nick state for the network.
+func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
+	if ev == nil || ev.User == "" || ev.Network == "" {
+		return
+	}
+	p.mu.Lock()
+	delete(p.nicks, userNet{ev.User, ev.Network})
+	p.mu.Unlock()
+}
+
+func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
+func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
+
+// OnUpstreamMessage tracks nick changes and enqueues webhook notifications for
+// matching highlights and private messages without blocking.
+func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+	if ev == nil || ev.Msg == nil || ev.Host == nil {
+		return plugin.Continue
+	}
+
+	cmd := strings.ToUpper(ev.Msg.Command)
+	switch cmd {
+	case "NICK":
+		p.handleNickChange(ev)
+		return plugin.Continue
+	case "001":
+		if len(ev.Msg.Params) >= 1 && ev.Msg.Params[0] != "" {
+			p.mu.Lock()
+			if p.nicks[userNet{ev.User, ev.Network}] == "" {
+				p.nicks[userNet{ev.User, ev.Network}] = ev.Msg.Params[0]
+			}
+			p.mu.Unlock()
+		}
+		return plugin.Continue
+	case "PRIVMSG", "NOTICE":
+	default:
+		return plugin.Continue
+	}
+
+	if len(ev.Msg.Params) < 2 {
+		return plugin.Continue
+	}
+	if ev.Msg.Prefix == nil || ev.Msg.Prefix.Name == "" {
+		return plugin.Continue
+	}
+
+	sender := ev.Msg.Prefix.Name
+	target := ev.Msg.Params[0]
+	rawText := ev.Msg.Params[1]
+
+	// Skip server messages/notices and broadcast targets.
+	if sender == "*" || strings.HasPrefix(sender, "*") || strings.Contains(sender, ".") {
+		return plugin.Continue
+	}
+	if target == "*" || strings.HasPrefix(target, "$") {
+		return plugin.Continue
+	}
+	if cmd == "NOTICE" {
+		if ev.Msg.Prefix.User == "" && ev.Msg.Prefix.Host == "" {
+			return plugin.Continue
+		}
+		if isServiceNick(sender) {
+			return plugin.Continue
+		}
+	}
+
+	curNick := p.currentNick(ev.User, ev.Network)
+	if curNick != "" && strings.EqualFold(sender, curNick) {
+		return plugin.Continue
+	}
+
+	// Handle CTCP: allow ACTION, skip all other CTCP messages.
+	text, isAction, ok := parseCTCP(rawText)
+	if !ok {
+		return plugin.Continue
+	}
+
+	// Check attachment condition early.
+	when := ev.Host.Setting(ev.User, ev.Network, "when")
+	if when != "always" && ev.Host.ClientCount(ev.User, ev.Network) > 0 {
+		return plugin.Continue
+	}
+
+	// Classify as private message or channel highlight.
+	isPrivate := curNick != "" && strings.EqualFold(target, curNick)
+	var kind string
+	if isPrivate {
+		if ev.Host.Setting(ev.User, ev.Network, "private") != "true" {
+			return plugin.Continue
+		}
+		kind = "private"
+	} else {
+		if ev.Host.Setting(ev.User, ev.Network, "highlights") != "true" {
+			return plugin.Continue
+		}
+		clean := stripIRCFormat(text)
+		matched := curNick != "" && containsWordFold(clean, curNick)
+		if !matched {
+			if kwList := ev.Host.Setting(ev.User, ev.Network, "keywords"); kwList != "" {
+				for _, kw := range strings.Split(kwList, "\n") {
+					if kw = strings.TrimSpace(kw); kw != "" && containsWordFold(clean, kw) {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if !matched {
+			return plugin.Continue
+		}
+		kind = "highlight"
+	}
+
+	targetURL := strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, "url"))
+	if targetURL == "" {
+		return plugin.Continue
+	}
+	format := ev.Host.Setting(ev.User, ev.Network, "format")
+	if format == "" {
+		format = "generic"
+	}
+
+	job := deliveryJob{
+		user:     ev.User,
+		network:  ev.Network,
+		target:   target,
+		sender:   sender,
+		text:     text,
+		kind:     kind,
+		isAction: isAction,
+		at:       p.now(),
+		url:      targetURL,
+		format:   format,
+	}
+
+	p.enqueue(job, ev.Host)
+	return plugin.Continue
+}
+
+func (p *Plugin) handleNickChange(ev *plugin.MessageEvent) {
+	if ev.Msg.Prefix == nil || len(ev.Msg.Params) < 1 || ev.Msg.Params[0] == "" {
+		return
+	}
+	key := userNet{ev.User, ev.Network}
+	p.mu.Lock()
+	if cur, ok := p.nicks[key]; ok && strings.EqualFold(cur, ev.Msg.Prefix.Name) {
+		p.nicks[key] = ev.Msg.Params[0]
+	}
+	p.mu.Unlock()
+}
+
+func (p *Plugin) currentNick(user, network string) string {
+	p.mu.RLock()
+	nick := p.nicks[userNet{user, network}]
+	p.mu.RUnlock()
+	return nick
+}
+
+func (p *Plugin) enqueue(job deliveryJob, host plugin.Host) {
+	p.mu.RLock()
+	q := p.queue
+	p.mu.RUnlock()
+
+	select {
+	case q <- job:
+	default:
+		n := p.dropped.Add(1)
+		if n == 1 || n%50 == 0 {
+			if host != nil && host.Logger() != nil {
+				host.Logger().Warn("webhook delivery queue full, dropping notification",
+					"user", job.user,
+					"network", job.network,
+					"dropped_total", n,
+				)
+			}
+		}
+	}
+}
+
+func (p *Plugin) now() time.Time {
+	if p.nowFn != nil {
+		return p.nowFn()
+	}
+	return time.Now()
+}
+
+func (p *Plugin) httpClient() *http.Client {
+	p.mu.RLock()
+	c := p.client
+	p.mu.RUnlock()
+	if c != nil {
+		return c
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.client == nil {
+		p.client = newHTTPClient(p.allowPrivate, p.httpTimeout, p.resolver)
+	}
+	return p.client
+}
+
+func (p *Plugin) runWorker(ctx context.Context) {
+	limiters := make(map[string]*userRateState)
+	sem := make(chan struct{}, defaultMaxConcurrent)
+
+	var flushTimer *time.Timer
+	var flushCh <-chan time.Time
+
+	armTimer := func() {
+		now := p.now()
+		var earliest time.Time
+		for _, st := range limiters {
+			if st.suppressed <= 0 {
+				continue
+			}
+			var readyAt time.Time
+			if len(st.sent) >= p.rateLimit && len(st.sent) > 0 {
+				readyAt = st.sent[0].Add(p.rateWindow)
+			} else {
+				readyAt = now
+			}
+			if earliest.IsZero() || readyAt.Before(earliest) {
+				earliest = readyAt
+			}
+		}
+		if earliest.IsZero() {
+			if flushTimer != nil {
+				flushTimer.Stop()
+			}
+			flushCh = nil
+			return
+		}
+		delay := earliest.Sub(now)
+		if delay < time.Millisecond {
+			delay = time.Millisecond
+		}
+		if flushTimer == nil {
+			flushTimer = time.NewTimer(delay)
+		} else {
+			if !flushTimer.Stop() {
+				select {
+				case <-flushTimer.C:
+				default:
+				}
+			}
+			flushTimer.Reset(delay)
+		}
+		flushCh = flushTimer.C
+	}
+
+	dispatch := func(job deliveryJob) {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		go func() {
+			defer func() { <-sem }()
+			p.deliverWithRetry(ctx, job)
+		}()
+	}
+
+	prune := func(st *userRateState, now time.Time) {
+		cutoff := now.Add(-p.rateWindow)
+		i := 0
+		for i < len(st.sent) && !st.sent[i].After(cutoff) {
+			i++
+		}
+		if i > 0 {
+			st.sent = st.sent[i:]
+		}
+	}
+
+	flushUser := func(user string, st *userRateState, now time.Time) {
+		if st.suppressed <= 0 {
+			return
+		}
+		prune(st, now)
+		if len(st.sent) >= p.rateLimit {
+			return
+		}
+		count := st.suppressed
+		st.suppressed = 0
+
+		targetURL := st.lastURL
+		format := st.lastFormat
+		if p.host != nil {
+			if !p.host.Enabled(user, "") {
+				return
+			}
+			targetURL = strings.TrimSpace(p.host.Setting(user, "", "url"))
+			if targetURL == "" {
+				return
+			}
+			if f := p.host.Setting(user, "", "format"); f != "" {
+				format = f
+			}
+		}
+		if format == "" {
+			format = "generic"
+		}
+
+		msgText := fmt.Sprintf("%d more messages", count)
+		if count == 1 {
+			msgText = "1 more message"
+		}
+		summaryJob := deliveryJob{
+			user:    user,
+			network: st.lastNetwork,
+			target:  "*",
+			sender:  "BouncerServ",
+			text:    msgText,
+			kind:    "summary",
+			at:      now,
+			url:     targetURL,
+			format:  format,
+		}
+		st.sent = append(st.sent, now)
+		dispatch(summaryJob)
+	}
+
+	p.mu.RLock()
+	q := p.queue
+	p.mu.RUnlock()
+
+	defer func() {
+		if flushTimer != nil {
+			flushTimer.Stop()
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-q:
+			now := p.now()
+			st := limiters[job.user]
+			if st == nil {
+				st = &userRateState{}
+				limiters[job.user] = st
+			}
+			prune(st, now)
+			if st.suppressed > 0 && len(st.sent) < p.rateLimit {
+				flushUser(job.user, st, now)
+			}
+			if len(st.sent) < p.rateLimit {
+				st.sent = append(st.sent, now)
+				dispatch(job)
+			} else {
+				st.suppressed++
+				st.lastNetwork = job.network
+				st.lastFormat = job.format
+				st.lastURL = job.url
+				armTimer()
+			}
+		case <-flushCh:
+			now := p.now()
+			for user, st := range limiters {
+				if st.suppressed > 0 {
+					flushUser(user, st, now)
+				}
+			}
+			armTimer()
+		}
+	}
+}
+
+func (p *Plugin) deliverWithRetry(ctx context.Context, job deliveryJob) {
+	if _, err := validateWebhookURL(job.url); err != nil {
+		p.logDeliveryError(job, err)
+		return
+	}
+
+	attempts := 1 + p.maxRetries
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			backoff := p.backoffFor(attempt - 1)
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+
+		reqCtx, cancel := context.WithTimeout(ctx, p.httpTimeout)
+		status, err := p.deliverOnce(reqCtx, job)
+		cancel()
+		if err == nil {
+			return
+		}
+		lastErr = err
+		if !shouldRetry(status, err) {
+			break
+		}
+	}
+	p.logDeliveryError(job, lastErr)
+}
+
+func (p *Plugin) backoffFor(retryIdx int) time.Duration {
+	if len(p.retryBackoffs) == 0 {
+		return 500 * time.Millisecond
+	}
+	if retryIdx >= len(p.retryBackoffs) {
+		return p.retryBackoffs[len(p.retryBackoffs)-1]
+	}
+	return p.retryBackoffs[retryIdx]
+}
+
+func shouldRetry(status int, err error) bool {
+	if err == nil {
+		return false
+	}
+	if isSSRFError(err) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	// Retry on transport errors (status == 0) or transient HTTP statuses (429, 5xx).
+	if status == 0 || status == http.StatusTooManyRequests || status >= 500 {
+		return true
+	}
+	return false
+}
+
+func (p *Plugin) deliverOnce(ctx context.Context, job deliveryJob) (int, error) {
+	if _, err := validateWebhookURL(job.url); err != nil {
+		return 0, err
+	}
+
+	body, contentType, extraHeaders, err := formatPayload(job)
+	if err != nil {
+		return 0, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, job.url, bytes.NewReader(body))
+	if err != nil {
+		return 0, errors.New("failed to construct webhook request")
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("User-Agent", "nubbe-webhook")
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return resp.StatusCode, nil
+}
+
+func (p *Plugin) logDeliveryError(job deliveryJob, err error) {
+	if p.host == nil || p.host.Logger() == nil || err == nil {
+		return
+	}
+	p.host.Logger().Warn("webhook delivery failed",
+		"user", job.user,
+		"network", job.network,
+		"kind", job.kind,
+		"err", sanitizeErr(err, job.url),
+	)
+}
+
+type genericPayload struct {
+	Network string `json:"network"`
+	Target  string `json:"target"`
+	Sender  string `json:"sender"`
+	Text    string `json:"text"`
+	Time    string `json:"time"`
+	Kind    string `json:"kind"`
+}
+
+func formatPayload(job deliveryJob) (body []byte, contentType string, headers map[string]string, err error) {
+	switch strings.ToLower(job.format) {
+	case "discord":
+		content := formatChatLine(job, "**")
+		if len(content) > discordMaxLen {
+			content = truncateUTF8(content, discordMaxLen-3) + "..."
+		}
+		b, err := json.Marshal(struct {
+			Content string `json:"content"`
+		}{Content: content})
+		return b, "application/json", nil, err
+
+	case "slack":
+		text := formatChatLine(job, "*")
+		b, err := json.Marshal(struct {
+			Text string `json:"text"`
+		}{Text: text})
+		return b, "application/json", nil, err
+
+	case "ntfy":
+		title := sanitizeHeader(formatNtfyTitle(job))
+		var msg string
+		switch job.kind {
+		case "test", "summary":
+			msg = job.text
+		default:
+			if job.isAction {
+				msg = fmt.Sprintf("* %s %s", job.sender, job.text)
+			} else {
+				msg = fmt.Sprintf("<%s> %s", job.sender, job.text)
+			}
+		}
+		return []byte(msg), "text/plain; charset=utf-8", map[string]string{"Title": title}, nil
+
+	default: // generic
+		b, err := json.Marshal(genericPayload{
+			Network: job.network,
+			Target:  job.target,
+			Sender:  job.sender,
+			Text:    job.text,
+			Time:    job.at.UTC().Format(time.RFC3339),
+			Kind:    job.kind,
+		})
+		return b, "application/json", nil, err
+	}
+}
+
+func formatChatLine(job deliveryJob, emph string) string {
+	switch job.kind {
+	case "test":
+		return fmt.Sprintf("%s[%s]%s %s", emph, job.network, emph, job.text)
+	case "summary":
+		if job.network != "" {
+			return fmt.Sprintf("%s[%s]%s %s", emph, job.network, emph, job.text)
+		}
+		return job.text
+	case "private":
+		if job.isAction {
+			return fmt.Sprintf("%s[PM / %s]%s * %s %s", emph, job.network, emph, job.sender, job.text)
+		}
+		return fmt.Sprintf("%s[PM / %s]%s <%s> %s", emph, job.network, emph, job.sender, job.text)
+	default:
+		if job.isAction {
+			return fmt.Sprintf("%s[%s / %s]%s * %s %s", emph, job.target, job.network, emph, job.sender, job.text)
+		}
+		return fmt.Sprintf("%s[%s / %s]%s <%s> %s", emph, job.target, job.network, emph, job.sender, job.text)
+	}
+}
+
+func formatNtfyTitle(job deliveryJob) string {
+	switch job.kind {
+	case "test":
+		return "Nubbe webhook test"
+	case "summary":
+		return "Nubbe notifications"
+	case "private":
+		return fmt.Sprintf("PM from %s (%s)", job.sender, job.network)
+	default:
+		return fmt.Sprintf("Highlight in %s (%s)", job.target, job.network)
+	}
+}
+
+func sanitizeHeader(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.TrimSpace(s)
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
+}
+
+func isServiceNick(nick string) bool {
+	_, ok := serviceNicks[strings.ToLower(nick)]
+	return ok
+}
+
+// parseCTCP inspects an IRC message text for CTCP framing (\x01...\x01).
+// Non-CTCP messages return (text, false, true).
+// CTCP ACTION messages return (actionText, true, true).
+// All other CTCP messages return ("", false, false).
+func parseCTCP(text string) (string, bool, bool) {
+	if !strings.HasPrefix(text, "\x01") {
+		return text, false, true
+	}
+	inner := strings.TrimPrefix(text, "\x01")
+	inner = strings.TrimSuffix(inner, "\x01")
+	if len(inner) >= 7 && strings.EqualFold(inner[:7], "ACTION ") {
+		return inner[7:], true, true
+	}
+	if strings.EqualFold(inner, "ACTION") {
+		return "", true, true
+	}
+	return "", false, false
+}
+
+// stripIRCFormat removes common mIRC formatting control codes (bold, color,
+// italic, underline, reverse, reset) before highlight matching.
+func stripIRCFormat(s string) string {
+	if !strings.ContainsAny(s, "\x02\x03\x0f\x16\x1d\x1e\x1f") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case 0x02, 0x0f, 0x16, 0x1d, 0x1e, 0x1f:
+			continue
+		case 0x03:
+			// Skip optional foreground (1-2 digits) and optional ,background (1-2 digits).
+			j := i + 1
+			for digits := 0; digits < 2 && j < len(s) && s[j] >= '0' && s[j] <= '9'; digits++ {
+				j++
+			}
+			if j > i+1 && j < len(s) && s[j] == ',' {
+				k := j + 1
+				for digits := 0; digits < 2 && k < len(s) && s[k] >= '0' && s[k] <= '9'; digits++ {
+					k++
+				}
+				if k > j+1 {
+					j = k
+				}
+			}
+			i = j - 1
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+// containsWordFold reports whether word appears in text case-insensitively at
+// word boundaries (the characters immediately before and after the match must
+// not be letters, digits, or underscores). Safe for IRC nicks containing regex
+// metacharacters such as [, ], ^, |.
+func containsWordFold(text, word string) bool {
+	if word == "" || text == "" {
+		return false
+	}
+	lowerText := strings.ToLower(text)
+	lowerWord := strings.ToLower(word)
+
+	offset := 0
+	for offset <= len(lowerText)-len(lowerWord) {
+		idx := strings.Index(lowerText[offset:], lowerWord)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(lowerWord)
+
+		leftOK := true
+		if start > 0 {
+			r, _ := utf8.DecodeLastRuneInString(lowerText[:start])
+			leftOK = !isWordRune(r)
+		}
+		rightOK := true
+		if end < len(lowerText) {
+			r, _ := utf8.DecodeRuneInString(lowerText[end:])
+			rightOK = !isWordRune(r)
+		}
+		if leftOK && rightOK {
+			return true
+		}
+
+		_, size := utf8.DecodeRuneInString(lowerText[start:])
+		if size <= 0 {
+			size = 1
+		}
+		offset = start + size
+	}
+	return false
+}

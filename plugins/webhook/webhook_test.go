@@ -1,0 +1,601 @@
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/plugintest"
+)
+
+type capturedReq struct {
+	ContentType string
+	Title       string
+	Body        []byte
+}
+
+func newCaptureServer(t *testing.T, status int) (*httptest.Server, chan capturedReq) {
+	t.Helper()
+	ch := make(chan capturedReq, 64)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		ch <- capturedReq{
+			ContentType: r.Header.Get("Content-Type"),
+			Title:       r.Header.Get("Title"),
+			Body:        body,
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, ch
+}
+
+func waitReq(t *testing.T, ch <-chan capturedReq) capturedReq {
+	t.Helper()
+	select {
+	case req := <-ch:
+		return req
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for webhook HTTP request")
+		return capturedReq{}
+	}
+}
+
+func assertNoReq(t *testing.T, ch <-chan capturedReq, wait time.Duration) {
+	t.Helper()
+	select {
+	case req := <-ch:
+		t.Fatalf("unexpected webhook HTTP request: %s", string(req.Body))
+	case <-time.After(wait):
+	}
+}
+
+func TestRegisteredAndMetadata(t *testing.T) {
+	if !slices.Contains(plugin.Registered(), "webhook") {
+		t.Fatalf("webhook not registered: %v", plugin.Registered())
+	}
+	p := New().(*Plugin)
+	if p.Name() != "webhook" {
+		t.Fatalf("Name() = %q", p.Name())
+	}
+	if p.Description() == "" {
+		t.Fatal("Description() is empty")
+	}
+	if len(p.Settings()) != 6 {
+		t.Fatalf("len(Settings()) = %d, want 6", len(p.Settings()))
+	}
+}
+
+func TestConfigureValidation(t *testing.T) {
+	p := New().(*Plugin)
+	if err := p.Configure(map[string][]string{}); err != nil {
+		t.Fatalf("empty config failed: %v", err)
+	}
+	if p.allowPrivate {
+		t.Fatal("allowPrivate should default to false")
+	}
+	if err := p.Configure(map[string][]string{"allow-private-targets": {"true"}}); err != nil {
+		t.Fatalf("valid allow-private-targets failed: %v", err)
+	}
+	if !p.allowPrivate {
+		t.Fatal("allowPrivate should be true")
+	}
+	if err := p.Configure(map[string][]string{"allow-private-targets": {"notabool"}}); err == nil {
+		t.Fatal("expected error for invalid bool")
+	}
+	if err := p.Configure(map[string][]string{"allow-private-targets": {"true", "false"}}); err == nil {
+		t.Fatal("expected error for multiple values")
+	}
+	if err := p.Configure(map[string][]string{"unknown": {"1"}}); err == nil {
+		t.Fatal("expected error for unknown config key")
+	}
+}
+
+func TestPayloadFormats(t *testing.T) {
+	srv, reqs := newCaptureServer(t, http.StatusOK)
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+
+	if err := env.Host.SetSetting(ctx, "alice", "", "url", srv.URL+"/hook"); err != nil {
+		t.Fatalf("set url: %v", err)
+	}
+	env.Connected("alice", "libera", "alice")
+
+	// 1. Generic (default)
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #ops :hey alice, check this")
+	req := waitReq(t, reqs)
+	if !strings.HasPrefix(req.ContentType, "application/json") {
+		t.Fatalf("generic Content-Type = %q", req.ContentType)
+	}
+	var gp genericPayload
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal generic: %v (%s)", err, req.Body)
+	}
+	if gp.Network != "libera" || gp.Target != "#ops" || gp.Sender != "bob" || gp.Kind != "highlight" || gp.Text != "hey alice, check this" {
+		t.Fatalf("unexpected generic payload: %+v", gp)
+	}
+	if _, err := time.Parse(time.RFC3339, gp.Time); err != nil {
+		t.Fatalf("generic time not RFC3339: %q", gp.Time)
+	}
+
+	// 2. Discord
+	if err := env.Host.SetSetting(ctx, "alice", "", "format", "discord"); err != nil {
+		t.Fatalf("set format discord: %v", err)
+	}
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :secret pm")
+	req = waitReq(t, reqs)
+	var dp struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(req.Body, &dp); err != nil {
+		t.Fatalf("unmarshal discord: %v", err)
+	}
+	if !strings.Contains(dp.Content, "PM / libera") || !strings.Contains(dp.Content, "<bob>") || !strings.Contains(dp.Content, "secret pm") {
+		t.Fatalf("unexpected discord content: %q", dp.Content)
+	}
+
+	// 3. Slack
+	if err := env.Host.SetSetting(ctx, "alice", "", "format", "slack"); err != nil {
+		t.Fatalf("set format slack: %v", err)
+	}
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #ops :\x01ACTION pokes alice\x01")
+	req = waitReq(t, reqs)
+	var sp struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(req.Body, &sp); err != nil {
+		t.Fatalf("unmarshal slack: %v", err)
+	}
+	if !strings.Contains(sp.Text, "#ops / libera") || !strings.Contains(sp.Text, "* bob pokes alice") {
+		t.Fatalf("unexpected slack text: %q", sp.Text)
+	}
+
+	// 4. ntfy
+	if err := env.Host.SetSetting(ctx, "alice", "", "format", "ntfy"); err != nil {
+		t.Fatalf("set format ntfy: %v", err)
+	}
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #ops :alice: deploy done")
+	req = waitReq(t, reqs)
+	if !strings.HasPrefix(req.ContentType, "text/plain") {
+		t.Fatalf("ntfy Content-Type = %q", req.ContentType)
+	}
+	if !strings.Contains(req.Title, "#ops") || !strings.Contains(req.Title, "libera") {
+		t.Fatalf("ntfy Title = %q", req.Title)
+	}
+	if string(req.Body) != "<bob> alice: deploy done" {
+		t.Fatalf("ntfy body = %q", string(req.Body))
+	}
+}
+
+func TestHighlightAndFilteringSemantics(t *testing.T) {
+	srv, reqs := newCaptureServer(t, http.StatusOK)
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL)
+	_ = env.Host.SetSetting(ctx, "alice", "", "keywords", "prod outage\nalert")
+	env.Connected("alice", "libera", "[alex]")
+
+	// Should NOT trigger:
+	// - substring match (not word boundary)
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #dev :alerting everyone")
+	// - own message (self-echo)
+	env.Upstream("alice", "libera", ":[alex]!a@host PRIVMSG #dev :alert [alex]")
+	// - non-ACTION CTCP
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG [alex] :\x01VERSION\x01")
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #dev :\x01PING [alex]\x01")
+	// - server notice (no user/host)
+	env.Upstream("alice", "libera", ":irc.libera.chat NOTICE [alex] :*** Looking up hostname")
+	env.Upstream("alice", "libera", ":nubbe-test-server NOTICE [alex] :server info")
+	// - service notice
+	env.Upstream("alice", "libera", ":NickServ!NickServ@services.libera.chat NOTICE [alex] :This nick is registered")
+	// - broadcast target
+	env.Upstream("alice", "libera", ":oper!o@host NOTICE $* :global alert")
+
+	assertNoReq(t, reqs, 80*time.Millisecond)
+
+	// Should trigger: nick with regex metacharacters + mIRC bold/color codes.
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG #dev :yo \x0304[ALEX]\x0f, check logs")
+	req := waitReq(t, reqs)
+	var gp genericPayload
+	_ = json.Unmarshal(req.Body, &gp)
+	if gp.Kind != "highlight" || gp.Sender != "bob" {
+		t.Fatalf("unexpected nick highlight: %+v", gp)
+	}
+
+	// Track NICK change: own nick changes to "alex2".
+	env.Upstream("alice", "libera", ":[alex]!a@host NICK :alex2")
+	// Another user changing nick shouldn't affect us.
+	env.Upstream("alice", "libera", ":bob!b@host NICK :bobby")
+
+	// Old nick no longer highlights; new nick does.
+	env.Upstream("alice", "libera", ":bobby!b@host PRIVMSG #dev :hey [alex]")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+
+	env.Upstream("alice", "libera", ":bobby!b@host PRIVMSG #dev :hey alex2!")
+	req = waitReq(t, reqs)
+	_ = json.Unmarshal(req.Body, &gp)
+	if gp.Kind != "highlight" || gp.Sender != "bobby" {
+		t.Fatalf("unexpected post-NICK highlight: %+v", gp)
+	}
+
+	// Multi-word keyword match.
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG #ops :we have a PROD OUTAGE right now")
+	req = waitReq(t, reqs)
+	_ = json.Unmarshal(req.Body, &gp)
+	if gp.Kind != "highlight" || gp.Sender != "carol" {
+		t.Fatalf("unexpected keyword highlight: %+v", gp)
+	}
+
+	// Private NOTICE from real user (not service/server) triggers private notification.
+	env.Upstream("alice", "libera", ":carol!c@host NOTICE alex2 :heads up")
+	req = waitReq(t, reqs)
+	_ = json.Unmarshal(req.Body, &gp)
+	if gp.Kind != "private" || gp.Sender != "carol" {
+		t.Fatalf("unexpected private notice: %+v", gp)
+	}
+
+	// Detached vs always check.
+	env.Backend.ClientCounts["alice/libera"] = 1
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG #ops :alex2 while attached")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "when", "always")
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG #ops :alex2 always")
+	req = waitReq(t, reqs)
+	_ = json.Unmarshal(req.Body, &gp)
+	if gp.Text != "alex2 always" {
+		t.Fatalf("unexpected when=always payload: %+v", gp)
+	}
+
+	// Disabling highlights and private toggles.
+	_ = env.Host.SetSetting(ctx, "alice", "", "highlights", "false")
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG #ops :alex2 ignored")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "private", "false")
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG alex2 :pm ignored")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+}
+
+func TestSSRFProtection(t *testing.T) {
+	blocked := []string{
+		"127.0.0.1",
+		"127.255.255.254",
+		"::1",
+		"::ffff:127.0.0.1",
+		"10.0.0.1",
+		"172.16.0.1",
+		"192.168.1.10",
+		"fc00::1",
+		"fd12:3456::1",
+		"169.254.169.254",
+		"fe80::1",
+		"0.0.0.0",
+		"::",
+		"224.0.0.1",
+		"ff02::1",
+		"100.64.0.1",
+		"::ffff:10.0.0.5",
+	}
+	for _, s := range blocked {
+		ip := netip.MustParseAddr(s)
+		if !isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = false, want true", s)
+		}
+	}
+
+	allowed := []string{
+		"8.8.8.8",
+		"1.1.1.1",
+		"93.184.216.34",
+		"2606:4700:4700::1111",
+	}
+	for _, s := range allowed {
+		ip := netip.MustParseAddr(s)
+		if isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = true, want false", s)
+		}
+	}
+
+	// Dial-time refusal against a real local httptest server when allow-private-targets is false (default).
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	secretURL := srv.URL + "/super-secret-token-xyz"
+	env := plugintest.New(t, New, nil) // default: allow-private-targets = false
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", secretURL)
+
+	replies, err := env.Command("alice", "libera", false, "webhook", "test")
+	if err != nil {
+		t.Fatalf("webhook test returned error: %v", err)
+	}
+	joined := strings.Join(replies, "\n")
+	if !strings.Contains(joined, "disallowed") {
+		t.Fatalf("expected SSRF refusal reply, got: %q", joined)
+	}
+	if strings.Contains(joined, "super-secret-token-xyz") || strings.Contains(joined, srv.URL) {
+		t.Fatalf("reply leaked secret URL: %q", joined)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("local server received %d requests despite SSRF protection", hits.Load())
+	}
+
+	// Non-HTTP scheme is refused.
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", "file:///etc/passwd")
+	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
+	joined = strings.Join(replies, "\n")
+	if !strings.Contains(joined, "http or https") || strings.Contains(joined, "/etc/passwd") {
+		t.Fatalf("unexpected scheme refusal reply: %q", joined)
+	}
+}
+
+type fakeResolver struct {
+	ips []netip.Addr
+}
+
+func (f fakeResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return f.ips, nil
+}
+
+func TestSSRFDNSResolutionRefusal(t *testing.T) {
+	// Hostname looks public, but DNS resolves to metadata IP 169.254.169.254.
+	client := newHTTPClient(false, 2*time.Second, fakeResolver{
+		ips: []netip.Addr{netip.MustParseAddr("169.254.169.254")},
+	})
+	req, _ := http.NewRequest(http.MethodPost, "https://public.example.com/secret-path", strings.NewReader("{}"))
+	_, err := client.Do(req)
+	if err == nil {
+		t.Fatal("expected dial-time SSRF refusal for DNS resolving to link-local")
+	}
+	if !isSSRFError(err) {
+		t.Fatalf("expected ssrfError, got %T: %v", err, err)
+	}
+	sanitized := sanitizeErr(err, "https://public.example.com/secret-path")
+	if strings.Contains(sanitized, "secret-path") || strings.Contains(sanitized, "public.example.com") {
+		t.Fatalf("sanitized error leaked URL: %q", sanitized)
+	}
+}
+
+func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
+	var logBuf bytes.Buffer
+	var statusCode atomic.Int32
+	statusCode.Store(http.StatusOK)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(statusCode.Load()))
+	}))
+	defer srv.Close()
+
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	env.Backend.Log = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := context.Background()
+
+	// Unconfigured URL.
+	replies, err := env.Command("alice", "libera", false, "webhook", "test")
+	if err != nil {
+		t.Fatalf("command err: %v", err)
+	}
+	if !strings.Contains(strings.Join(replies, "\n"), "no URL configured") {
+		t.Fatalf("unexpected unconfigured reply: %v", replies)
+	}
+
+	secretURL := srv.URL + "/api/webhooks/12345/TOP_SECRET_TOKEN?key=MY_SECRET"
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", secretURL)
+
+	// Success.
+	replies, err = env.Command("alice", "libera", false, "webhook", "test")
+	if err != nil {
+		t.Fatalf("command err: %v", err)
+	}
+	joined := strings.Join(replies, "\n")
+	if !strings.Contains(joined, "delivered (HTTP 200)") {
+		t.Fatalf("expected success reply, got: %q", joined)
+	}
+	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
+		t.Fatalf("success reply leaked URL: %q", joined)
+	}
+
+	// Failure (HTTP 502).
+	statusCode.Store(http.StatusBadGateway)
+	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
+	joined = strings.Join(replies, "\n")
+	if !strings.Contains(joined, "failed") || !strings.Contains(joined, "502") {
+		t.Fatalf("expected 502 failure reply, got: %q", joined)
+	}
+	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
+		t.Fatalf("failure reply leaked URL: %q", joined)
+	}
+
+	// Also verify background delivery failure logs never leak URL.
+	env.Connected("alice", "libera", "alice")
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :trigger log")
+	// Give worker a moment to try; closed server causes fast transport error too.
+	srv.Close()
+	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
+	joined = strings.Join(replies, "\n")
+	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
+		t.Fatalf("transport error reply leaked URL: %q", joined)
+	}
+	if strings.Contains(logBuf.String(), "TOP_SECRET_TOKEN") || strings.Contains(logBuf.String(), "MY_SECRET") {
+		t.Fatalf("logs leaked secret URL: %s", logBuf.String())
+	}
+}
+
+func TestRetriesWithBackoff(t *testing.T) {
+	var attempts atomic.Int32
+	done := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	}))
+	defer srv.Close()
+
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+		return p
+	}
+	env := plugintest.New(t, factory, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL)
+	env.Connected("alice", "libera", "alice")
+
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :retry me")
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for retry success (attempts=%d)", attempts.Load())
+	}
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("attempts = %d, want 3", got)
+	}
+
+	// 400 Bad Request must NOT be retried.
+	var badAttempts atomic.Int32
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		badAttempts.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer badSrv.Close()
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", badSrv.URL)
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :do not retry 400")
+	time.Sleep(80 * time.Millisecond)
+	if got := badAttempts.Load(); got != 1 {
+		t.Fatalf("400 attempts = %d, want 1 (no retries)", got)
+	}
+}
+
+func TestRateLimitAndCoalescing(t *testing.T) {
+	var mu sync.Mutex
+	var gotAlice []genericPayload
+	var gotBob []genericPayload
+	aliceSummary := make(chan genericPayload, 1)
+	bobGot := make(chan genericPayload, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var gp genericPayload
+		_ = json.Unmarshal(body, &gp)
+		mu.Lock()
+		if r.URL.Path == "/alice" {
+			gotAlice = append(gotAlice, gp)
+			if gp.Kind == "summary" {
+				select {
+				case aliceSummary <- gp:
+				default:
+				}
+			}
+		} else if r.URL.Path == "/bob" {
+			gotBob = append(gotBob, gp)
+			select {
+			case bobGot <- gp:
+			default:
+			}
+		}
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.rateLimit = 2
+		p.rateWindow = 80 * time.Millisecond
+		return p
+	}
+	env := plugintest.New(t, factory, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL+"/alice")
+	_ = env.Host.SetSetting(ctx, "bob", "", "url", srv.URL+"/bob")
+	env.Connected("alice", "libera", "alice")
+	env.Connected("bob", "libera", "bob")
+
+	// Send 5 messages to alice: 2 immediate, 3 coalesced into one "3 more messages" notice.
+	for i := 0; i < 5; i++ {
+		env.Upstream("alice", "libera", ":carol!c@host PRIVMSG alice :msg")
+	}
+	// Send 1 message to bob: must not be affected by alice's rate limit.
+	env.Upstream("bob", "libera", ":carol!c@host PRIVMSG bob :hi bob")
+
+	select {
+	case gp := <-bobGot:
+		if gp.Text != "hi bob" {
+			t.Fatalf("bob got %+v", gp)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for bob's delivery")
+	}
+
+	select {
+	case summary := <-aliceSummary:
+		if summary.Text != "3 more messages" {
+			t.Fatalf("summary text = %q, want \"3 more messages\"", summary.Text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for alice coalesced summary")
+	}
+
+	mu.Lock()
+	aliceCount := len(gotAlice)
+	mu.Unlock()
+	if aliceCount != 3 {
+		t.Fatalf("alice received %d webhooks (want 2 normal + 1 coalesced summary)", aliceCount)
+	}
+}
+
+func TestBoundedQueueDropsWhenFull(t *testing.T) {
+	// Do not start a worker (test Plugin directly before Init) so the queue stays full.
+	p := New().(*Plugin)
+	p.queueSize = 2
+	p.queue = make(chan deliveryJob, 2)
+
+	b := plugintest.NewBackend()
+	reg := plugin.NewRegistry()
+	reg.Register(func() plugin.Plugin { return p })
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{
+		{Name: "webhook", Config: map[string][]string{"allow-private-targets": {"true"}}},
+	}, plugin.Options{Registry: reg})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	mgr.SetBackend(b)
+	host := mgr.HostFor("webhook")
+	_ = host.SetSetting(context.Background(), "alice", "", "url", "http://127.0.0.1:1/hook")
+
+	mgr.UpstreamConnected(context.Background(), &plugin.ConnEvent{User: "alice", Network: "libera", Nick: "alice"})
+
+	// Enqueue 5 messages into a queue of capacity 2 without a consumer: must not block, drops 3.
+	for i := 0; i < 5; i++ {
+		p.enqueue(deliveryJob{user: "alice", network: "libera", text: "hi", url: "http://127.0.0.1:1/hook"}, host)
+	}
+	if got := p.Dropped(); got != 3 {
+		t.Fatalf("Dropped() = %d, want 3", got)
+	}
+}

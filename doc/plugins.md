@@ -213,9 +213,12 @@ then enable, disable and configure it from the web admin UI, BouncerServ
 
 | Plugin | What it does |
 | --- | --- |
+| `autoreply` | Sends a one-time `NOTICE` auto-reply to private messages while detached (see [doc/plugins/autoreply.md](plugins/autoreply.md)). |
+| `clientnotify` | Alerts other connected clients with a `BouncerServ` `NOTICE` when a client connects from a new IP (see [doc/plugins/clientnotify.md](plugins/clientnotify.md)). |
 | [`fail2ban`](plugins/fail2ban.md) | Temporarily refuses IRC connections after repeated failed logins. |
 | [`fish`](plugins/fish.md) | Encrypts and decrypts IRC messages and topics using FiSH. |
 | `highlight` | Notifies clients when upstream messages match configured keywords. |
-| `qauth` | Logs in to QuakeNet's Q on connect (CHALLENGEAUTH) and sets +x before joining channels. See [qauth](plugins/qauth.md). |
 | `nickserv` | Identifies to NickServ on connect when SASL isn't available, ghosts and keeps your nick. See [nickserv](plugins/nickserv.md). |
+| `qauth` | Logs in to QuakeNet's Q on connect (CHALLENGEAUTH) and sets +x before joining channels. See [qauth](plugins/qauth.md). |
 | `watch` | Last-seen records and join/part/quit alerts for chosen nicks (`seen <nick>`). See [watch](plugins/watch.md). |
+| `webhook` | Delivers push notifications to Discord, Slack, ntfy, or generic JSON webhooks on highlights and PMs (see [doc/plugins/webhook.md](plugins/webhook.md)). |
