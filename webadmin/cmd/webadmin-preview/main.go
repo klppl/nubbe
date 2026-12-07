@@ -143,6 +143,7 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 	}
 	seedChannels(ctx, svc, "alice", aliceLibera.ID)
 	seedUserPlugins(svc, "alice", aliceLibera.ID)
+	seedPluginUI(svc)
 
 	aliceOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
 		Name:    strPtr("OFTC"),
@@ -286,6 +287,52 @@ var previewUserPlugins = []memory.PluginDecl{
 			{Key: "mode", Label: "Mode", Type: "select", Scope: "user", Options: []string{"away", "nick-suffix"}, Default: "away"},
 		},
 	},
+}
+
+// seedPluginUI declares sample plugin panels and actions (ZNC module pages).
+func seedPluginUI(svc *memory.Service) {
+	svc.SetPluginUI(memory.PluginUIDecl{
+		Plugin: "ignore",
+		Scope:  "network",
+		Panels: []adminapi.PluginPanel{{
+			Key: "masks", Title: "Ignored masks", Columns: []string{"Mask", "Matches"},
+			Rows: []adminapi.PluginPanelRow{
+				{Cells: []string{"spammer", "12"}, Actions: []adminapi.PluginRowAction{{Action: "remove", Values: map[string]string{"mask": "spammer"}}}},
+				{Cells: []string{"*!*@*.example.net", "3"}, Actions: []adminapi.PluginRowAction{{Action: "remove", Values: map[string]string{"mask": "*!*@*.example.net"}}}},
+			},
+			Empty: "Nobody is ignored on this network.",
+		}},
+		Actions: []adminapi.PluginAction{
+			{Key: "add", Label: "Ignore", Help: "Ignore a nick or nick!user@host glob.", Fields: []adminapi.PluginSetting{{Key: "mask", Label: "Mask"}}},
+			{Key: "remove", Label: "Remove", Fields: []adminapi.PluginSetting{{Key: "mask", Label: "Mask"}}},
+		},
+	})
+	svc.SetPluginUI(memory.PluginUIDecl{
+		Plugin: "nickserv",
+		Scope:  "network",
+		Actions: []adminapi.PluginAction{{
+			Key: "identify", Label: "Identify now", Help: "Sends IDENTIFY to NickServ with the stored credentials.",
+		}},
+		Run: func(username string, networkID int64, action string, values map[string]string) (string, error) {
+			return "Sent IDENTIFY to NickServ.", nil
+		},
+	})
+	svc.SetPluginUI(memory.PluginUIDecl{
+		Plugin: "fail2ban",
+		Scope:  "server",
+		Panels: []adminapi.PluginPanel{{
+			Key: "bans", Title: "Banned addresses", Columns: []string{"Address", "Failures", "Expires"},
+			Rows: []adminapi.PluginPanelRow{{
+				Cells:   []string{"198.51.100.23", "5", "in 14 min"},
+				Actions: []adminapi.PluginRowAction{{Action: "unban", Values: map[string]string{"ip": "198.51.100.23"}}},
+			}},
+			Empty: "No address is banned.",
+		}},
+		Actions: []adminapi.PluginAction{
+			{Key: "unban", Label: "Unban", Fields: []adminapi.PluginSetting{{Key: "ip", Label: "Address"}}},
+			{Key: "flush", Label: "Unban everyone", Confirm: "Remove every ban now?", Danger: true},
+		},
+	})
 }
 
 func seedUserPlugins(svc *memory.Service, username string, networkID int64) {

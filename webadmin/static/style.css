@@ -606,3 +606,38 @@ tbody tr:last-child td {
 .plugin-secret input[type="password"] {
 	flex: 1;
 }
+
+/* --- Plugin panels and actions (pluginui.go, plugin_ui.html) --- */
+
+.plugin-ui {
+	border-top: 1px solid var(--border);
+	margin-top: 1rem;
+	padding-top: 1rem;
+}
+
+.plugin-panel,
+.plugin-action {
+	margin-bottom: 1.25rem;
+}
+
+.plugin-panel h3,
+.plugin-action h3 {
+	margin: 0 0 0.5rem;
+	font-size: 1rem;
+}
+
+.plugin-action {
+	border-top: 1px solid var(--border);
+	padding-top: 1rem;
+}
+
+.plugin-action-submit {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.plugin-action-submit .checkbox-row {
+	margin: 0;
+}

@@ -1,0 +1,87 @@
+{{define "plugin_ui"}}
+{{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+{{range $panel := .Panels}}
+<div class="plugin-panel">
+	{{if $panel.Title}}<h3>{{$panel.Title}}</h3>{{end}}
+	{{if $panel.Help}}<p class="help">{{$panel.Help}}</p>{{end}}
+	{{if $panel.Rows}}
+	<div class="table-wrap">
+		<table>
+			<thead>
+				<tr>
+					{{range $panel.Columns}}<th>{{.}}</th>{{end}}
+					{{if $panel.HasActions}}<th>Actions</th>{{end}}
+				</tr>
+			</thead>
+			<tbody>
+				{{range $panel.Rows}}
+				<tr>
+					{{range .Cells}}<td>{{.}}</td>{{end}}
+					{{if $panel.HasActions}}
+					<td>
+						<div class="actions">
+							{{range .Actions}}
+							<form class="inline-form" method="post" action="{{url .Path}}">
+								<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+								{{range .Values}}<input type="hidden" name="{{.Key}}" value="{{.Val}}">{{end}}
+								<button type="submit" class="btn btn-sm{{if .Danger}} btn-danger{{end}}">{{.Label}}</button>
+							</form>
+							{{end}}
+						</div>
+					</td>
+					{{end}}
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+	{{else}}
+	<p class="muted">{{if $panel.Empty}}{{$panel.Empty}}{{else}}Nothing to show.{{end}}</p>
+	{{end}}
+</div>
+{{end}}
+{{range $a := .Actions}}
+<form class="plugin-action" method="post" action="{{url $a.Path}}">
+	<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+	<h3>{{$a.Label}}</h3>
+	{{if $a.Help}}<p class="help">{{$a.Help}}</p>{{end}}
+	{{range $f := $a.Fields}}
+	{{if eq $f.Type "bool"}}
+	<div class="checkbox-row">
+		<input type="hidden" name="{{$f.Name}}" value="false">
+		<input id="{{$f.ID}}" name="{{$f.Name}}" type="checkbox" value="true"{{if $f.Checked}} checked{{end}}>
+		<label for="{{$f.ID}}">{{$f.Label}}</label>
+	</div>
+	{{if $f.Help}}<p class="help">{{$f.Help}}</p>{{end}}
+	{{else}}
+	<div class="form-group">
+		<label for="{{$f.ID}}">{{$f.Label}}</label>
+		{{if eq $f.Type "secret"}}
+		<input id="{{$f.ID}}" name="{{$f.Name}}" type="password" autocomplete="new-password">
+		{{else if eq $f.Type "select"}}
+		<select id="{{$f.ID}}" name="{{$f.Name}}">
+			{{range $f.Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+		</select>
+		{{else if eq $f.Type "list"}}
+		<textarea id="{{$f.ID}}" name="{{$f.Name}}" placeholder="{{$f.Default}}"></textarea>
+		{{else if eq $f.Type "number"}}
+		<input id="{{$f.ID}}" name="{{$f.Name}}" type="number" step="1" placeholder="{{$f.Default}}">
+		{{else}}
+		<input id="{{$f.ID}}" name="{{$f.Name}}" type="text" placeholder="{{$f.Default}}">
+		{{end}}
+		{{if $f.Help}}<p class="help">{{$f.Help}}{{if eq $f.Type "list"}} One entry per line.{{end}}</p>{{else if eq $f.Type "list"}}<p class="help">One entry per line.</p>{{end}}
+	</div>
+	{{end}}
+	{{end}}
+	<div class="plugin-action-submit">
+		{{if $a.Confirm}}
+		<div class="checkbox-row">
+			<input id="{{$a.ID}}-confirm" name="confirm" type="checkbox" value="yes" required>
+			<label for="{{$a.ID}}-confirm">{{$a.Confirm}}</label>
+		</div>
+		{{end}}
+		<button type="submit" class="btn{{if $a.Danger}} btn-danger{{else}} btn-primary{{end}}">{{$a.Label}}</button>
+	</div>
+</form>
+{{end}}
+{{end}}

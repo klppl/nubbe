@@ -1,0 +1,19 @@
+{{define "content"}}
+{{template "server_nav" .}}
+
+{{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+{{if .Flash}}<div class="alert alert-ok" role="status">{{.Flash}}</div>{{end}}
+
+<section class="card plugin-card">
+	<div class="plugin-head">
+		<h2>{{.Plugin}}</h2>
+		{{if .Info}}{{if .Info.Disabled}}<span class="badge badge-disconnected">disabled</span>{{else}}<span class="badge badge-connected">enabled</span>{{end}}{{end}}
+		<a class="btn btn-sm" href="{{url "/server/plugins"}}">All plugins</a>
+	</div>
+	{{if .UI.Empty}}
+	<p class="muted">This plugin has no server-wide panels or actions.</p>
+	{{else}}
+	{{template "plugin_ui" .UI}}
+	{{end}}
+</section>
+{{end}}
