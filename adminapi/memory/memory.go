@@ -35,6 +35,8 @@ type userEntry struct {
 	passwordHash    []byte
 	downstreamCount int
 	networks        map[int64]*adminapi.NetworkStatus
+	auth            map[int64]networkAuth
+	devices         []adminapi.DeviceCertificate
 }
 
 // Service is a concurrency-safe in-memory adminapi.Service.
@@ -443,6 +445,7 @@ func (s *Service) DeleteNetwork(ctx context.Context, username string, id int64) 
 		return adminapi.ErrNotFound
 	}
 	delete(entry.networks, id)
+	delete(entry.auth, id)
 	return nil
 }
 

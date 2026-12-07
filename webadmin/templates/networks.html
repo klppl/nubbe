@@ -48,6 +48,12 @@
 				<td>
 					<div class="actions">
 						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape $.TargetUser) .ID)}}">Edit</a>
+						{{if .Enabled}}
+						<form class="inline-form" method="post" action="{{url (printf "/users/%s/networks/%d/reconnect" (pathEscape $.TargetUser) .ID)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<button type="submit" class="btn btn-sm" {{if eq .State "disabled"}}disabled{{end}}>Reconnect</button>
+						</form>
+						{{end}}
 						<form class="inline-form" method="post" action="{{url (printf "/users/%s/networks/%d/delete" (pathEscape $.TargetUser) .ID)}}">
 							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
 							<button type="submit" class="btn btn-danger btn-sm">Delete</button>

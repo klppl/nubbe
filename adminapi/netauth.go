@@ -38,7 +38,8 @@ type NetworkAuthService interface {
 	SetNetworkSASLPlain(ctx context.Context, username string, networkID int64, saslUser, saslPass string) error
 	ResetNetworkSASL(ctx context.Context, username string, networkID int64) error
 	// GenerateNetworkCert creates a new client certificate for SASL EXTERNAL.
-	// keyType is "rsa" or "ed25519"; bits applies to RSA only (0: default).
+	// keyType is "rsa" (the default), "ecdsa" or "ed25519".
+	// bits applies to RSA only (0 uses the default).
 	GenerateNetworkCert(ctx context.Context, username string, networkID int64, keyType string, bits int) (*CertFingerprints, error)
 	NetworkCertFingerprints(ctx context.Context, username string, networkID int64) (*CertFingerprints, error)
 	// ReconnectNetwork drops and re-establishes the upstream connection.

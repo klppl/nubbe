@@ -96,6 +96,51 @@ Reads of live state and changes to running users are executed on the user's
 goroutine through an `eventUserCall`; users that are not loaded are served
 from the database.
 
+## Network authentication and device certificates
+
+Open a network's **Edit → Authentication** page to see its SASL mechanism, set
+PLAIN credentials, or clear the configuration with **Reset SASL**. The client
+certificate form enables SASL EXTERNAL and displays SHA-1, SHA-256, and SHA-512
+fingerprints. Register the fingerprint your IRC network supports with NickServ.
+Generating a new certificate replaces the stored certificate. SASL changes take
+effect on the next upstream connection. Select **Reconnect** on the networks
+page to start that connection immediately for an enabled network.
+
+Open **Account → Device certificates** to review certificates registered for
+logging in to Nubbe and delete certificates you no longer use. Administrators
+can also reach these pages from another user's account or network settings.
+
+The Unix-socket API provides these routes:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/users/{u}/networks/{id}/sasl` | Read the mechanism, PLAIN username, and certificate status |
+| PUT | `/v1/users/{u}/networks/{id}/sasl` | Set PLAIN with JSON fields `username` and `password` |
+| DELETE | `/v1/users/{u}/networks/{id}/sasl` | Clear the SASL configuration |
+| GET | `/v1/users/{u}/networks/{id}/cert` | Read stored certificate fingerprints |
+| POST | `/v1/users/{u}/networks/{id}/cert` | Generate a certificate with optional JSON fields `key_type` and `bits` |
+| POST | `/v1/users/{u}/networks/{id}/reconnect` | Reconnect an enabled network |
+| GET | `/v1/users/{u}/device-certificates` | List a user's registered devices |
+| DELETE | `/v1/users/{u}/device-certificates/{id}` | Delete a device certificate by ID |
+
+Use an empty JSON object for certificate defaults (RSA, 3072 bits). The other
+key types are `ecdsa` and `ed25519`. Responses expose status, fingerprints, and
+device metadata without returning SASL passwords or private keys.
+
+```sh
+nubbectl api sasl status alice 1
+nubbectl api sasl set-plain alice 1 nickserv-account
+nubbectl api sasl reset alice 1
+nubbectl api cert generate alice 1 -key-type ed25519
+nubbectl api cert fingerprint alice 1 -o json
+nubbectl api network reconnect alice 1
+nubbectl api device-cert list alice
+nubbectl api device-cert delete alice 7
+```
+
+`sasl set-plain` prompts for the password. Use `-password-stdin` when calling it
+from a script. All of these commands accept `-o json`.
+
 ## Local dev preview
 
 You can preview the UI against an in-memory backend without running `nubbed`:

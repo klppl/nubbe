@@ -1,0 +1,31 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Device certificates for {{.TargetUser}}</h1>
+	<a class="btn" href="{{url (printf "/users/%s/edit" (pathEscape .TargetUser))}}">Back to account</a>
+</div>
+<div class="table-wrap">
+	<table>
+		<thead>
+			<tr><th>Label</th><th>SHA-512 fingerprint</th><th>Last used</th><th>Last IP</th><th>Actions</th></tr>
+		</thead>
+		<tbody>
+			{{range .Devices}}
+			<tr>
+				<td>{{.Label}}</td>
+				<td class="fingerprint mono">{{.Fingerprint}}</td>
+				<td>{{if .LastUsed.IsZero}}Never{{else}}{{.LastUsed.Format "2006-01-02 15:04 MST"}}{{end}}</td>
+				<td>{{.LastIP}}</td>
+				<td>
+					<form method="post" action="{{url (printf "/users/%s/devices/%d/delete" (pathEscape $.TargetUser) .ID)}}">
+						<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+						<button class="btn btn-danger btn-sm" type="submit">Delete</button>
+					</form>
+				</td>
+			</tr>
+			{{else}}
+			<tr><td colspan="5" class="muted">No device certificates registered.</td></tr>
+			{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}

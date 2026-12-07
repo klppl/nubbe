@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -130,6 +131,15 @@ func seed(ctx context.Context, svc *memory.Service, adminPassword string) error 
 		return err
 	}
 	_ = svc.SetNetworkState("alice", aliceLibera.ID, adminapi.Connected, "", 3, now.Add(-45*time.Minute))
+	if err := svc.SetNetworkSASLPlain(ctx, "alice", aliceLibera.ID, "alice", "preview-sasl"); err != nil {
+		return err
+	}
+	if err := svc.SetDeviceCertificates("alice", []adminapi.DeviceCertificate{{
+		ID: 1, Label: "Laptop", Fingerprint: strings.Repeat("3f", 64),
+		LastUsed: now.Add(-45 * time.Minute), LastIP: "192.0.2.10",
+	}}); err != nil {
+		return err
+	}
 
 	aliceOFTC, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{
 		Name:    strPtr("OFTC"),

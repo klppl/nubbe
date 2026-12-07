@@ -1,0 +1,57 @@
+{{define "content"}}
+{{$authPath := printf "/users/%s/networks/%d/auth" (pathEscape .TargetUser) .NetworkID}}
+<div class="page-header">
+	<h1>Network authentication</h1>
+	<a class="btn" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}">Back to network settings</a>
+</div>
+
+<section class="card">
+	<h2>SASL</h2>
+	<p>{{if .SASL.Mechanism}}<span class="badge badge-info">{{.SASL.Mechanism}}</span>{{else}}<span class="badge badge-disabled">Disabled</span>{{end}}</p>
+	<form method="post" action="{{url (printf "%s/set-plain" $authPath)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="sasl-username">SASL username</label>
+			<input id="sasl-username" name="username" value="{{.SASL.PlainUsername}}" type="text" required>
+		</div>
+		<div class="form-group">
+			<label for="sasl-password">SASL password</label>
+			<input id="sasl-password" name="password" type="password" autocomplete="new-password" required>
+		</div>
+		<button class="btn btn-primary" type="submit">Set SASL PLAIN</button>
+	</form>
+	{{if .SASL.Mechanism}}
+	<form method="post" action="{{url (printf "%s/reset" $authPath)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<button class="btn btn-danger" type="submit">Reset SASL</button>
+	</form>
+	{{end}}
+	<p class="muted">Changes take effect on the next upstream connection.</p>
+</section>
+
+<section class="card">
+	<h2>Client certificate</h2>
+	{{with .Fingerprints}}
+	<p>Register the fingerprint your network supports with NickServ.</p>
+	<dl>
+		<dt>SHA-1</dt><dd class="fingerprint mono">{{.SHA1}}</dd>
+		<dt>SHA-256</dt><dd class="fingerprint mono">{{.SHA256}}</dd>
+		<dt>SHA-512</dt><dd class="fingerprint mono">{{.SHA512}}</dd>
+	</dl>
+	{{else}}
+	<p class="muted">No client certificate configured.</p>
+	{{end}}
+	<form method="post" action="{{url (printf "%s/generate" $authPath)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="cert-key-type">Key type</label>
+			<select id="cert-key-type" name="key_type">
+				<option value="rsa">RSA (3072 bits)</option>
+				<option value="ecdsa">ECDSA (P-521)</option>
+				<option value="ed25519">Ed25519</option>
+			</select>
+		</div>
+		<button class="btn btn-primary" type="submit">{{if .Fingerprints}}Replace{{else}}Generate{{end}} certificate and enable SASL EXTERNAL</button>
+	</form>
+</section>
+{{end}}
