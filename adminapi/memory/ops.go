@@ -37,6 +37,7 @@ func (s *Service) baseServerInfo() *adminapi.ServerInfo {
 	if s.serverInfo != nil {
 		cp := *s.serverInfo
 		cp.Listeners = append([]string{}, s.serverInfo.Listeners...)
+		cp.Engine = cloneEngineInfo(s.serverInfo.Engine)
 		return &cp
 	}
 	return &adminapi.ServerInfo{
@@ -44,6 +45,15 @@ func (s *Service) baseServerInfo() *adminapi.ServerInfo {
 		UpstreamTLSPolicy: "allow", DatabaseDriver: "memory", MessageStore: "memory",
 	}
 
+}
+
+func cloneEngineInfo(e *adminapi.EngineInfo) *adminapi.EngineInfo {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	cp.Sessions = slices.Clone(e.Sessions)
+	return &cp
 }
 
 func (s *Service) ListPlugins(ctx context.Context) ([]adminapi.PluginInfo, error) {
@@ -159,6 +169,7 @@ func (s *Service) Broadcast(ctx context.Context, text string) error {
 func (s *Service) SetServerInfo(info adminapi.ServerInfo) {
 	cp := info
 	cp.Listeners = slices.Clone(info.Listeners)
+	cp.Engine = cloneEngineInfo(info.Engine)
 	s.mu.Lock()
 	s.serverInfo = &cp
 	s.mu.Unlock()

@@ -1,6 +1,6 @@
 ---
 title: Coming from ZNC
-nav_order: 9
+nav_order: 10
 ---
 
 # Coming from ZNC

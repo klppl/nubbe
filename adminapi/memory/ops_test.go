@@ -25,11 +25,12 @@ func TestOps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ServerInfo default: %v", err)
 	}
-	if info.Hostname != "ops.example.test" || info.DatabaseDriver != "memory" || info.MessageStore != "memory" {
+	if info.Hostname != "ops.example.test" || info.DatabaseDriver != "memory" || info.MessageStore != "memory" || info.Engine != nil {
 		t.Fatalf("unexpected default ServerInfo: %+v", info)
 	}
 
 	// Custom ServerInfo and copy isolation.
+	connSince := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
 	svc.SetServerInfo(adminapi.ServerInfo{
 		Hostname:          "custom.example.test",
 		Title:             "Custom",
@@ -39,6 +40,23 @@ func TestOps(t *testing.T) {
 		UpstreamTLSPolicy: "deny",
 		DatabaseDriver:    "postgres",
 		MessageStore:      "db",
+		Engine: &adminapi.EngineInfo{
+			Socket:    "/run/nubbe-engine/engine.sock",
+			Reachable: true,
+			Sessions: []adminapi.EngineSession{
+				{
+					Session:        "u1/n1",
+					Username:       "alice",
+					NetworkID:      1,
+					NetworkName:    "Libera",
+					Addr:           "irc.libera.chat:6697",
+					Nick:           "alice",
+					Attached:       true,
+					ConnectedSince: connSince,
+					Channels:       3,
+				},
+			},
+		},
 	})
 	info, err = svc.ServerInfo(ctx)
 	if err != nil {
@@ -47,10 +65,18 @@ func TestOps(t *testing.T) {
 	if info.Hostname != "custom.example.test" || info.Title != "Custom" || info.MaxUserNetworks != 4 || info.UpstreamTLSPolicy != "deny" {
 		t.Fatalf("unexpected custom ServerInfo: %+v", info)
 	}
+	if info.Engine == nil || !info.Engine.Reachable || len(info.Engine.Sessions) != 1 || info.Engine.Sessions[0].Nick != "alice" {
+		t.Fatalf("unexpected ServerInfo.Engine: %+v", info.Engine)
+	}
 	info.Listeners[0] = "mutated"
+	info.Engine.Socket = "mutated"
+	info.Engine.Sessions[0].Nick = "mutated"
 	info2, _ := svc.ServerInfo(ctx)
 	if info2.Listeners[0] != "ircs://:6697" {
 		t.Fatalf("ServerInfo.Listeners was not cloned")
+	}
+	if info2.Engine.Socket != "/run/nubbe-engine/engine.sock" || info2.Engine.Sessions[0].Nick != "alice" {
+		t.Fatalf("ServerInfo.Engine was not cloned: %+v", info2.Engine)
 	}
 
 	// Plugins.

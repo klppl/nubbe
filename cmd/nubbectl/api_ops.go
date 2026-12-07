@@ -184,7 +184,60 @@ func formatServerInfo(w io.Writer, format string, info *adminapi.ServerInfo) err
 	if info.MOTD != "" {
 		fmt.Fprintf(tw, "MOTD:\t%s\n", strings.ReplaceAll(info.MOTD, "\n", " / "))
 	}
-	return tw.Flush()
+	if info.Engine != nil {
+		var status string
+		if !info.Engine.Reachable {
+			status = "unreachable"
+			if info.Engine.Error != "" {
+				status += ": " + info.Engine.Error
+			}
+		} else if len(info.Engine.Sessions) == 1 {
+			status = "reachable, 1 session"
+		} else {
+			status = fmt.Sprintf("reachable, %d sessions", len(info.Engine.Sessions))
+		}
+		fmt.Fprintf(tw, "Engine:\t%s (%s)\n", info.Engine.Socket, status)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if info.Engine != nil && info.Engine.Reachable && len(info.Engine.Sessions) > 0 {
+		fmt.Fprintln(w)
+		stw := newTabWriter(w)
+		fmt.Fprintln(stw, "SESSION\tNETWORK\tADDR\tNICK\tSTATE\tCHANS\tBUFFERED\tSINCE")
+		for _, es := range info.Engine.Sessions {
+			netCol := "-"
+			if es.Username != "" && es.NetworkName != "" {
+				netCol = fmt.Sprintf("%s/%s (#%d)", es.Username, es.NetworkName, es.NetworkID)
+			} else if es.Username != "" {
+				netCol = es.Username
+			}
+			nick := es.Nick
+			if nick == "" {
+				nick = "-"
+			}
+			state := "attached"
+			since := es.ConnectedSince
+			if !es.Attached {
+				state = "detached"
+				if !es.DetachedSince.IsZero() {
+					since = es.DetachedSince
+				}
+			}
+			bufCol := fmt.Sprintf("%d", es.Buffered)
+			if es.Gap {
+				bufCol += " (gap)"
+			}
+			sinceStr := "-"
+			if !since.IsZero() {
+				sinceStr = since.UTC().Format(time.RFC3339)
+			}
+			fmt.Fprintf(stw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+				es.Session, netCol, es.Addr, nick, state, es.Channels, bufCol, sinceStr)
+		}
+		return stw.Flush()
+	}
+	return nil
 }
 
 func formatPlugins(w io.Writer, format string, plugins []adminapi.PluginInfo) error {

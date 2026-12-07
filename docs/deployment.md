@@ -62,6 +62,7 @@ Cloudflare Access.
 
 ## Guides
 
+- [Restart without disconnecting](engine): run `nubbe-engine` so `nubbe` restarts and upgrades don't drop IRC connections
 - [Cloudflare Tunnel, in depth](https://github.com/klppl/nubbe/blob/main/contrib/cloudflare-tunnel.md)
 - [Caddy](https://github.com/klppl/nubbe/blob/main/contrib/caddy.md),
   [nginx](https://github.com/klppl/nubbe/blob/main/contrib/nginx.md),

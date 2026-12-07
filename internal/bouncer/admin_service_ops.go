@@ -7,13 +7,16 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/engineproto"
 )
 
 func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, error) {
@@ -44,6 +47,11 @@ func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, er
 		policy = string(config.UpstreamInsecureAllow)
 	}
 
+	var engine *adminapi.EngineInfo
+	if cfg.UpstreamEngine != "" {
+		engine = s.engineInfo(ctx, cfg.UpstreamEngine)
+	}
+
 	return &adminapi.ServerInfo{
 		Hostname:          cfg.Hostname,
 		TLSConfigured:     tlsConfigured,
@@ -54,7 +62,124 @@ func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, er
 		UpstreamTLSPolicy: policy,
 		DatabaseDriver:    databaseDriverName(s.srv.db),
 		MessageStore:      string(cfg.MsgStore.Driver),
+		Engine:            engine,
 	}, nil
+}
+
+func (s *adminService) engineInfo(ctx context.Context, socketPath string) *adminapi.EngineInfo {
+	info := &adminapi.EngineInfo{
+		Socket: socketPath,
+	}
+	client := engineproto.Client{
+		Path:    socketPath,
+		Timeout: 3 * time.Second,
+	}
+	rawSessions, err := client.List(ctx)
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	info.Reachable = true
+
+	// Resolve session IDs ("u<userID>/n<networkID>") to usernames and network
+	// names where possible. Lookup failures never fail the ServerInfo call.
+	type userLookup struct {
+		username string
+		networks map[int64]string
+	}
+	users := make(map[int64]*userLookup)
+	if len(rawSessions) > 0 && s.srv.db != nil {
+		for _, rs := range rawSessions {
+			uid, _, ok := parseEngineSessionID(rs.Session)
+			if !ok {
+				continue
+			}
+			if _, seen := users[uid]; seen {
+				continue
+			}
+			entry := &userLookup{networks: make(map[int64]string)}
+			users[uid] = entry
+			if name, err := s.srv.db.GetUsernameByID(ctx, uid); err == nil {
+				entry.username = name
+			}
+			if nets, err := s.srv.db.ListNetworks(ctx, uid); err == nil {
+				for i := range nets {
+					entry.networks[nets[i].ID] = nets[i].GetName()
+				}
+			}
+		}
+	}
+
+	sessions := make([]adminapi.EngineSession, 0, len(rawSessions))
+	for _, rs := range rawSessions {
+		es := adminapi.EngineSession{
+			Session:        rs.Session,
+			Addr:           rs.Addr,
+			Nick:           rs.Nick,
+			Attached:       rs.Attached,
+			ConnectedSince: rs.ConnectedAt,
+			Channels:       rs.Channels,
+			Buffered:       rs.Buffered,
+			Gap:            rs.Gap,
+		}
+		if rs.DetachedAt != nil {
+			es.DetachedSince = *rs.DetachedAt
+		}
+		if uid, nid, ok := parseEngineSessionID(rs.Session); ok {
+			if entry := users[uid]; entry != nil {
+				es.Username = entry.username
+				if name, found := entry.networks[nid]; found {
+					es.NetworkID = nid
+					es.NetworkName = name
+				}
+			}
+		}
+		sessions = append(sessions, es)
+	}
+
+	slices.SortFunc(sessions, func(a, b adminapi.EngineSession) int {
+		if a.Username != b.Username {
+			if a.Username == "" {
+				return 1
+			}
+			if b.Username == "" {
+				return -1
+			}
+			return strings.Compare(a.Username, b.Username)
+		}
+		if a.NetworkID != b.NetworkID {
+			if a.NetworkID < b.NetworkID {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Session, b.Session)
+	})
+	info.Sessions = sessions
+	return info
+}
+
+func parseEngineSessionID(id string) (userID, networkID int64, ok bool) {
+	rest, found := strings.CutPrefix(id, "u")
+	if !found {
+		return 0, 0, false
+	}
+	uStr, nStr, found := strings.Cut(rest, "/n")
+	if !found {
+		return 0, 0, false
+	}
+	uid, err := strconv.ParseInt(uStr, 10, 64)
+	if err != nil || uid < 0 {
+		return 0, 0, false
+	}
+	nid, err := strconv.ParseInt(nStr, 10, 64)
+	if err != nil || nid < 0 {
+		return 0, 0, false
+	}
+	if engineproto.SessionID(uid, nid) != id {
+		return 0, 0, false
+	}
+	return uid, nid, true
 }
 
 func sanitizeListenerURI(raw string) string {

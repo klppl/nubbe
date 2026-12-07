@@ -227,4 +227,4 @@ soju contributors. For more information about Nubbe development, see
 
 # SEE ALSO
 
-*nubbed*(1)
+*nubbed*(1), *nubbe-engine*(1)

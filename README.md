@@ -10,6 +10,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`
+- Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC
 - Static binaries and a container image for amd64 and arm64
 
 ## Quick start
@@ -32,7 +33,7 @@ Binaries are on the [releases page].
 make && sudo make install
 ```
 
-Builds `nubbed` (daemon), `nubbectl` and `nubbedb`. Needs Go; scdoc for man
+Builds `nubbed` (daemon), `nubbe-engine`, `nubbectl` and `nubbedb`. Needs Go; scdoc for man
 pages. `GOFLAGS=-tags=moderncsqlite` builds without cgo. Developer docs are in the
 [Development](https://klppl.github.io/nubbe/dev/) section of the site.
 

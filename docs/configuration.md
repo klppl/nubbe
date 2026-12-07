@@ -69,6 +69,7 @@ address unless the scheme ends in `+insecure`.
 | `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
 | `upstream-insecure allow\|admin-only\|deny` | Who may skip upstream TLS verification |
+| `upstream-engine <path>` | Unix socket of a [`nubbe-engine`](engine) daemon to hold IRC connections across restarts |
 | `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |

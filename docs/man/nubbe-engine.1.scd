@@ -1,0 +1,77 @@
+nubbe-engine(1)
+
+# NAME
+
+nubbe-engine - Persistent upstream IRC connection daemon for Nubbe
+
+# SYNOPSIS
+
+*nubbe-engine* [options...]
+
+# DESCRIPTION
+
+nubbe-engine is a companion daemon for *nubbed*(1) that holds upstream IRC
+connections across *nubbed* restarts and upgrades.
+
+*nubbed* connects to nubbe-engine over a local Unix domain socket when the
+_upstream-engine_ directive is configured. While *nubbed* is restarting or
+disconnected, nubbe-engine keeps each IRC connection open, responds to server
+PINGs, tracks session state and buffers incoming lines. When *nubbed* starts
+again, it resumes every session without networks seeing a quit or rejoin.
+
+Networks using _irc+unix://_ addresses are dialed directly by *nubbed* and do
+not go through nubbe-engine.
+
+# OPTIONS
+
+*-listen* <path>
+	Path to the Unix domain socket to listen on. Created with permissions
+	0600. Defaults to _/run/nubbe-engine/engine.sock_.
+
+*-buffer-lines* <count>
+	Maximum number of incoming IRC lines to buffer per detached session.
+	Defaults to 20000.
+
+	If a detached session exceeds *-buffer-lines* or *-buffer-bytes*,
+	buffered lines are dropped while IRC state continues to be tracked; on
+	resume, *nubbed* notifies the user that messages may have been missed.
+
+*-buffer-bytes* <bytes>
+	Maximum number of bytes to buffer per detached session. Defaults to
+	8388608 (8 MiB).
+
+*-max-detach* <duration>
+	Maximum time to keep a detached session open before closing it (Go
+	duration syntax, e.g. _24h_, _30m_). Set to _0_ to keep detached
+	sessions indefinitely. Defaults to _24h_.
+
+*-debug*
+	Enable debug logging.
+
+*-version*
+	Print the version and exit.
+
+# SIGNALS
+
+*SIGTERM*
+	Send QUIT to every connected IRC server, close all sessions and exit.
+
+# SECURITY
+
+Anyone able to connect to the nubbe-engine Unix socket has full control over
+every IRC connection it holds (reading and injecting IRC lines, attaching to
+sessions and closing them).
+
+nubbe-engine creates the socket with mode 0600. Run nubbe-engine and
+*nubbed*(1) under the same dedicated user account (for example _nubbe_,
+UID 1000) and keep the socket directory private to that user.
+
+# AUTHORS
+
+Nubbe is an independent fork of soju, originally written by Simon Ser and the
+soju contributors. For more information about Nubbe development, see
+<https://github.com/klppl/nubbe>.
+
+# SEE ALSO
+
+*nubbed*(1), *nubbectl*(1)
