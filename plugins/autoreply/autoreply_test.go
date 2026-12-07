@@ -1,0 +1,209 @@
+package autoreply
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/plugintest"
+)
+
+func TestRegisteredAndMetadata(t *testing.T) {
+	if !slices.Contains(plugin.Registered(), "autoreply") {
+		t.Fatalf("autoreply not registered: %v", plugin.Registered())
+	}
+	p := New().(*Plugin)
+	if p.Name() != "autoreply" {
+		t.Fatalf("Name() = %q", p.Name())
+	}
+	if p.Description() == "" {
+		t.Fatal("Description() is empty")
+	}
+	if len(p.Settings()) != 3 {
+		t.Fatalf("len(Settings()) = %d, want 3", len(p.Settings()))
+	}
+}
+
+func TestAutoReplyBasicAndFallback(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+
+	env.Connected("alice", "libera", "alice")
+	env.Connected("alice", "oftc", "alice")
+
+	// No message configured -> off.
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :hello?")
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("expected no reply when message empty, got %d", len(sent))
+	}
+
+	// Set user-wide default-message fallback, plus per-network override on oftc.
+	if err := env.Host.SetSetting(ctx, "alice", "", "default-message", "I'm away right now."); err != nil {
+		t.Fatalf("set default-message: %v", err)
+	}
+	if err := env.Host.SetSetting(ctx, "alice", "oftc", "message", "Away on OFTC."); err != nil {
+		t.Fatalf("set network message: %v", err)
+	}
+
+	// Libera uses fallback; sent as NOTICE, once per sender.
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :ping 1")
+	env.Upstream("alice", "libera", ":BOB!b@host PRIVMSG alice :ping 2")
+	sent := env.Backend.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("got %d replies on libera, want 1", len(sent))
+	}
+	if !sent[0].Upstream || sent[0].Network != "libera" {
+		t.Fatalf("unexpected target: %+v", sent[0])
+	}
+	if sent[0].Msg.Command != "NOTICE" {
+		t.Fatalf("command = %q, want NOTICE", sent[0].Msg.Command)
+	}
+	if sent[0].Msg.Params[0] != "bob" || sent[0].Msg.Params[1] != "I'm away right now." {
+		t.Fatalf("unexpected NOTICE params: %v", sent[0].Msg.Params)
+	}
+
+	// OFTC uses network override.
+	env.Upstream("alice", "oftc", ":bob!b@host PRIVMSG alice :hey on oftc")
+	sent = env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Msg.Params[1] != "Away on OFTC." {
+		t.Fatalf("unexpected OFTC reply: %+v", sent)
+	}
+
+	// Second distinct sender on libera gets a reply.
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG alice :hi")
+	sent = env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Msg.Params[0] != "carol" {
+		t.Fatalf("expected reply to carol, got %+v", sent)
+	}
+}
+
+func TestAutoReplyResetsOnDownstreamConnect(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "libera", "message", "BRB")
+	_ = env.Host.SetSetting(ctx, "alice", "oftc", "message", "BRB")
+	env.Connected("alice", "libera", "alice")
+	env.Connected("alice", "oftc", "alice")
+
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :first")
+	env.Upstream("alice", "oftc", ":bob!b@host PRIVMSG alice :first")
+	if sent := env.Backend.Sent(); len(sent) != 2 {
+		t.Fatalf("got %d initial replies, want 2", len(sent))
+	}
+
+	// Connecting a client to libera resets libera only, not oftc.
+	env.Manager.DownstreamConnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera", RemoteIP: "1.2.3.4"})
+
+	// While client is attached to libera, no reply (only-detached default true).
+	env.Backend.ClientCounts["alice/libera"] = 1
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :while attached")
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("replied while client attached: %+v", sent)
+	}
+
+	// Client disconnects from libera -> bob gets a fresh reply on libera, still suppressed on oftc.
+	env.Backend.ClientCounts["alice/libera"] = 0
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :after disconnect")
+	env.Upstream("alice", "oftc", ":bob!b@host PRIVMSG alice :still away on oftc")
+	sent := env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Network != "libera" {
+		t.Fatalf("expected 1 reply on libera only, got %+v", sent)
+	}
+
+	// With only-detached=false, replies even when attached (for new senders).
+	_ = env.Host.SetSetting(ctx, "alice", "", "only-detached", "false")
+	env.Backend.ClientCounts["alice/libera"] = 1
+	env.Upstream("alice", "libera", ":carol!c@host PRIVMSG alice :even attached")
+	sent = env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Msg.Params[0] != "carol" {
+		t.Fatalf("expected reply with only-detached=false, got %+v", sent)
+	}
+}
+
+func TestAutoReplyIgnoresAndNickTracking(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "libera", "message", "Away")
+	env.Connected("alice", "libera", "alice")
+
+	ignored := []string{
+		// Channel message
+		":bob!b@host PRIVMSG #general :alice hi",
+		// Incoming NOTICE (loop prevention)
+		":bob!b@host NOTICE alice :hi",
+		// Own nick (self-echo)
+		":alice!a@host PRIVMSG alice :note to self",
+		// CTCP
+		":bob!b@host PRIVMSG alice :\x01VERSION\x01",
+		":bob!b@host PRIVMSG alice :\x01PING 12345\x01",
+		":bob!b@host PRIVMSG alice :\x01ACTION pokes\x01",
+		// Services and servers
+		":NickServ!NickServ@services.libera.chat PRIVMSG alice :identify",
+		":ChanServ!ChanServ@services.libera.chat PRIVMSG alice :access",
+		":Q!TheQBot@CServe.quakenet.org PRIVMSG alice :auth",
+		":BouncerServ!BouncerServ@BouncerServ PRIVMSG alice :info",
+		":*status!znc@znc.in PRIVMSG alice :hello",
+		":irc.libera.chat PRIVMSG alice :notice",
+	}
+	for _, line := range ignored {
+		env.Upstream("alice", "libera", line)
+	}
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("expected 0 replies for ignored messages, got %+v", sent)
+	}
+
+	// Track NICK change.
+	env.Upstream("alice", "libera", ":alice!a@host NICK :alice_away")
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice :old nick")
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("replied to old nick after NICK change: %+v", sent)
+	}
+	env.Upstream("alice", "libera", ":bob!b@host PRIVMSG alice_away :new nick")
+	sent := env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Msg.Params[0] != "bob" {
+		t.Fatalf("expected reply after NICK change, got %+v", sent)
+	}
+}
+
+func TestAutoReplyGlobalPerNetworkRateLimit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.rateLimit = 3
+		p.rateWindow = time.Minute
+		p.nowFn = func() time.Time { return now }
+		return p
+	}
+	env := plugintest.New(t, factory, nil)
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "default-message", "Away")
+	env.Connected("alice", "libera", "alice")
+	env.Connected("alice", "oftc", "alice")
+
+	// 5 distinct senders on libera -> capped at 3.
+	for i := 1; i <= 5; i++ {
+		env.Upstream("alice", "libera", fmt.Sprintf(":user%d!u@host PRIVMSG alice :hi", i))
+	}
+	if sent := env.Backend.Sent(); len(sent) != 3 {
+		t.Fatalf("got %d replies on libera, want 3 (rate limit)", len(sent))
+	}
+
+	// Separate network (oftc) has its own rate limit bucket.
+	env.Upstream("alice", "oftc", ":user1!u@host PRIVMSG alice :hi")
+	if sent := env.Backend.Sent(); len(sent) != 1 || sent[0].Network != "oftc" {
+		t.Fatalf("expected reply on oftc despite libera rate limit, got %+v", sent)
+	}
+
+	// Advance clock past window -> libera can reply again.
+	now = now.Add(61 * time.Second)
+	env.Upstream("alice", "libera", ":user4!u@host PRIVMSG alice :hi again")
+	if sent := env.Backend.Sent(); len(sent) != 1 || sent[0].Msg.Params[0] != "user4" {
+		t.Fatalf("expected reply to user4 after window elapsed, got %+v", sent)
+	}
+}

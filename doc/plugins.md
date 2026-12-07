@@ -213,4 +213,7 @@ then enable, disable and configure it from the web admin UI, BouncerServ
 
 | Plugin | What it does |
 | --- | --- |
+| `autoreply` | Sends a one-time `NOTICE` auto-reply to private messages while detached (see [doc/plugins/autoreply.md](plugins/autoreply.md)). |
+| `clientnotify` | Alerts other connected clients with a `BouncerServ` `NOTICE` when a client connects from a new IP (see [doc/plugins/clientnotify.md](plugins/clientnotify.md)). |
 | `highlight` | Notifies clients when upstream messages match configured keywords. |
+| `webhook` | Delivers push notifications to Discord, Slack, ntfy, or generic JSON webhooks on highlights and PMs (see [doc/plugins/webhook.md](plugins/webhook.md)). |
