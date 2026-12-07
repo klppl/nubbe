@@ -59,6 +59,10 @@ type Database interface {
 	StoreDebugTarget(ctx context.Context, userID int64, network string) error
 	DeleteDebugTarget(ctx context.Context, userID int64, network string) error
 
+	ListPluginData(ctx context.Context, userID int64) ([]PluginData, error)
+	StorePluginData(ctx context.Context, userID int64, d *PluginData) error
+	DeletePluginData(ctx context.Context, userID int64, d *PluginData) error
+
 	ListDeliveryReceipts(ctx context.Context, networkID int64) ([]DeliveryReceipt, error)
 	StoreClientDeliveryReceipts(ctx context.Context, networkID int64, client string, receipts []DeliveryReceipt) error
 
@@ -281,6 +285,22 @@ type Channel struct {
 	ReattachOn    MessageFilter
 	DetachAfter   time.Duration
 	DetachOn      MessageFilter
+}
+
+// PluginData kinds (must match plugin.KindData and plugin.KindSetting).
+const (
+	PluginDataKindData    = "data"
+	PluginDataKindSetting = "setting"
+)
+
+// PluginData is a key-value pair owned by a plugin for a user, optionally
+// scoped to one of the user's networks (NetworkID 0 means user-wide).
+type PluginData struct {
+	Plugin    string
+	NetworkID int64
+	Kind      string // PluginDataKindData or PluginDataKindSetting
+	Key       string
+	Value     string
 }
 
 type DeviceCertificate struct {

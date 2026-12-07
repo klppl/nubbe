@@ -890,6 +890,11 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 
 		if err != nil {
 			dc.logger.Warn("SASL authentication error", "mechanism", credentials.mechanism, "nick", dc.registration.nick, "err", err)
+			attempted := username
+			if attempted == "" {
+				attempted, _, _ = unmarshalUsername(dc.registration.username)
+			}
+			dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), attempted, credentials.mechanism, err)
 			dc.endSASL(ctx, &irc.Message{
 				Command: irc.ERR_SASLFAIL,
 				Params:  []string{dc.nick, authErrorReason(err)},
@@ -902,6 +907,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 		}
 		dc.setAuthUsername(username, clientName, networkName)
 		dc.impersonating = impersonating
+		dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, credentials.mechanism, nil)
 
 		// Technically we should send RPL_LOGGEDIN here. However we use
 		// RPL_LOGGEDIN to mirror the upstream connection status. Let's
@@ -1599,6 +1605,7 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 		username, clientName, networkName := unmarshalUsername(dc.registration.username)
 		if err := plainAuth.AuthPlain(ctx, dc.srv.db, username, password); err != nil {
 			dc.logger.Warn("PASS authentication error", "username", dc.registration.username, "err", err)
+			dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, "PASS", err)
 			return ircError{&irc.Message{
 				Command: irc.ERR_PASSWDMISMATCH,
 				Params:  []string{dc.nick, authErrorReason(err)},
@@ -1606,6 +1613,7 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 		}
 
 		dc.setAuthUsername(username, clientName, networkName)
+		dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, "PASS", nil)
 	}
 
 	_, fallbackClientName, fallbackNetworkName := unmarshalUsername(dc.registration.username)

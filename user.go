@@ -40,6 +40,17 @@ type eventUpstreamConnectionError struct {
 
 type eventUpstreamConnected struct {
 	uc *upstreamConn
+	// delayJoin asks to wait a little before joining saved channels, so
+	// that asynchronous authentication can complete.
+	delayJoin bool
+}
+
+// eventJoinRelease releases one hold on rejoining saved channels, see
+// joinGate.
+type eventJoinRelease struct {
+	uc    *upstreamConn
+	gate  *joinGate
+	force bool // timeout: join regardless of remaining holds
 }
 
 type eventUpstreamDisconnected struct {
@@ -287,26 +298,7 @@ func (net *network) runConn(ctx context.Context) error {
 		delay = true
 	}
 
-	if delay {
-		select {
-		case <-ctx.Done():
-		case <-time.After(3 * time.Second):
-		}
-	}
-
-	if uc.network.channels.Len() > 0 {
-		var channels, keys []string
-		uc.network.channels.ForEach(func(_ string, ch *database.Channel) {
-			channels = append(channels, ch.Name)
-			keys = append(keys, ch.Key)
-		})
-
-		for _, msg := range xirc.GenerateJoin(channels, keys) {
-			uc.SendMessage(ctx, msg)
-		}
-	}
-
-	net.user.events <- eventUpstreamConnected{uc}
+	net.user.events <- eventUpstreamConnected{uc: uc, delayJoin: delay}
 	defer func() {
 		net.user.events <- eventUpstreamDisconnected{uc}
 	}()
@@ -596,6 +588,8 @@ type user struct {
 	done   chan struct{}
 
 	numDownstreamConns atomic.Int64
+	// pluginClientCounts maps network names ("" for all) to client counts.
+	pluginClientCounts atomic.Pointer[map[string]int]
 	// isAdmin mirrors User.Admin for goroutines other than the user
 	// goroutine (e.g. network connection goroutines).
 	isAdmin atomic.Bool
@@ -749,9 +743,9 @@ func (u *user) run() {
 				"error": "",
 			})
 			uc.network.lastError = nil
-			if u.srv.plugins != nil {
-				u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName())
-			}
+			u.startJoin(ctx, uc, e.delayJoin)
+		case eventJoinRelease:
+			u.handleJoinRelease(ctx, e)
 		case eventUpstreamDisconnected:
 			if e.uc.network.conn == e.uc {
 				u.handleUpstreamDisconnected(ctx, e.uc)
@@ -847,6 +841,7 @@ func (u *user) run() {
 
 			u.downstreamConns = append(u.downstreamConns, dc)
 			u.numDownstreamConns.Add(1)
+			u.updatePluginClientCounts()
 
 			if network := dc.network; network != nil && network.lastError != nil {
 				sendServiceNOTICE(ctx, dc, fmt.Sprintf("disconnected from %s: %v", network.GetName(), network.lastError))
@@ -860,7 +855,7 @@ func (u *user) run() {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
 			if u.srv.plugins != nil {
-				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName())
+				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
 		case eventDownstreamDisconnected:
 			dc := e.dc
@@ -870,6 +865,7 @@ func (u *user) run() {
 				if u.downstreamConns[i] == dc {
 					u.downstreamConns = append(u.downstreamConns[:i], u.downstreamConns[i+1:]...)
 					u.numDownstreamConns.Add(-1)
+					u.updatePluginClientCounts()
 					removed = true
 					break
 				}
@@ -889,7 +885,7 @@ func (u *user) run() {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
 			if removed && u.srv.plugins != nil {
-				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName())
+				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc
@@ -959,7 +955,7 @@ func (u *user) run() {
 func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn) {
 	defer func() {
 		if u.srv.plugins != nil {
-			u.srv.dispatchUpstreamDisconnected(ctx, u.Username, uc.network.GetName(), uc.network.lastError)
+			u.srv.dispatchUpstreamDisconnected(ctx, u.Username, uc.network.GetName(), uc.nick, uc.network.lastError)
 		}
 	}()
 
@@ -1025,6 +1021,7 @@ func (u *user) notifyBouncerNetworkState(ctx context.Context, netID int64, attrs
 
 func (u *user) addNetwork(network *network) {
 	u.networks = append(u.networks, network)
+	u.srv.pluginData.invalidate(u.Username)
 
 	sort.Slice(u.networks, func(i, j int) bool {
 		return u.networks[i].ID < u.networks[j].ID
@@ -1035,6 +1032,7 @@ func (u *user) addNetwork(network *network) {
 
 func (u *user) removeNetwork(network *network) {
 	network.stop()
+	u.srv.pluginData.invalidate(u.Username)
 
 	for _, dc := range u.downstreamConns {
 		if dc.network != nil && dc.network == network {
@@ -1434,5 +1432,108 @@ func (u *user) bumpDownstreamInteractionTime(ctx context.Context) {
 	})
 	if err != nil {
 		u.logger.Error("failed to bump downstream interaction time", "err", err)
+	}
+}
+
+// joinHoldTimeout bounds how long plugins may hold back channel joins.
+const joinHoldTimeout = 30 * time.Second
+
+// joinDelay is how long we wait before joining channels when asynchronous
+// authentication (connect commands, CertFP without SASL) may be in progress.
+const joinDelay = 3 * time.Second
+
+// joinGate tracks holds on rejoining saved channels after an upstream
+// connection is registered. It is only accessed on the user goroutine.
+type joinGate struct {
+	pending int
+	done    bool
+	timer   *time.Timer
+}
+
+// startJoin dispatches the upstream-connected plugin hook, letting plugins
+// hold back channel joins, then joins saved channels once every hold is
+// released.
+func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
+	gate := &joinGate{}
+
+	release := func(force bool) func() {
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				go func() {
+					select {
+					case u.events <- eventJoinRelease{uc: uc, gate: gate, force: force}:
+					case <-u.done:
+					}
+				}()
+			})
+		}
+	}
+
+	if delay {
+		gate.pending++
+		time.AfterFunc(joinDelay, release(false))
+	}
+
+	if u.srv.plugins != nil {
+		var mu sync.Mutex
+		open := true
+		hold := func() func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !open {
+				return func() {}
+			}
+			gate.pending++
+			return release(false)
+		}
+		u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName(), uc.nick, hold)
+		mu.Lock()
+		open = false
+		mu.Unlock()
+	}
+
+	if gate.pending == 0 {
+		gate.done = true
+		uc.joinSavedChannels(ctx)
+		return
+	}
+	uc.logger.Debug("holding channel joins", "holds", gate.pending)
+	gate.timer = time.AfterFunc(joinHoldTimeout, release(true))
+}
+
+func (u *user) handleJoinRelease(ctx context.Context, e eventJoinRelease) {
+	gate := e.gate
+	if gate.done || e.uc.network.conn != e.uc || e.uc.isClosed() {
+		return
+	}
+	if e.force {
+		e.uc.logger.Warn("timed out waiting for plugins, joining channels anyway", "holds", gate.pending)
+		gate.pending = 0
+	} else {
+		gate.pending--
+	}
+	if gate.pending > 0 {
+		return
+	}
+	gate.done = true
+	if gate.timer != nil {
+		gate.timer.Stop()
+	}
+	e.uc.joinSavedChannels(ctx)
+}
+
+// joinSavedChannels joins the network's saved channels.
+func (uc *upstreamConn) joinSavedChannels(ctx context.Context) {
+	if uc.network.channels.Len() == 0 {
+		return
+	}
+	var channels, keys []string
+	uc.network.channels.ForEach(func(_ string, ch *database.Channel) {
+		channels = append(channels, ch.Name)
+		keys = append(keys, ch.Key)
+	})
+	for _, msg := range xirc.GenerateJoin(channels, keys) {
+		uc.SendMessage(ctx, msg)
 	}
 }

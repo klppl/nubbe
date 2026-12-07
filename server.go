@@ -150,7 +150,11 @@ type Server struct {
 
 	webPush    *database.WebPushConfig
 	plugins    *plugin.Manager
-	pluginHost plugin.Host
+	pluginHost *serverPluginHost
+	pluginData *pluginDataCache
+	// pluginCtx is cancelled on shutdown, see plugin.Initializer.
+	pluginCtx    context.Context
+	pluginCancel context.CancelFunc
 
 	startedAt time.Time // immutable
 }
@@ -170,6 +174,8 @@ func NewServer(db database.Database) *Server {
 		stopCh:    make(chan struct{}),
 		startedAt: time.Now(),
 	}
+	srv.pluginData = newPluginDataCache(db)
+	srv.pluginCtx, srv.pluginCancel = context.WithCancel(context.Background())
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{
 			Hostname:         "localhost",
@@ -216,6 +222,10 @@ func (s *Server) Start() error {
 	s.warnInsecureNetworks(context.TODO(), users)
 
 	if err := s.loadDebugTargets(context.TODO()); err != nil {
+		return err
+	}
+
+	if err := s.plugins.Init(s.pluginCtx); err != nil {
 		return err
 	}
 
@@ -371,6 +381,7 @@ func (s *Server) Shutdown() {
 	s.Logger.Info("shutting down server")
 
 	close(s.stopCh)
+	s.pluginCancel()
 
 	s.lock.Lock()
 	s.shutdown = true
@@ -474,6 +485,15 @@ func (s *Server) serveConn(ic ircConn) {
 		dc.SendMessage(context.TODO(), &irc.Message{
 			Command: "ERROR",
 			Params:  []string{"Server is shutting down"},
+		})
+		return
+	}
+
+	if !s.dispatchConnectionAttempt(context.TODO(), ic.RemoteAddr()) {
+		dc.logger.Info("connection refused by plugin")
+		dc.SendMessage(context.TODO(), &irc.Message{
+			Command: "ERROR",
+			Params:  []string{"Connection refused"},
 		})
 		return
 	}

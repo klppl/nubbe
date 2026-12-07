@@ -22,10 +22,11 @@ type sentMessage struct {
 }
 
 type fakeHost struct {
-	upstream   []sentMessage
-	downstream []sentMessage
-	sendErr    error
-	logger     *slog.Logger
+	plugin.Host // unimplemented platform methods panic
+	upstream    []sentMessage
+	downstream  []sentMessage
+	sendErr     error
+	logger      *slog.Logger
 }
 
 func (h *fakeHost) SendToUpstream(user, network string, msg *irc.Message) error {

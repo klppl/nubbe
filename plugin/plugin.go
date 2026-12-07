@@ -61,6 +61,27 @@ type Host interface {
 
 	// Logger returns a structured logger for the plugin host.
 	Logger() *slog.Logger
+
+	// Store returns the calling plugin's persistent storage.
+	Store() Store
+	// Setting returns the effective value of one of the calling plugin's
+	// declared settings: the stored value for user (and network, for
+	// network-scoped settings), else the declared default.
+	Setting(user, network, key string) string
+	// SetSetting stores a setting value. Network-scoped settings require a
+	// network; an empty value resets the setting to its default.
+	SetSetting(ctx context.Context, user, network, key, value string) error
+	// Enabled reports whether the calling plugin is enabled for user and
+	// network (network "" checks the user-wide state).
+	Enabled(user, network string) bool
+
+	// ClientCount returns the number of connected downstream clients of the
+	// user bound to network ("" counts all of the user's clients).
+	ClientCount(user, network string) int
+	// Networks returns the names of the user's networks.
+	Networks(user string) []string
+	// Users returns the usernames of all loaded users.
+	Users() []string
 }
 
 // MessageEvent carries an IRC message through a message hook.
@@ -109,6 +130,13 @@ type ConnEvent struct {
 	Host Host
 	// Err optionally records the error that caused a disconnect.
 	Err error
+	// Nick is the user's current nickname on the upstream network
+	// (upstream events only).
+	Nick string
+	// RemoteIP is the client IP address (downstream events only).
+	RemoteIP string
+
+	holder *joinHolder
 }
 
 // Plugin is the base interface implemented by every compiled-in Nubbe plugin.

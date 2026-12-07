@@ -127,6 +127,7 @@ type Service interface {
 	ChannelService
 	NetworkAuthService
 	OpsService
+	UserPluginService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

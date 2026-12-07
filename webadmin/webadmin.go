@@ -170,6 +170,7 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.registerChannelRoutes()
 	s.registerNetAuthRoutes()
 	s.registerOpsRoutes()
+	s.registerUserPluginRoutes()
 }
 
 func (s *server) securityHeaders(next http.Handler) http.Handler {

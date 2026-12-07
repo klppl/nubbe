@@ -380,6 +380,12 @@ func (db *SqliteDB) DeleteUser(ctx context.Context, id int64) error {
 		return err
 	}
 
+	_, err = tx.ExecContext(ctx, `DELETE FROM PluginData
+		WHERE user = ?`, id)
+	if err != nil {
+		return err
+	}
+
 	_, err = tx.ExecContext(ctx, `DELETE FROM Channel
 		WHERE id IN (
 			SELECT Channel.id
@@ -563,6 +569,11 @@ func (db *SqliteDB) DeleteNetwork(ctx context.Context, id int64) error {
 	}
 
 	_, err = tx.ExecContext(ctx, "DELETE FROM Channel WHERE network = ?", id)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, "DELETE FROM PluginData WHERE network = ?", id)
 	if err != nil {
 		return err
 	}
@@ -1427,5 +1438,53 @@ func (db *SqliteDB) DeleteDebugTarget(ctx context.Context, userID int64, network
 	defer cancel()
 
 	_, err := db.db.ExecContext(ctx, `DELETE FROM DebugTarget WHERE user = ? AND network = ?`, userID, network)
+	return err
+}
+
+func (db *SqliteDB) ListPluginData(ctx context.Context, userID int64) ([]PluginData, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	rows, err := db.db.QueryContext(ctx, `
+		SELECT plugin, network, kind, key, value
+		FROM PluginData
+		WHERE user = ?
+		ORDER BY plugin, network, kind, key`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PluginData
+	for rows.Next() {
+		var d PluginData
+		if err := rows.Scan(&d.Plugin, &d.NetworkID, &d.Kind, &d.Key, &d.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (db *SqliteDB) StorePluginData(ctx context.Context, userID int64, d *PluginData) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		INSERT INTO PluginData(user, plugin, network, kind, key, value)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user, plugin, network, kind, key) DO UPDATE SET value = excluded.value`,
+		userID, d.Plugin, d.NetworkID, d.Kind, d.Key, d.Value)
+	return err
+}
+
+func (db *SqliteDB) DeletePluginData(ctx context.Context, userID int64, d *PluginData) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		DELETE FROM PluginData
+		WHERE user = ? AND plugin = ? AND network = ? AND kind = ? AND key = ?`,
+		userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
 	return err
 }

@@ -62,6 +62,18 @@ CREATE TABLE DebugTarget (
 	UNIQUE(user, network)
 );
 
+CREATE TABLE PluginData (
+	id INTEGER PRIMARY KEY,
+	user INTEGER NOT NULL,
+	plugin TEXT NOT NULL,
+	network INTEGER NOT NULL DEFAULT 0,
+	kind TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	FOREIGN KEY(user) REFERENCES User(id),
+	UNIQUE(user, plugin, network, kind, key)
+);
+
 CREATE TABLE DeviceCertificate (
 	id INTEGER PRIMARY KEY,
 	user INTEGER NOT NULL,

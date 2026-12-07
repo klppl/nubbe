@@ -40,14 +40,23 @@ type pluginEntry struct {
 	commands []string
 	panics   atomic.Int64
 	disabled atomic.Bool
+
+	description  string
+	optIn        bool
+	settings     []Setting
+	settingByKey map[string]Setting
+	host         *scopedHost // nil until SetBackend
 }
 
 // Info describes an enabled plugin managed by a Manager.
 type Info struct {
-	Name     string
-	Hooks    []string
-	Commands []string
-	Disabled bool
+	Name        string
+	Description string
+	Hooks       []string
+	Commands    []string
+	Settings    []Setting
+	OptIn       bool
+	Disabled    bool
 }
 
 type upstreamMsgEntry struct {
@@ -96,6 +105,8 @@ type Manager struct {
 	downstreamSend []downstreamSendEntry
 	downstreamMsg  []downstreamMsgEntry
 	conn           []connEntry
+	auth           []authEntry
+	initializers   []initEntry
 	commands       []cmdEntry
 }
 
@@ -175,6 +186,16 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 			entry.hooks = append(entry.hooks, "connection")
 			m.conn = append(m.conn, connEntry{entry: entry, hook: h})
 		}
+		if h, ok := p.(AuthHook); ok {
+			entry.hooks = append(entry.hooks, "auth")
+			m.auth = append(m.auth, authEntry{entry: entry, hook: h})
+		}
+		if h, ok := p.(Initializer); ok {
+			m.initializers = append(m.initializers, initEntry{entry: entry, init: h})
+		}
+		if err := entry.loadMeta(p); err != nil {
+			return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
+		}
 		if cp, ok := p.(CommandProvider); ok {
 			for _, cmd := range cp.Commands() {
 				if cmd.Name == "" {
@@ -247,6 +268,12 @@ func (m *Manager) wrapCommandHandler(
 		if entry.disabled.Load() {
 			return fmt.Errorf("plugin %q is disabled", entry.name)
 		}
+		if cmdCtx != nil {
+			if cmdCtx.User != "" && !entry.enabledFor(cmdCtx.User, cmdCtx.Network) {
+				return fmt.Errorf("plugin %q is not enabled for you (use \"plugin enable %s\")", entry.name, entry.name)
+			}
+			cmdCtx.Host = entry.hostOr(cmdCtx.Host)
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				m.recordPanic(entry, "Command:"+cmdName, r)
@@ -291,10 +318,13 @@ func (m *Manager) PluginInfos() []Info {
 	out := make([]Info, len(m.entries))
 	for i, e := range m.entries {
 		out[i] = Info{
-			Name:     e.name,
-			Hooks:    slices.Clone(e.hooks),
-			Commands: slices.Clone(e.commands),
-			Disabled: e.disabled.Load(),
+			Name:        e.name,
+			Description: e.description,
+			Hooks:       slices.Clone(e.hooks),
+			Commands:    slices.Clone(e.commands),
+			Settings:    slices.Clone(e.settings),
+			OptIn:       e.optIn,
+			Disabled:    e.disabled.Load(),
 		}
 	}
 	return out
@@ -308,7 +338,7 @@ func (m *Manager) UpstreamMessage(ctx context.Context, ev *MessageEvent) Verdict
 	}
 	for i := range m.upstreamMsg {
 		h := &m.upstreamMsg[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		if m.callUpstreamMessage(ctx, h, ev) == Drop {
@@ -319,6 +349,7 @@ func (m *Manager) UpstreamMessage(ctx context.Context, ev *MessageEvent) Verdict
 }
 
 func (m *Manager) callUpstreamMessage(ctx context.Context, h *upstreamMsgEntry, ev *MessageEvent) (verdict Verdict) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnUpstreamMessage", r)
@@ -336,7 +367,7 @@ func (m *Manager) UpstreamSend(ctx context.Context, ev *MessageEvent) Verdict {
 	}
 	for i := range m.upstreamSend {
 		h := &m.upstreamSend[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		if m.callUpstreamSend(ctx, h, ev) == Drop {
@@ -347,6 +378,7 @@ func (m *Manager) UpstreamSend(ctx context.Context, ev *MessageEvent) Verdict {
 }
 
 func (m *Manager) callUpstreamSend(ctx context.Context, h *upstreamSendEntry, ev *MessageEvent) (verdict Verdict) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnUpstreamSend", r)
@@ -364,7 +396,7 @@ func (m *Manager) DownstreamSend(ctx context.Context, ev *MessageEvent) Verdict 
 	}
 	for i := range m.downstreamSend {
 		h := &m.downstreamSend[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		if m.callDownstreamSend(ctx, h, ev) == Drop {
@@ -375,6 +407,7 @@ func (m *Manager) DownstreamSend(ctx context.Context, ev *MessageEvent) Verdict 
 }
 
 func (m *Manager) callDownstreamSend(ctx context.Context, h *downstreamSendEntry, ev *MessageEvent) (verdict Verdict) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnDownstreamSend", r)
@@ -392,7 +425,7 @@ func (m *Manager) DownstreamMessage(ctx context.Context, ev *MessageEvent) Verdi
 	}
 	for i := range m.downstreamMsg {
 		h := &m.downstreamMsg[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		if m.callDownstreamMessage(ctx, h, ev) == Drop {
@@ -403,6 +436,7 @@ func (m *Manager) DownstreamMessage(ctx context.Context, ev *MessageEvent) Verdi
 }
 
 func (m *Manager) callDownstreamMessage(ctx context.Context, h *downstreamMsgEntry, ev *MessageEvent) (verdict Verdict) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnDownstreamMessage", r)
@@ -420,7 +454,7 @@ func (m *Manager) UpstreamConnected(ctx context.Context, ev *ConnEvent) {
 	}
 	for i := range m.conn {
 		h := &m.conn[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		m.callUpstreamConnected(ctx, h, ev)
@@ -428,6 +462,7 @@ func (m *Manager) UpstreamConnected(ctx context.Context, ev *ConnEvent) {
 }
 
 func (m *Manager) callUpstreamConnected(ctx context.Context, h *connEntry, ev *ConnEvent) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnUpstreamConnected", r)
@@ -444,7 +479,7 @@ func (m *Manager) UpstreamDisconnected(ctx context.Context, ev *ConnEvent) {
 	}
 	for i := range m.conn {
 		h := &m.conn[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		m.callUpstreamDisconnected(ctx, h, ev)
@@ -452,6 +487,7 @@ func (m *Manager) UpstreamDisconnected(ctx context.Context, ev *ConnEvent) {
 }
 
 func (m *Manager) callUpstreamDisconnected(ctx context.Context, h *connEntry, ev *ConnEvent) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnUpstreamDisconnected", r)
@@ -468,7 +504,7 @@ func (m *Manager) DownstreamConnected(ctx context.Context, ev *ConnEvent) {
 	}
 	for i := range m.conn {
 		h := &m.conn[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		m.callDownstreamConnected(ctx, h, ev)
@@ -476,6 +512,7 @@ func (m *Manager) DownstreamConnected(ctx context.Context, ev *ConnEvent) {
 }
 
 func (m *Manager) callDownstreamConnected(ctx context.Context, h *connEntry, ev *ConnEvent) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnDownstreamConnected", r)
@@ -492,7 +529,7 @@ func (m *Manager) DownstreamDisconnected(ctx context.Context, ev *ConnEvent) {
 	}
 	for i := range m.conn {
 		h := &m.conn[i]
-		if h.entry.disabled.Load() {
+		if h.entry.disabled.Load() || !h.entry.enabledFor(ev.User, ev.Network) {
 			continue
 		}
 		m.callDownstreamDisconnected(ctx, h, ev)
@@ -500,6 +537,7 @@ func (m *Manager) DownstreamDisconnected(ctx context.Context, ev *ConnEvent) {
 }
 
 func (m *Manager) callDownstreamDisconnected(ctx context.Context, h *connEntry, ev *ConnEvent) {
+	ev.Host = h.entry.hostOr(ev.Host)
 	defer func() {
 		if r := recover(); r != nil {
 			m.recordPanic(h.entry, "OnDownstreamDisconnected", r)

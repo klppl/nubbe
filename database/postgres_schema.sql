@@ -61,6 +61,17 @@ CREATE TABLE "DebugTarget" (
 	UNIQUE("user", network)
 );
 
+CREATE TABLE "PluginData" (
+	id SERIAL PRIMARY KEY,
+	"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+	plugin TEXT NOT NULL,
+	network INTEGER NOT NULL DEFAULT 0,
+	kind TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	UNIQUE("user", plugin, network, kind, key)
+);
+
 CREATE TABLE "DeviceCertificate" (
 	id SERIAL PRIMARY KEY,
 	"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,

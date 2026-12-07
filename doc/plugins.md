@@ -113,9 +113,48 @@ plugin highlight {
    Changes to `plugin` directives require a restart of `nubbed`; on `SIGHUP`,
    `nubbed` logs a warning if the plugin configuration differs from startup.
 
-See `plugins/highlight` for a complete working example with unit tests using a
-fake `plugin.Host` and `plugin_test.go` for end-to-end bouncer integration
-tests.
+See `plugins/highlight` for a complete working example, `plugin/plugintest`
+for testing a plugin against the real `plugin.Manager` with an in-memory
+backend, and `plugin_test.go` / `plugin_platform_test.go` for end-to-end
+bouncer integration tests.
+
+## Per-user platform
+
+Compiled-in plugins are loaded server-wide by the `plugin` config blocks, but
+each user decides how they apply to them, like ZNC user and network modules.
+
+- **Enablement.** A loaded plugin is enabled for every user unless it
+  implements `OptIn` (then disabled until enabled). Users override it for all
+  their networks or per network (reserved setting key `enabled`). Message,
+  connection and command hooks only run for users and networks where the
+  plugin is enabled; `Host.Enabled(user, network)` reports the state.
+- **Settings.** Implement `SettingsProvider` to declare settings
+  (`plugin.Setting`: key, label, help, type `text|number|bool|select|secret|list`,
+  scope `user|network`, options, default). The web admin UI, BouncerServ and
+  the JSON API render and validate them generically. Read them with
+  `Host.Setting(user, network, key)` (stored value or default) and write them
+  with `Host.SetSetting`. `secret` values are write-only for users.
+- **Storage.** `Host.Store()` is persistent key-value storage private to the
+  plugin, per user and optionally per network (`network ""` is user-wide).
+  It lives in the `PluginData` table and is deleted with the user or network.
+  Reads come from memory; writes hit the database synchronously.
+- **Holding joins.** From `OnUpstreamConnected`, `ev.HoldJoins()` delays
+  rejoining saved channels until the returned release function is called (from
+  any goroutine) or 30 seconds pass. Use it to authenticate with services or
+  set user modes (e.g. QuakeNet +x) before joining. `ev.Nick` carries the
+  current nick.
+- **Client state.** `Host.ClientCount(user, network)` returns the number of
+  connected clients (e.g. to notify only when nobody is attached);
+  `Host.Networks(user)` and `Host.Users()` enumerate users and networks.
+- **Auth hooks.** `AuthHook` observes client connections
+  (`OnConnectionAttempt`, return `Drop` to refuse by IP) and login results
+  (`OnAuthResult`). They run on connection goroutines and are server-wide.
+- **Background work.** Implement `Initializer` to get your `Host` and a context
+  cancelled on shutdown, e.g. to run a delivery worker. `Describer` provides a
+  one-line description for the UI.
+
+Every hook, command and `Init` receives a `Host` scoped to the plugin, so
+storage and settings never leak between plugins.
 
 ## Host behavior (`plugin_host.go`)
 

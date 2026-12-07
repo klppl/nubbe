@@ -422,8 +422,19 @@ func (db *PostgresDB) DeleteNetwork(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()
 
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "Network" WHERE id = $1`, id)
-	return err
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM "PluginData" WHERE network = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM "Network" WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *PostgresDB) ListChannels(ctx context.Context, networkID int64) ([]Channel, error) {
@@ -1239,5 +1250,53 @@ func (db *PostgresDB) DeleteDebugTarget(ctx context.Context, userID int64, netwo
 	defer cancel()
 
 	_, err := db.db.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE "user" = $1 AND network = $2`, userID, network)
+	return err
+}
+
+func (db *PostgresDB) ListPluginData(ctx context.Context, userID int64) ([]PluginData, error) {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	rows, err := db.db.QueryContext(ctx, `
+		SELECT plugin, network, kind, key, value
+		FROM "PluginData"
+		WHERE "user" = $1
+		ORDER BY plugin, network, kind, key`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PluginData
+	for rows.Next() {
+		var d PluginData
+		if err := rows.Scan(&d.Plugin, &d.NetworkID, &d.Kind, &d.Key, &d.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (db *PostgresDB) StorePluginData(ctx context.Context, userID int64, d *PluginData) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		INSERT INTO "PluginData" ("user", plugin, network, kind, key, value)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT ("user", plugin, network, kind, key) DO UPDATE SET value = EXCLUDED.value`,
+		userID, d.Plugin, d.NetworkID, d.Kind, d.Key, d.Value)
+	return err
+}
+
+func (db *PostgresDB) DeletePluginData(ctx context.Context, userID int64, d *PluginData) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+
+	_, err := db.db.ExecContext(ctx, `
+		DELETE FROM "PluginData"
+		WHERE "user" = $1 AND plugin = $2 AND network = $3 AND kind = $4 AND key = $5`,
+		userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
 	return err
 }
