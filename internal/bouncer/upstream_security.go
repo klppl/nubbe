@@ -2,17 +2,12 @@ package bouncer
 
 import (
 	"context"
-	"crypto"
-	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
 	"fmt"
-	"strings"
 
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/engineproto"
 )
 
 // upstreamTransport describes how a network's upstream connection is
@@ -136,9 +131,14 @@ func checkUpstreamInsecurePolicyChange(policy config.UpstreamInsecurePolicy, adm
 // Otherwise, if record.TLSInsecureSkipVerify is set, the certificate is not
 // verified at all. Otherwise, the usual chain and hostname verification
 // applies.
-func upstreamTLSConfig(record *database.Network, host string) (*tls.Config, error) {
-	tlsConfig := &tls.Config{ServerName: host, NextProtos: []string{"irc"}}
-
+// upstreamTLSOptions returns the TLS settings for a network. The same
+// options are sent to nubbe-engine when it dials for us.
+func upstreamTLSOptions(record *database.Network, host string) (*engineproto.TLSOptions, error) {
+	opts := &engineproto.TLSOptions{
+		ServerName:         host,
+		InsecureSkipVerify: record.TLSInsecureSkipVerify,
+		CertFP:             record.CertFP,
+	}
 	if record.SASL.Mechanism == "EXTERNAL" {
 		if record.SASL.External.CertBlob == nil {
 			return nil, fmt.Errorf("missing certificate for authentication")
@@ -146,64 +146,18 @@ func upstreamTLSConfig(record *database.Network, host string) (*tls.Config, erro
 		if record.SASL.External.PrivKeyBlob == nil {
 			return nil, fmt.Errorf("missing private key for authentication")
 		}
-		key, err := x509.ParsePKCS8PrivateKey(record.SASL.External.PrivKeyBlob)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse private key: %v", err)
-		}
-		tlsConfig.Certificates = []tls.Certificate{
-			{
-				Certificate: [][]byte{record.SASL.External.CertBlob},
-				PrivateKey:  key.(crypto.PrivateKey),
-			},
-		}
+		opts.ClientCert = record.SASL.External.CertBlob
+		opts.ClientKey = record.SASL.External.PrivKeyBlob
 	}
+	return opts, nil
+}
 
-	if record.CertFP != "" {
-		parts := strings.SplitN(record.CertFP, ":", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid certificate fingerprint %q", record.CertFP)
-		}
-		algo, localCertFP := parts[0], parts[1]
-		switch algo {
-		case "sha-256", "sha-512":
-		default:
-			return nil, fmt.Errorf("unsupported certificate fingerprint algorithm %q", algo)
-		}
-
-		// Chain verification is replaced by the fingerprint check below
-		tlsConfig.InsecureSkipVerify = true
-		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return fmt.Errorf("the server didn't present any TLS certificate")
-			}
-
-			for _, rawCert := range rawCerts {
-				var remoteCertFP string
-				switch algo {
-				case "sha-512":
-					sum := sha512.Sum512(rawCert)
-					remoteCertFP = hex.EncodeToString(sum[:])
-				case "sha-256":
-					sum := sha256.Sum256(rawCert)
-					remoteCertFP = hex.EncodeToString(sum[:])
-				}
-
-				if remoteCertFP == localCertFP {
-					return nil // fingerprints match
-				}
-			}
-
-			// Fingerprints don't match, let's give the user a fingerprint
-			// they can use to connect
-			sum := sha512.Sum512(rawCerts[0])
-			remoteCertFP := hex.EncodeToString(sum[:])
-			return fmt.Errorf("the configured TLS certificate fingerprint doesn't match the server's - %s", remoteCertFP)
-		}
-	} else if record.TLSInsecureSkipVerify {
-		tlsConfig.InsecureSkipVerify = true
+func upstreamTLSConfig(record *database.Network, host string) (*tls.Config, error) {
+	opts, err := upstreamTLSOptions(record, host)
+	if err != nil {
+		return nil, err
 	}
-
-	return tlsConfig, nil
+	return opts.Config()
 }
 
 // warnInsecureNetworks logs a warning for each saved network using an

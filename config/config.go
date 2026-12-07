@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,9 @@ type BasicServer struct {
 	EnableUsersOnAuth         bool
 	ClientCertAuth            bool
 	UpstreamInsecure          UpstreamInsecurePolicy
+	// UpstreamEngine is the Unix socket path of a nubbe-engine that holds
+	// upstream connections, or empty to connect directly.
+	UpstreamEngine string
 }
 
 type Server struct {
@@ -225,6 +229,7 @@ func Load(filename string) (*Server, error) {
 		EnableUserOnAuth    string   `scfg:"enable-user-on-auth"`
 		ClientCertAuth      string   `scfg:"client-cert-auth"`
 		UpstreamInsecure    string   `scfg:"upstream-insecure"`
+		UpstreamEngine      string   `scfg:"upstream-engine"`
 	}
 
 	raw.MaxUserNetworks = -1
@@ -429,6 +434,14 @@ func Load(filename string) (*Server, error) {
 			return nil, fmt.Errorf("directive upstream-insecure: %v", err)
 		}
 		srv.UpstreamInsecure = p
+	}
+
+	if raw.UpstreamEngine != "" {
+		path := strings.TrimPrefix(raw.UpstreamEngine, "unix://")
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("directive upstream-engine: %q is not an absolute socket path", raw.UpstreamEngine)
+		}
+		srv.UpstreamEngine = path
 	}
 
 	if raw.LogLevel != "" {
