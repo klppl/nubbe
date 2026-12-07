@@ -1,7 +1,10 @@
 {{define "content"}}
 <div class="page-header">
 	<h1>{{if .IsNew}}Add network for {{.TargetUser}}{{else}}Edit network for {{.TargetUser}}{{end}}</h1>
-	<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
+	<div class="actions">
+		{{if not .IsNew}}<a class="btn" href="{{url (printf "/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}">Channels</a>{{end}}
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
+	</div>
 </div>
 
 <div class="card">

@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Edit {{.Name}} on {{.NetworkName}} ({{.TargetUser}})</h1>
+	<a class="btn" href="{{url (printf "/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}">Back to channels</a>
+</div>
+
+<div class="card">
+	{{if .Error}}
+	<div class="alert alert-error" role="alert">{{.Error}}</div>
+	{{end}}
+	<form method="post" action="{{url (printf "/users/%s/networks/%d/channels/%s/edit" (pathEscape .TargetUser) .NetworkID (pathEscape .Name))}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+		<div class="form-group">
+			<label for="key">Channel key</label>
+			<input id="key" name="key" type="password" autocomplete="off">
+			{{if .HasKey}}
+			<div class="help">A channel key is saved. Leave blank to keep it.</div>
+			<div class="checkbox-row">
+				<input id="clear_key" name="clear_key" type="checkbox">
+				<label for="clear_key">Clear saved channel key</label>
+			</div>
+			{{end}}
+		</div>
+
+		<div class="checkbox-row">
+			<input id="detached" name="detached" type="checkbox"{{if .Detached}} checked{{end}}>
+			<label for="detached">Detached (hidden from clients, still logged)</label>
+		</div>
+
+		<div class="form-group">
+			<label for="relay_detached">Relay messages while detached</label>
+			<select id="relay_detached" name="relay_detached">
+				{{range .Filters}}<option value="{{.}}"{{if eq . $.RelayDetached}} selected{{end}}>{{.}}</option>{{end}}
+			</select>
+			<div class="help">Which messages BouncerServ relays as notices while detached (default: highlight).</div>
+		</div>
+
+		<div class="form-group">
+			<label for="reattach_on">Reattach on</label>
+			<select id="reattach_on" name="reattach_on">
+				{{range .Filters}}<option value="{{.}}"{{if eq . $.ReattachOn}} selected{{end}}>{{.}}</option>{{end}}
+			</select>
+			<div class="help">Which messages automatically reattach the channel (default: none).</div>
+		</div>
+
+		<div class="form-group">
+			<label for="detach_after">Detach after</label>
+			<input id="detach_after" name="detach_after" type="text" class="mono" value="{{.DetachAfter}}" placeholder="0">
+			<div class="help">Automatically detach after this much inactivity, e.g. <code>30m</code> or <code>2h30m</code>. <code>0</code> disables auto-detach.</div>
+		</div>
+
+		<div class="form-group">
+			<label for="detach_on">Activity that resets the auto-detach timer</label>
+			<select id="detach_on" name="detach_on">
+				{{range .Filters}}<option value="{{.}}"{{if eq . $.DetachOn}} selected{{end}}>{{.}}</option>{{end}}
+			</select>
+			<div class="help">Default: message.</div>
+		</div>
+
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">Save changes</button>
+		</div>
+	</form>
+</div>
+{{end}}
