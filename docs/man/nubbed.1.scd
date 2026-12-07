@@ -394,6 +394,19 @@ The following directives are supported:
 	At startup, nubbed logs a warning for each saved network that uses an
 	insecure upstream connection.
 
+*upstream-engine* <path>
+	Connect to upstream IRC servers through a *nubbe-engine*(1) daemon
+	listening on the Unix domain socket at _path_ (an optional _unix://_
+	prefix is accepted; the path must be absolute).
+
+	When configured, *nubbe-engine*(1) holds the TCP/TLS connections to IRC
+	servers so that nubbed can be restarted or upgraded without networks
+	seeing a quit or rejoin. Networks using _irc+unix://_ addresses are still
+	dialed directly by nubbed.
+
+	Keep the socket private (mode 0600, owned by the same user as nubbed):
+	anyone able to open it controls every upstream IRC connection.
+
 *plugin* <name> [{ ... }]
 	Enable a compiled-in plugin. Can be specified multiple times; plugins are
 	invoked in the order they appear in the configuration file. Plugin names
@@ -927,4 +940,4 @@ soju contributors. For more information about Nubbe development, see
 
 # SEE ALSO
 
-*nubbectl*(1)
+*nubbe-engine*(1), *nubbectl*(1)

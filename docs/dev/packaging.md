@@ -8,8 +8,8 @@ nav_order: 8
 
 ## Building
 
-Using `make` is recommended for building. It produces the `nubbed`, `nubbectl`
-and `nubbedb` binaries. The `GOFLAGS` variable can be used to customize flags
+Using `make` is recommended for building. It produces the `nubbed`,
+`nubbe-engine`, `nubbectl` and `nubbedb` binaries. The `GOFLAGS` variable can be used to customize flags
 passed to Go. In particular:
 
 - `GOFLAGS="-tags=libsqlite3"` links to the system's libsqlite3.

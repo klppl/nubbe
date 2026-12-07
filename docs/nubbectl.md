@@ -1,6 +1,6 @@
 ---
 title: nubbectl
-nav_order: 10
+nav_order: 11
 ---
 
 # nubbectl
@@ -29,6 +29,7 @@ nubbectl user run alex network status
 
 ```sh
 nubbectl api status
+nubbectl api server info
 nubbectl api users
 nubbectl api user create alex -admin               # asks for a password
 nubbectl api networks alex

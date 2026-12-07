@@ -34,7 +34,7 @@ Sign in with your Nubbe username and password.
 | **Account** | Nick, real name, password and login certificates |
 | **Users** *(admin)* | Create, edit, disable and delete users |
 | **Logs** *(admin)* | Recent daemon logs, filtered by level |
-| **Server** *(admin)* | Title, MOTD and network limit; load and unload plugins; traffic; broadcast |
+| **Server** *(admin)* | Title, MOTD and network limit; [`nubbe-engine`](engine) status and sessions; load and unload plugins; traffic; broadcast |
 
 Changes take effect right away. Server settings and plugins changed here are
 stored in the database and override the config file; each one shows where its
