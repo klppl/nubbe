@@ -20,8 +20,50 @@ transport-neutral `github.com/klppl/nubbe/adminapi` contract.
   and delete upstream IRC networks (address, identity, server password,
   per-line connect commands, CertFP, auto-away, enabled state, and an
   explicitly warned `TLSInsecureSkipVerify` toggle).
+- **Channel management (`/users/{username}/networks/{id}/channels`)**: see
+  *Channels* below.
 - **Daemon logs (`/logs`)** *(admins only)*: view recent structured logs with
   minimum level filtering (`DEBUG`, `INFO`, `WARN`, `ERROR`) and htmx refresh.
+
+## Channels
+
+Each network has a channel list, linked from the networks list and the
+network edit page (like ZNC's per-network channel list):
+
+- A table of saved channels with their live state: *joined* / *not joined*
+  and *detached* badges, topic and member count. It refreshes every 10
+  seconds via htmx (`/fragments/users/{username}/networks/{id}/channels`).
+- An add form (name, optional key, join detached). The channel is saved and
+  joined right away if the network is connected, otherwise on the next
+  connection. Names are validated like client JOINs (channel prefix from the
+  server's `CHANTYPES`, or `#&+!` when disconnected) and matched with the
+  network's casemapping.
+- An edit page for the channel key, detached state, the
+  *relay detached* / *reattach on* / *detach on* message filters
+  (`default`, `none`, `highlight`, `message`) and the *detach after*
+  duration (Go duration syntax, e.g. `30m`, `0` to disable).
+- Quick *Detach* / *Attach* buttons, which take effect immediately for
+  connected clients, and *Delete*, which parts the channel.
+
+Saved channel keys are never echoed back: pages only show that a key is set,
+and the edit form keeps the key unless a new one is entered or *Clear* is
+checked.
+
+The same operations are available as BouncerServ `channel status|create|update|delete`
+(which go through the same code), as JSON API routes on the admin socket and
+as `nubbectl api channel list|show|create|update|delete`:
+
+| Method | Path | |
+| --- | --- | --- |
+| `GET` | `/v1/users/{u}/networks/{id}/channels` | list with live state |
+| `POST` | `/v1/users/{u}/networks/{id}/channels` | create: `{"name": "#chan", "key": "…", "detached": false, "relay_detached": "default", "reattach_on": "default", "detach_on": "default", "detach_after": "30m"}` (all but `name` optional) |
+| `GET` | `/v1/users/{u}/networks/{id}/channels/{name}` | show |
+| `PATCH` | `/v1/users/{u}/networks/{id}/channels/{name}` | update, same optional fields |
+| `DELETE` | `/v1/users/{u}/networks/{id}/channels/{name}` | part and forget |
+
+Channel names in paths must be URL-escaped (`#chan` is `%23chan`). Responses
+report `has_key` instead of the key. Channels of users that are in the
+database but not loaded by the running bouncer can be listed but not changed.
 
 ## Security model
 

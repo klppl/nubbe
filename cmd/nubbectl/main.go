@@ -33,6 +33,11 @@ API subcommands:
   api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network delete <user> <id>
+  api channel list <user> <network-id>
+  api channel show <user> <network-id> <name>
+  api channel create <user> <network-id> <name> [-key K] [-detached] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
+  api channel update <user> <network-id> <name> [-key K] [-detached true|false] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
+  api channel delete <user> <network-id> <name>
   api logs [-n 100] [-level info]
 `
 

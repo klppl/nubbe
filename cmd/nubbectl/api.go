@@ -270,6 +270,8 @@ func runAPI(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPINetworks(ctx, opts, rest[1:])
 	case "network":
 		return runAPINetwork(ctx, opts, rest[1:])
+	case "channel":
+		return runAPIChannel(ctx, opts, rest[1:])
 	case "logs":
 		return runAPILogs(ctx, opts, rest[1:])
 	case "help":
