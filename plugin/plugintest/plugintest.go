@@ -214,9 +214,21 @@ func (e *Env) dispatch(user, network, line string, fn func(context.Context, *plu
 // Connected dispatches an upstream-connected event. It returns the number of
 // join holds taken and a func that reports how many are still held.
 func (e *Env) Connected(user, network, nick string) (holds int, outstanding func() int) {
+	return e.connected(user, network, nick, false)
+}
+
+// Resumed dispatches an upstream-connected event for a session resumed by
+// nubbe-engine (ConnEvent.Resumed set). It returns the number of join holds
+// taken, which should be zero.
+func (e *Env) Resumed(user, network, nick string) (holds int) {
+	holds, _ = e.connected(user, network, nick, true)
+	return holds
+}
+
+func (e *Env) connected(user, network, nick string, resumed bool) (holds int, outstanding func() int) {
 	var mu sync.Mutex
 	held := 0
-	ev := &plugin.ConnEvent{User: user, Network: network, Nick: nick}
+	ev := &plugin.ConnEvent{User: user, Network: network, Nick: nick, Resumed: resumed}
 	ev.SetJoinHolder(func() func() {
 		mu.Lock()
 		defer mu.Unlock()

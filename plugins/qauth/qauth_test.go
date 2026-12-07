@@ -501,3 +501,22 @@ func TestPanelsAndActions(t *testing.T) {
 		t.Fatalf("failed row = %v", got)
 	}
 }
+
+func TestResumedDoesNotLogIn(t *testing.T) {
+	env, p := newEnv(t)
+	set(t, env, keyUsername, "alice")
+	set(t, env, keyPassword, secret)
+
+	if holds := env.Resumed(user, network, "alice"); holds != 0 {
+		t.Fatalf("holds = %d, want 0", holds)
+	}
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("unexpected sends: %v", lines(sent))
+	}
+	p.mu.Lock()
+	s := p.sessions[sessionKey(user, network)]
+	p.mu.Unlock()
+	if s == nil || s.phase != phaseIdle || s.nick != "alice" {
+		t.Fatalf("session = %+v, want idle and tracking the nick", s)
+	}
+}

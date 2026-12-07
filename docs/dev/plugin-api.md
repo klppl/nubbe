@@ -168,6 +168,13 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   any goroutine) or 30 seconds pass. Use it to authenticate with services or
   set user modes (e.g. QuakeNet +x) before joining. `ev.Nick` carries the
   current nick.
+- **Resumed sessions.** With `upstream-engine`, a connection that nubbe-engine
+  kept open across a nubbed restart is resumed rather than registered again.
+  `OnUpstreamConnected` then has `ev.Resumed` set: the session is already
+  logged in and in its channels, so don't authenticate again. `HoldJoins` is a
+  no-op on a resumed event. Lines the server sent while nubbed was away are
+  then dispatched to `OnUpstreamMessage` like live traffic, with their
+  original `time` tag.
 - **Client state.** `Host.ClientCount(user, network)` returns the number of
   connected clients (e.g. to notify only when nobody is attached);
   `Host.Networks(user)` and `Host.Users()` enumerate users and networks.

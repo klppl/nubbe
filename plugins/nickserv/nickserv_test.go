@@ -434,3 +434,24 @@ func TestPanelsAndActions(t *testing.T) {
 		t.Fatalf("failed row = %v", got)
 	}
 }
+
+func TestResumedDoesNotIdentify(t *testing.T) {
+	env, p := newEnv(t)
+	set(t, env, keyPassword, secret)
+	set(t, env, keyGhost, "true")
+	set(t, env, keyNick, "alice")
+
+	// Even on a fallback nick, a resumed session is left alone
+	if holds := env.Resumed(user, network, "alice_"); holds != 0 {
+		t.Fatalf("holds = %d, want 0", holds)
+	}
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("unexpected sends: %v", lines(sent))
+	}
+	p.mu.Lock()
+	s := p.sessions[sessionKey(user, network)]
+	p.mu.Unlock()
+	if s == nil || s.phase != phaseIdle || s.nick != "alice_" || s.release != nil {
+		t.Fatalf("session = %+v, want idle and tracking the nick", s)
+	}
+}

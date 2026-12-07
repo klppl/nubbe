@@ -6,7 +6,7 @@ nav_order: 8
 
 # qauth
 
-Logs in to QuakeNet's Q on every connect using CHALLENGEAUTH (your password never crosses the network), sets +x, and only then joins channels, so your real host is never shown.
+Logs in to QuakeNet's Q on every connect using CHALLENGEAUTH (your password never crosses the network), sets +x, and only then joins channels, so your real host is never shown. A connection resumed by nubbe-engine after a restart is still logged in, so it is left alone.
 
 ## Turn it on
 

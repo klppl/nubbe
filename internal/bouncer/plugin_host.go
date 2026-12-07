@@ -172,11 +172,12 @@ func (s *Server) dispatchDownstreamMessage(ctx context.Context, username, networ
 	return ev.Msg
 }
 
-func (s *Server) dispatchUpstreamConnected(ctx context.Context, username, networkName, nick string, holdJoins func() (release func())) {
+func (s *Server) dispatchUpstreamConnected(ctx context.Context, username, networkName, nick string, resumed bool, holdJoins func() (release func())) {
 	ev := &plugin.ConnEvent{
 		User:    username,
 		Network: networkName,
 		Nick:    nick,
+		Resumed: resumed,
 	}
 	if holdJoins != nil {
 		ev.SetJoinHolder(holdJoins)

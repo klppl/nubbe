@@ -38,6 +38,8 @@ var (
 	retryConnectMaxDelay           = 10 * time.Minute
 	retryConnectJitter             = time.Minute
 	connectTimeout                 = 15 * time.Second
+	engineCloseTimeout             = 10 * time.Second
+	engineGapNoticeWindow          = 15 * time.Minute
 	writeTimeout                   = 10 * time.Second
 	upstreamMessageDelay           = 2 * time.Second
 	upstreamMessageBurst           = 10
@@ -49,6 +51,10 @@ var (
 	chatHistoryLimit               = 1000
 	backlogLimit                   = 4000
 )
+
+// engineQuitMessage is the QUIT message nubbe-engine sends when nubbed ends
+// a session (network stopped, deleted or reconnected).
+const engineQuitMessage = "Connection closed"
 
 var errWebPushSubscriptionExpired = fmt.Errorf("Web Push subscription expired")
 
@@ -406,7 +412,8 @@ func (s *Server) Shutdown() {
 		}
 	}
 	for _, u := range s.users {
-		u.events <- eventStop{}
+		// Leave nubbe-engine sessions running for the next nubbed process
+		u.events <- eventStop{detach: true}
 	}
 	s.lock.Unlock()
 

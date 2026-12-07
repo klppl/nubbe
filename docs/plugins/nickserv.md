@@ -6,7 +6,7 @@ nav_order: 7
 
 # nickserv
 
-Identifies to NickServ on connect, ghosts whoever has your nick, and takes your nick back when it frees up.
+Identifies to NickServ on connect, ghosts whoever has your nick, and takes your nick back when it frees up. A connection resumed by nubbe-engine after a restart is still identified, so it is left alone.
 
 ## Turn it on
 
