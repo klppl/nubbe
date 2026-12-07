@@ -178,11 +178,11 @@ See `/help cap` for more information.
 
 [IRCv3 support tables]: https://ircv3.net/software/clients
 [chathistory]: https://ircv3.net/specs/extensions/chathistory
-[bouncer-networks]: ../doc/ext/bouncer-networks.md
-[filehost]: ../doc/ext/filehost.md
-[metadata]: ../doc/ext/metadata.md
-[search]: ../doc/ext/search.md
-[webpush]: ../doc/ext/webpush.md
+[bouncer-networks]: ../docs/dev/ext/bouncer-networks.md
+[filehost]: ../docs/dev/ext/filehost.md
+[metadata]: ../docs/dev/ext/metadata.md
+[search]: ../docs/dev/ext/search.md
+[webpush]: ../docs/dev/ext/webpush.md
 [gamja]: https://codeberg.org/emersion/gamja
 [goguma]: https://codeberg.org/emersion/goguma
 [senpai]: https://sr.ht/~delthas/senpai/

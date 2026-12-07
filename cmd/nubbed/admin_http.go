@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/klppl/nubbe"
+	"github.com/klppl/nubbe/internal/bouncer"
 	"github.com/klppl/nubbe/webadmin"
 )
 
@@ -37,7 +37,7 @@ const webAdminMaxBodyBytes = 1 << 20
 //     certificate (default port 8443).
 //   - http+admin+unix://<path> serves plain-text HTTP on a Unix domain socket,
 //     for use behind a TLS-terminating reverse proxy.
-func listenAndServeWebAdmin(srv *nubbe.Server, label string, u *url.URL, tlsCfg *tls.Config) *http.Server {
+func listenAndServeWebAdmin(srv *bouncer.Server, label string, u *url.URL, tlsCfg *tls.Config) *http.Server {
 	l, err := parseWebAdminListen(u, tlsCfg)
 	if err != nil {
 		fatal(err.Error(), "listen", label)
@@ -99,7 +99,7 @@ func listenAndServeWebAdmin(srv *nubbe.Server, label string, u *url.URL, tlsCfg 
 // address reported in X-Forwarded-For when the direct peer is a trusted
 // reverse proxy (accept-proxy-ip, or accept-proxy-unix for Unix sockets).
 // Only the last address is used: it is the one appended by the trusted proxy.
-func trustedProxyHandler(srv *nubbe.Server, next http.Handler) http.Handler {
+func trustedProxyHandler(srv *bouncer.Server, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" && isTrustedProxy(srv, r.RemoteAddr) {
 			parts := strings.Split(xff, ",")
@@ -113,7 +113,7 @@ func trustedProxyHandler(srv *nubbe.Server, next http.Handler) http.Handler {
 	})
 }
 
-func isTrustedProxy(srv *nubbe.Server, remoteAddr string) bool {
+func isTrustedProxy(srv *bouncer.Server, remoteAddr string) bool {
 	cfg := srv.Config()
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {

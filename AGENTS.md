@@ -1,6 +1,8 @@
 # Agent instructions for Nubbe
 
-Nubbe is an IRC bouncer in Go (module `github.com/klppl/nubbe`).
+Nubbe is an IRC bouncer in Go (module `github.com/klppl/nubbe`). The bouncer
+core is `internal/bouncer/`; binaries are in `cmd/`. Keep the repository root
+for project files only: new Go code goes in a package directory.
 
 ## Before calling work done
 
@@ -27,9 +29,10 @@ admin pages, install steps) updates the docs in the same commit.
   - `plugins/<name>.md` and the table in `plugins/index.md`: one page per
     bundled plugin (what it does, turn it on, settings, commands, web admin)
   - `from-znc.md`: ZNC mapping
-- **`doc/`**: developer and reference docs (architecture, plugin API,
-  `nubbed.1.scd` and `nubbectl.1.scd` man pages). Keep the man pages complete:
-  they are the full reference the site links to.
+  - `dev/`: developer docs (architecture, plugin API, web admin internals,
+    IRC extension specs). Update when internals or the plugin API change.
+  - `man/`: `nubbed.1.scd` and `nubbectl.1.scd` man pages. Keep them
+    complete: they are the full reference the site links to.
 
 Config examples must be valid: in the config file, `#` comments only work at
 the start of a line.

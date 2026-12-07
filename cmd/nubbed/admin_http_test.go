@@ -8,13 +8,13 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/klppl/nubbe"
 	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/internal/bouncer"
 )
 
 func TestTrustedProxyHandler(t *testing.T) {
 	_, trusted, _ := net.ParseCIDR("10.0.0.1/32")
-	srv := nubbe.NewServer(nil)
+	srv := bouncer.NewServer(nil)
 	cfg := *srv.Config()
 	cfg.AcceptProxyIPs = config.IPSet{trusted}
 	cfg.AcceptProxyUnix = true

@@ -24,12 +24,12 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
-	"github.com/klppl/nubbe"
 	"github.com/klppl/nubbe/auth"
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/fileupload"
 	"github.com/klppl/nubbe/identd"
+	"github.com/klppl/nubbe/internal/bouncer"
 	"github.com/klppl/nubbe/logging"
 )
 
@@ -62,7 +62,7 @@ func fatal(msg string, args ...any) {
 	os.Exit(1)
 }
 
-func loadConfig() (*config.Server, *nubbe.Config, error) {
+func loadConfig() (*config.Server, *bouncer.Config, error) {
 	var raw *config.Server
 	if configPath != "" {
 		var err error
@@ -140,7 +140,7 @@ func loadConfig() (*config.Server, *nubbe.Config, error) {
 		}
 	}
 
-	cfg := &nubbe.Config{
+	cfg := &bouncer.Config{
 		BasicServer:  raw.BasicServer,
 		IconURL:      iconURL,
 		IconPath:     iconPath,
@@ -206,7 +206,7 @@ func main() {
 		fatal("failed to open database", "err", err)
 	}
 
-	srv := nubbe.NewServer(db)
+	srv := bouncer.NewServer(db)
 	srv.SetLogging(logs)
 	if err := srv.SetFileConfig(context.Background(), serverCfg); err != nil {
 		fatal("failed to apply server settings", "err", err)
@@ -458,7 +458,7 @@ func main() {
 	}
 }
 
-func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig *tls.Config) {
+func listenAndServeIRC(srv *bouncer.Server, label, network, addr string, tlsConfig *tls.Config) {
 	lc := net.ListenConfig{
 		KeepAlive: downstreamKeepAlive,
 	}
@@ -481,7 +481,7 @@ func listenAndServeIRC(srv *nubbe.Server, label, network, addr string, tlsConfig
 	}()
 }
 
-func listenAndServeAdmin(srv *nubbe.Server, label, path string) {
+func listenAndServeAdmin(srv *bouncer.Server, label, path string) {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		fatal("failed to start listener", "listen", label, "err", err)
@@ -521,14 +521,14 @@ func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *
 	return httpSrv
 }
 
-func listenAndServeIdent(srv *nubbe.Server, label, network, addr string) {
+func listenAndServeIdent(srv *bouncer.Server, label, network, addr string) {
 	ln, err := net.Listen(network, addr)
 	if err != nil {
 		fatal("failed to start listener", "listen", label, "err", err)
 	}
 
 	ln = proxyProtoListener(ln, srv)
-	ln = nubbe.NewRetryListener(ln)
+	ln = bouncer.NewRetryListener(ln)
 
 	go func() {
 		if err := srv.Identd.Serve(ln); err != nil {
@@ -537,7 +537,7 @@ func listenAndServeIdent(srv *nubbe.Server, label, network, addr string) {
 	}()
 }
 
-func proxyProtoListener(ln net.Listener, srv *nubbe.Server) net.Listener {
+func proxyProtoListener(ln net.Listener, srv *bouncer.Server) net.Listener {
 	return &proxyproto.Listener{
 		Listener: ln,
 		Policy: func(upstream net.Addr) (proxyproto.Policy, error) {

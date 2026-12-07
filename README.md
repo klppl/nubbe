@@ -33,8 +33,8 @@ make && sudo make install
 ```
 
 Builds `nubbed` (daemon), `nubbectl` and `nubbedb`. Needs Go; scdoc for man
-pages. `GOFLAGS=-tags=moderncsqlite` builds without cgo. Developer notes are in
-[doc/](doc/), starting with [doc/dev-setup.md](doc/dev-setup.md).
+pages. `GOFLAGS=-tags=moderncsqlite` builds without cgo. Developer docs are in the
+[Development](https://klppl.github.io/nubbe/dev/) section of the site.
 
 ## Contributing
 

@@ -17,17 +17,17 @@ goldflags := -X 'github.com/klppl/nubbe/config.DefaultPath=$(config_path)' \
 	-X 'github.com/klppl/nubbe/config.DefaultUnixAdminAPIPath=$(admin_api_socket_path)'
 goflags := $(GOFLAGS) -ldflags="$(goldflags)"
 commands := nubbed nubbectl nubbedb
-man_pages := doc/nubbed.1 doc/nubbectl.1
+man_pages := docs/man/nubbed.1 docs/man/nubbectl.1
 
 all: $(commands) $(man_pages)
 
 nubbed:
 	$(GO) build $(goflags) -o . ./cmd/nubbed ./cmd/nubbedb ./cmd/nubbectl
 nubbedb nubbectl: nubbed
-doc/nubbed.1: doc/nubbed.1.scd
-	$(SCDOC) <doc/nubbed.1.scd >doc/nubbed.1
-doc/nubbectl.1: doc/nubbectl.1.scd
-	$(SCDOC) <doc/nubbectl.1.scd >doc/nubbectl.1
+docs/man/nubbed.1: docs/man/nubbed.1.scd
+	$(SCDOC) <docs/man/nubbed.1.scd >docs/man/nubbed.1
+docs/man/nubbectl.1: docs/man/nubbectl.1.scd
+	$(SCDOC) <docs/man/nubbectl.1.scd >docs/man/nubbectl.1
 
 clean:
 	$(RM) -f $(commands) $(man_pages)

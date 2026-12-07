@@ -11,10 +11,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/klppl/nubbe"
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/adminapi/httpapi"
 	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/internal/bouncer"
 )
 
 // resolveAdminAPIPath validates u and returns the Unix socket path for the
@@ -87,7 +87,7 @@ func newAdminAPIServer(svc adminapi.Service, apiLogger *slog.Logger) *http.Serve
 //
 // SECURITY: The admin HTTP API trusts every caller that can connect to the
 // socket as a full administrator. Only Unix domain sockets are permitted.
-func listenAndServeAdminAPI(srv *nubbe.Server, label string, u *url.URL) *http.Server {
+func listenAndServeAdminAPI(srv *bouncer.Server, label string, u *url.URL) *http.Server {
 	ln, path, err := openAdminAPIListener(u)
 	if err != nil {
 		fatal("failed to start admin API listener", "listen", label, "err", err)

@@ -39,4 +39,4 @@ jobs:
             GOOS=$os CGO_ENABLED=0 go build -tags moderncsqlite ./...
           done
       - name: Man pages
-        run: sudo apt-get install -y scdoc && scdoc <doc/nubbed.1.scd >/dev/null && scdoc <doc/nubbectl.1.scd >/dev/null
+        run: sudo apt-get install -y scdoc && scdoc <docs/man/nubbed.1.scd >/dev/null && scdoc <docs/man/nubbectl.1.scd >/dev/null

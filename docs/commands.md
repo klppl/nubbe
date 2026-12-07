@@ -90,4 +90,4 @@ See [Plugins](plugins/) for what each plugin offers.
 | `server debug on [user [network]]` | Debug logging (logs sensitive data) |
 
 The full list with every flag is in the
-[nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/doc/nubbed.1.scd).
+[nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd).

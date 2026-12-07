@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/klppl/nubbe"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/bouncer"
 	"github.com/klppl/nubbe/plugin"
 )
 
@@ -19,7 +19,7 @@ func TestCompiledPlugins(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	srv := nubbe.NewServer(db)
+	srv := bouncer.NewServer(db)
 	ctx := t.Context()
 	if err := srv.SetFilePlugins(ctx, []plugin.PluginConfig{
 		{Name: "highlight", Config: map[string][]string{"keyword": {"alert"}}},

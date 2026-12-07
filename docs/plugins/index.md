@@ -48,4 +48,4 @@ again.
 ```
 
 Writing your own plugin? See the
-[developer guide](https://github.com/klppl/nubbe/blob/main/doc/plugins.md).
+[Plugin API](../dev/plugin-api).

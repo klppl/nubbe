@@ -10,7 +10,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags moderncsqlite \
 	-ldflags "-s -w \
-		-X github.com/klppl/nubbe.Version=$VERSION \
+		-X github.com/klppl/nubbe/internal/bouncer.Version=$VERSION \
 		-X github.com/klppl/nubbe/config.DefaultPath=/etc/nubbe/config \
 		-X github.com/klppl/nubbe/config.DefaultUnixAdminPath=/run/nubbe/admin \
 		-X github.com/klppl/nubbe/config.DefaultUnixAdminAPIPath=/run/nubbe/adminapi" \

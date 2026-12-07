@@ -4,4 +4,4 @@
 /nubbed
 /nubbectl
 /nubbedb
-doc/*.1
+docs/man/*.1
