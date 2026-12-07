@@ -147,7 +147,11 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if pfx.User == "" && pfx.Host == "" && strings.Contains(pfx.Name, ".") {
 		return plugin.Continue // server
 	}
-	if own := p.ownNick(ev.User, ev.Network); own != "" && foldEqual(own, pfx.Name) {
+	own := ev.Nick // set by the core on upstream events
+	if own == "" {
+		own = p.ownNick(ev.User, ev.Network)
+	}
+	if own != "" && foldEqual(own, pfx.Name) {
 		return plugin.Continue
 	}
 	if ev.Host == nil || ev.Network == "" {

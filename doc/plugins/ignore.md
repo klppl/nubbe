@@ -66,10 +66,8 @@ The commands write the same settings as the web UI, so both stay in sync.
   letters, plus `[]\~` equal to `{}|^`) regardless of the network's
   `CASEMAPPING`. On networks using `ascii` case mapping, a mask can also match
   nicks that only differ in those four characters.
-- **Own messages.** The plugin learns your nick when the upstream connection
-  is established and follows your nick changes. If the plugin is enabled
-  while already connected, your own messages are only protected after the
-  next reconnection; avoid masks matching yourself.
+- **Own messages.** Messages from your current nick on the network are never
+  dropped, even if a mask matches you.
 - Messages already in chat history are not removed when you add a mask.
 - Server-side ignore (e.g. `SILENCE` or `+g` caller-id modes) is not used:
   ignored users can still see you online and message you; the bouncer just
