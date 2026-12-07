@@ -18,6 +18,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -97,6 +98,9 @@ type upstreamChannel struct {
 	Members      xirc.CaseMappingMap[*xirc.MembershipSet]
 	complete     bool
 	detachTimer  *time.Timer
+	// resumed is set for a channel of a session resumed by nubbe-engine:
+	// clients have not seen its JOIN.
+	resumed bool
 }
 
 func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
@@ -240,6 +244,19 @@ type upstreamConn struct {
 	gotMotd bool
 
 	hasDesiredNick bool
+
+	// engineSession is the nubbe-engine session ID, if the connection goes
+	// through the engine.
+	engineSession string
+	// engineLocalAddr and engineRemoteAddr are the engine's TCP addresses
+	// for the IRC connection.
+	engineLocalAddr, engineRemoteAddr string
+	// resumeState is set when the engine resumed a detached session: the
+	// connection is already registered.
+	resumeState *engineproto.SessionState
+	// resumeBuffered counts the buffered lines still to be handled after a
+	// resume, see finishResume.
+	resumeBuffered int
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
@@ -268,6 +285,8 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		return nil, fmt.Errorf("refused by server policy: %v", err)
 	}
 
+	enginePath := network.user.srv.Config().UpstreamEngine
+	var engineReply *engineproto.Reply
 	var netConn net.Conn
 	switch u.Scheme {
 	case "ircs":
@@ -278,7 +297,11 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			addr = u.Host + ":6697"
 		}
 
-		tlsConfig, err := upstreamTLSConfig(record, host)
+		tlsOpts, err := upstreamTLSOptions(record, host)
+		if err != nil {
+			return nil, err
+		}
+		tlsConfig, err := tlsOpts.Config()
 		if err != nil {
 			return nil, err
 		}
@@ -297,6 +320,15 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			logger.Warn("TLS certificate verification disabled for this network", "addr", addr, "policy", policy)
 		}
 
+		if enginePath != "" {
+			logger.Info("connecting to TLS server through nubbe-engine", "addr", addr, "engine", enginePath)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, tlsOpts)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+
 		logger.Info("connecting to TLS server", "addr", addr)
 		netConn, err = dialTCP(ctx, network.user, addr)
 		if err != nil {
@@ -311,6 +343,15 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		addr := u.Host
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			addr = u.Host + ":6667"
+		}
+
+		if enginePath != "" {
+			logger.Warn("connecting to upstream over plain-text through nubbe-engine, traffic is unencrypted", "addr", addr, "policy", policy, "engine", enginePath)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, nil)
+			if err != nil {
+				return nil, err
+			}
+			break
 		}
 
 		logger.Warn("connecting to upstream over plain-text, traffic is unencrypted", "addr", addr, "policy", policy)
@@ -357,7 +398,71 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		monitored:             xirc.NewCaseMappingMap[bool](cm),
 		hasDesiredNick:        true,
 	}
+	if engineReply != nil {
+		uc.engineSession = engineproto.SessionID(network.user.ID, network.ID)
+		uc.engineLocalAddr = engineReply.LocalAddr
+		uc.engineRemoteAddr = engineReply.RemoteAddr
+		if engineReply.Resumed {
+			uc.resumeState = engineReply.State
+			if uc.resumeState == nil {
+				uc.resumeState = &engineproto.SessionState{}
+			}
+		}
+	}
 	return uc, nil
+}
+
+// dialEngine asks nubbe-engine to connect to addr, or to resume the
+// network's detached session.
+func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpts *engineproto.TLSOptions) (net.Conn, *engineproto.Reply, error) {
+	opts := &engineproto.DialOptions{Addr: addr, TLS: tlsOpts}
+	if len(network.user.srv.Config().UpstreamUserIPs) > 0 {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, nil, err
+		}
+		ipAddr, err := resolveIPAddr(ctx, host)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to resolve host %q: %v", host, err)
+		}
+		localAddr, err := network.user.localTCPAddr(ipAddr.IP)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to pick local IP for remote host %q: %v", host, err)
+		}
+		// Addr stays a host name: the engine resolves it with the same
+		// address family as LocalAddr, and the dial options (hence the
+		// session fingerprint) stay stable across restarts.
+		if localAddr != nil {
+			opts.LocalAddr = localAddr.IP.String()
+		}
+	}
+
+	if err := network.waitEngineSessionClosed(ctx); err != nil {
+		return nil, nil, err
+	}
+
+	client := &engineproto.Client{Path: path}
+	conn, rep, err := client.Connect(ctx, engineproto.SessionID(network.user.ID, network.ID), opts)
+	if err != nil {
+		return nil, nil, engineError(path, err)
+	}
+	return conn, rep, nil
+}
+
+// engineError formats an error from nubbe-engine for the network status.
+func engineError(path string, err error) error {
+	var engineErr *engineproto.Error
+	if errors.As(err, &engineErr) {
+		switch engineErr.Code {
+		case engineproto.CodeVersion:
+			return fmt.Errorf("nubbe-engine at %v: incompatible protocol version, upgrade nubbe-engine and nubbed together: %v", path, engineErr.Message)
+		case engineproto.CodeDialFailed:
+			return fmt.Errorf("nubbe-engine at %v: %v", path, engineErr.Message)
+		default:
+			return fmt.Errorf("nubbe-engine at %v: %v (%v)", path, engineErr.Message, engineErr.Code)
+		}
+	}
+	return fmt.Errorf("nubbe-engine at %v: %v", path, err)
 }
 
 func dialTCP(ctx context.Context, user *user, addr string) (net.Conn, error) {
@@ -1620,6 +1725,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		c := uc.network.channels.Get(name)
 		if c == nil || !c.Detached {
 			uc.forEachDownstream(func(dc *downstreamConn) {
+				if ch.resumed {
+					sendSelfJoin(ctx, dc, ch)
+				}
 				forwardChannel(ctx, dc, ch)
 			})
 		}

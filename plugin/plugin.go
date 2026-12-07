@@ -140,6 +140,11 @@ type ConnEvent struct {
 	Nick string
 	// RemoteIP is the client IP address (downstream events only).
 	RemoteIP string
+	// Resumed is set on OnUpstreamConnected when nubbe-engine resumed a
+	// session that was already registered (and logged in, and in its
+	// channels) before nubbed restarted. Plugins should not log in again;
+	// HoldJoins is a no-op.
+	Resumed bool
 
 	holder *joinHolder
 }

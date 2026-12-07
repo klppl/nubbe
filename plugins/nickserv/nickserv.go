@@ -204,7 +204,8 @@ func (s *session) account(user, network string) string {
 	return s.desired
 }
 
-// OnUpstreamConnected identifies (holding joins) and regains the nick.
+// OnUpstreamConnected identifies (holding joins) and regains the nick. A
+// resumed session is only tracked: it is identified already.
 func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	s := &session{
 		host:    ev.Host,
@@ -212,7 +213,8 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 		desired: desiredNick(ev.Host, ev.User, ev.Network, ev.Nick),
 		echoes:  make(map[string]int),
 	}
-	hasPassword := ev.Host.Setting(ev.User, ev.Network, keyPassword) != ""
+	// A session resumed by nubbe-engine is still identified: only track it
+	hasPassword := !ev.Resumed && ev.Host.Setting(ev.User, ev.Network, keyPassword) != ""
 	var release func()
 	if hasPassword {
 		release = ev.HoldJoins()

@@ -1834,21 +1834,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 				return
 			}
 
-			params := []string{ch.Name}
-			if dc.caps.IsEnabled("extended-join") {
-				account := uc.account
-				if account == "" {
-					account = "*"
-				}
-				params = append(params, account, uc.realname)
-			}
-
-			dc.SendMessage(ctx, &irc.Message{
-				Prefix:  dc.prefix(),
-				Command: "JOIN",
-				Params:  params,
-			})
-
+			sendSelfJoin(ctx, dc, ch)
 			forwardChannel(ctx, dc, ch)
 		})
 	}
@@ -4142,6 +4128,26 @@ func sendIsupport(ctx context.Context, dc *downstreamConn, isupport map[string]*
 			dc.SendMessage(ctx, msg)
 		}
 	}
+}
+
+// sendSelfJoin tells a client that it is in a channel it did not see the
+// upstream JOIN of.
+func sendSelfJoin(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) {
+	uc := ch.conn
+	params := []string{ch.Name}
+	if dc.caps.IsEnabled("extended-join") {
+		account := uc.account
+		if account == "" {
+			account = "*"
+		}
+		params = append(params, account, uc.realname)
+	}
+
+	dc.SendMessage(ctx, &irc.Message{
+		Prefix:  dc.prefix(),
+		Command: "JOIN",
+		Params:  params,
+	})
 }
 
 func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) {

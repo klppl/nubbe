@@ -20,6 +20,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/msgstore"
 	"github.com/klppl/nubbe/xirc"
 )
@@ -40,6 +41,9 @@ type eventUpstreamConnectionError struct {
 
 type eventUpstreamConnected struct {
 	uc *upstreamConn
+	// resumed is set when nubbe-engine resumed a detached session, see
+	// upstreamConn.resumeState.
+	resumed bool
 	// delayJoin asks to wait a little before joining saved channels, so
 	// that asynchronous authentication can complete.
 	delayJoin bool
@@ -84,7 +88,10 @@ type eventBroadcast struct {
 	msg *irc.Message
 }
 
-type eventStop struct{}
+type eventStop struct {
+	// detach leaves nubbe-engine sessions running, for a server shutdown.
+	detach bool
+}
 
 type eventTryRegainNick struct {
 	uc   *upstreamConn
@@ -165,6 +172,17 @@ type network struct {
 	// connectedAt is the time conn was set, only meaningful if conn != nil
 	connectedAt time.Time
 
+	// engineClosed is closed once stop has ended the network's nubbe-engine
+	// session (or left it detached). prevEngineClosed is the engine-closed
+	// channel of the network this one replaced: the new connection waits
+	// for it so that it never resumes the old session.
+	engineClosed     chan struct{}
+	prevEngineClosed <-chan struct{}
+
+	// gapNoticeUntil is set when a resumed session lost messages: clients
+	// connecting before then are told about it.
+	gapNoticeUntil time.Time
+
 	pushTargetsMutex sync.Mutex
 	pushTargets      xirc.CaseMappingMap[time.Time]
 }
@@ -183,14 +201,15 @@ func newNetwork(user *user, record *database.Network, channels []database.Channe
 	}
 
 	return &network{
-		Network:     *record,
-		user:        user,
-		logger:      logger,
-		stopped:     make(chan struct{}),
-		channels:    m,
-		delivered:   newDeliveredStore(cm),
-		pushTargets: xirc.NewCaseMappingMap[time.Time](cm),
-		casemap:     stdCaseMapping,
+		Network:      *record,
+		user:         user,
+		logger:       logger,
+		stopped:      make(chan struct{}),
+		engineClosed: make(chan struct{}),
+		channels:     m,
+		delivered:    newDeliveredStore(cm),
+		pushTargets:  xirc.NewCaseMappingMap[time.Time](cm),
+		casemap:      stdCaseMapping,
 	}
 }
 
@@ -259,8 +278,28 @@ func (net *network) runConn(ctx context.Context) error {
 	}()
 
 	if net.user.srv.Identd != nil {
-		net.user.srv.Identd.Store(uc.RemoteAddr().String(), uc.LocalAddr().String(), userIdent(&net.user.User))
-		defer net.user.srv.Identd.Delete(uc.RemoteAddr().String(), uc.LocalAddr().String())
+		remoteAddr, localAddr := uc.RemoteAddr().String(), uc.LocalAddr().String()
+		if uc.engineSession != "" {
+			remoteAddr, localAddr = uc.engineRemoteAddr, uc.engineLocalAddr
+		}
+		if remoteAddr != "" && localAddr != "" {
+			net.user.srv.Identd.Store(remoteAddr, localAddr, userIdent(&net.user.User))
+			defer net.user.srv.Identd.Delete(remoteAddr, localAddr)
+		}
+	}
+
+	if uc.resumeState != nil {
+		// The session is already registered: the user goroutine applies
+		// its state, then handles the buffered lines and live traffic.
+		uc.logger.Info("resumed nubbe-engine session", "nick", uc.resumeState.Nick, "channels", len(uc.resumeState.Channels), "buffered", uc.resumeState.Buffered, "gap", uc.resumeState.Gap)
+		net.user.events <- eventUpstreamConnected{uc: uc, resumed: true}
+		defer func() {
+			net.user.events <- eventUpstreamDisconnected{uc}
+		}()
+		if err := uc.readMessages(net.user.events); err != nil {
+			return fmt.Errorf("failed to handle messages: %w", err)
+		}
+		return nil
 	}
 
 	// TODO: this is racy, we're not running in the user goroutine yet
@@ -364,9 +403,50 @@ func (net *network) run() {
 	}
 }
 
+// stop stops the network. With nubbe-engine, its session is closed too (the
+// engine sends QUIT), so that the next connection is a fresh one.
 func (net *network) stop() {
-	if !net.isStopped() {
-		close(net.stopped)
+	net.stopWith(false)
+}
+
+// stopWith stops the network. If detach is set, the nubbe-engine session (if
+// any) is left running so that the next nubbed process can resume it.
+func (net *network) stopWith(detach bool) {
+	if net.isStopped() {
+		return
+	}
+	close(net.stopped)
+
+	path := net.user.srv.Config().UpstreamEngine
+	if path == "" || detach {
+		close(net.engineClosed)
+		return
+	}
+	session := engineproto.SessionID(net.user.ID, net.ID)
+	logger := net.logger
+	go func() {
+		defer close(net.engineClosed)
+		ctx, cancel := context.WithTimeout(context.Background(), engineCloseTimeout)
+		defer cancel()
+		client := &engineproto.Client{Path: path, Timeout: engineCloseTimeout}
+		err := client.Close(ctx, session, engineQuitMessage)
+		if err != nil && !engineproto.IsCode(err, engineproto.CodeNotFound) {
+			logger.Warn("failed to close nubbe-engine session", "session", session, "err", engineError(path, err))
+		}
+	}()
+}
+
+// waitEngineSessionClosed waits until the session of the network this one
+// replaced has been closed by nubbe-engine.
+func (net *network) waitEngineSessionClosed(ctx context.Context) error {
+	if net.prevEngineClosed == nil {
+		return nil
+	}
+	select {
+	case <-net.prevEngineClosed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -719,6 +799,10 @@ func (u *user) run() {
 				break
 			}
 
+			if e.resumed {
+				uc.applyResumeState(ctx)
+			}
+
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
 
@@ -737,13 +821,20 @@ func (u *user) run() {
 				dc.updateRealname(ctx)
 				dc.updateAccount(ctx)
 				dc.updateCasemapping()
+				if e.resumed {
+					dc.updateIsupport(ctx)
+				}
 			})
 			u.notifyBouncerNetworkState(ctx, uc.network.ID, irc.Tags{
 				"state": "connected",
 				"error": "",
 			})
 			uc.network.lastError = nil
-			u.startJoin(ctx, uc, e.delayJoin)
+			if e.resumed {
+				u.startResumed(ctx, uc)
+			} else {
+				u.startJoin(ctx, uc, e.delayJoin)
+			}
 		case eventJoinRelease:
 			u.handleJoinRelease(ctx, e)
 		case eventUpstreamDisconnected:
@@ -787,6 +878,7 @@ func (u *user) run() {
 			if err := uc.handleMessage(ctx, msg); err != nil {
 				uc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
 			}
+			uc.handledResumeLine(ctx)
 		case eventChannelDetach:
 			uc, name := e.uc, e.name
 			c := uc.network.channels.Get(name)
@@ -845,6 +937,11 @@ func (u *user) run() {
 
 			if network := dc.network; network != nil && network.lastError != nil {
 				sendServiceNOTICE(ctx, dc, fmt.Sprintf("disconnected from %s: %v", network.GetName(), network.lastError))
+			}
+			for _, network := range u.networks {
+				if (dc.network == nil || dc.network == network) && time.Now().Before(network.gapNoticeUntil) {
+					sendServiceNOTICE(ctx, dc, gapNotice(network))
+				}
 			}
 
 			u.forEachUpstream(func(uc *upstreamConn) {
@@ -939,7 +1036,7 @@ func (u *user) run() {
 				dc.Close()
 			}
 			for _, n := range u.networks {
-				n.stop()
+				n.stopWith(e.detach)
 
 				n.delivered.ForEachClient(func(clientName string) {
 					n.storeClientDeliveryReceipts(ctx, clientName)
@@ -1209,6 +1306,7 @@ func (u *user) replaceNetwork(ctx context.Context, network *network, record *dat
 	})
 
 	updatedNetwork := newNetwork(u, record, channels)
+	updatedNetwork.prevEngineClosed = network.engineClosed
 
 	// If we're currently connected, disconnect and perform the necessary
 	// bookkeeping
@@ -1487,7 +1585,7 @@ func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
 			gate.pending++
 			return release(false)
 		}
-		u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName(), uc.nick, hold)
+		u.srv.dispatchUpstreamConnected(ctx, u.Username, uc.network.GetName(), uc.nick, false, hold)
 		mu.Lock()
 		open = false
 		mu.Unlock()

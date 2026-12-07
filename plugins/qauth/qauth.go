@@ -165,7 +165,8 @@ func credentials(h plugin.Host, user, network string) (username, password string
 }
 
 // OnUpstreamConnected starts the login if credentials are configured,
-// holding channel joins until it completes.
+// holding channel joins until it completes. A session resumed by
+// nubbe-engine is only tracked.
 func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	s := &session{host: ev.Host, nick: ev.Nick, echoes: make(map[string]int)}
 	p.mu.Lock()
@@ -175,6 +176,10 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	p.sessions[sessionKey(ev.User, ev.Network)] = s
 	p.mu.Unlock()
 
+	if ev.Resumed {
+		// nubbe-engine kept the connection: it is logged in already
+		return
+	}
 	if _, _, ok := credentials(ev.Host, ev.User, ev.Network); !ok {
 		return
 	}
