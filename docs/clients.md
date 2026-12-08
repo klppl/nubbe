@@ -30,6 +30,21 @@ on scroll-back, and network management inside the client.
 Any other IRC client works too (WeeChat, irssi, HexChat, mIRC, Textual…).
 Set up one server entry per network with `alex/<network>` as the username.
 
+## Server address: TLS or plain
+
+Clients assume TLS on port 6697 when you type just a host. If Nubbe listens
+for plain IRC (for example `irc+insecure://` on port 6667 over Tailscale or a
+LAN), say so in the address, or the client gets "connection refused":
+
+| Nubbe listens on | Type in the client |
+|---|---|
+| `ircs://` (TLS, 6697) | `nubbe.example.org` |
+| `irc+insecure://` (plain, 6667) | `irc+insecure://100.64.0.1:6667` |
+
+goguma reads these addresses as written. Clients with separate fields use
+port 6667 and turn TLS off. Only use plain IRC on a network that already
+encrypts traffic, such as Tailscale or WireGuard.
+
 ## Multiple devices
 
 Connect as many clients as you like. They all see the same channels. Add
