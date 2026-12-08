@@ -10,7 +10,8 @@ assets. Admins manage everything; other users manage their own account.
 
 ## Turn it on
 
-Add a listener to the config and restart (or reload with `SIGHUP`):
+Add a listener to the config and restart `nubbed`. Listeners are only read at
+startup: `SIGHUP` does not add or remove them.
 
 ```
 # loopback only: reach it through an SSH tunnel or a local proxy
@@ -37,9 +38,14 @@ disabling the account, or deleting it ends all of its web sessions.
 | **Logs** *(admin)* | Recent daemon logs, filtered by level |
 | **Server** *(admin)* | Title, MOTD and network limit; [`nubbe-engine`](engine) status and sessions; load and unload plugins; traffic; broadcast |
 
-Changes take effect right away. Server settings and plugins changed here are
-stored in the database and override the config file; each one shows where its
-value comes from and can be reset.
+Changes take effect right away and are stored in the database.
+
+- **Server settings** (title, MOTD, network limit) changed here override the
+  config file; each shows where its value comes from and can be reset to the
+  file value.
+- **Plugins** work the other way round: a plugin loaded by a `plugin`
+  directive in the config file wins over one loaded here, and is read-only in
+  the web admin. Edit the config file and reload with `SIGHUP` to change it.
 
 ## Security
 

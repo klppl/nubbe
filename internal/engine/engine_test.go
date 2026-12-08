@@ -519,3 +519,35 @@ func TestListenReplacesStaleSocket(t *testing.T) {
 		t.Fatal("second engine replaced a live listener")
 	}
 }
+
+// TestConnectDuringShutdown: a shutdown that quits a session after it was
+// dialed but before the client attached reports an internal error, not a
+// failed dial.
+func TestConnectDuringShutdown(t *testing.T) {
+	_, client, stop := testEngine(t, Options{})
+	addr, accept := fakeIRC(t, nil)
+	testHookSessionAdded = func(s *session) {
+		go func() {
+			server := accept()
+			server.expect("QUIT :nubbe-engine shutting down")
+			server.Close()
+		}()
+		stop()
+		waitFor := time.Now().Add(testTimeout)
+		for time.Now().Before(waitFor) {
+			s.mu.Lock()
+			closing := s.closing
+			s.mu.Unlock()
+			if closing {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Error("session was not quit by shutdown")
+	}
+	t.Cleanup(func() { testHookSessionAdded = nil })
+	_, _, err := client.Connect(context.Background(), "one", &engineproto.DialOptions{Addr: addr})
+	if !engineproto.IsCode(err, engineproto.CodeInternal) || !strings.Contains(err.Error(), "shutting down") {
+		t.Fatalf("connect during shutdown = %v, want internal error", err)
+	}
+}

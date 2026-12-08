@@ -27,8 +27,9 @@ Send these to `*nubbe` (`/msg *nubbe …`):
 ```
 fish setkey [-ecb] <#chan|nick> <key>
 fish delkey <#chan|nick>
+fish showkey <#chan|nick>  show the full key and its mode
 fish list
-fish keyx <nick>          DH1080 key exchange
+fish keyx <nick>           DH1080 key exchange
 ```
 
 ## In the web admin

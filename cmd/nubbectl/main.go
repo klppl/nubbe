@@ -27,7 +27,7 @@ API subcommands:
   api users
   api user show <name>
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
-  api user update <name> [-password-stdin] [-password-prompt] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
+  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
   api user delete <name>
   api networks <user>
   api network show <user> <id>

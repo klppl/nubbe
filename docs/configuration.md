@@ -53,6 +53,10 @@ address unless the scheme ends in `+insecure`.
 | `http+prometheus://localhost:<port>` | Prometheus metrics |
 | `ident://[:113]` | Ident server |
 
+Unix-socket variants (`unix://`, `ws+unix://`, `http+admin+unix://`), the
+file-upload listeners (`https://`, `http+insecure://`) and `http+pprof://` are
+in the man page.
+
 ## Common directives
 
 | Directive | Meaning |
@@ -70,7 +74,7 @@ address unless the scheme ends in `+insecure`.
 | `disable-inactive-user <duration>` | Disable users who haven't connected for this long |
 | `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
-| `upstream-insecure allow\|admin-only\|deny` | Who may skip upstream TLS verification |
+| `upstream-insecure allow\|admin-only\|deny` | Who may use plain-text upstream connections or skip TLS verification |
 | `upstream-engine <path>` | Unix socket of a [`nubbe-engine`](engine) daemon to hold IRC connections across restarts |
 | `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
@@ -90,5 +94,7 @@ max-conn-rate-per-ip 60
 Settings marked *editable live* can also be changed in the web admin or with
 `/msg *nubbe server set`. Those overrides are stored in the database.
 
-The complete reference is the
-[nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd).
+The [nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd)
+is the complete reference, including the less common directives `icon`,
+`file-upload`, `http-ingress`, `accept-proxy-unix`, `upstream-user-ip`,
+`enable-user-on-auth` and `client-cert-auth`.
