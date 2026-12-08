@@ -63,7 +63,9 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	Options:
 
 	*-password-stdin*
-		Read the user password from the first line of standard input.
+		Read the user password from the first line of standard input. The
+	line limit is 4,096 bytes, including the line ending. The same
+	limit applies to SASL secrets read from standard input.
 
 	*-admin* [true|false]
 		Grant administrator privileges.

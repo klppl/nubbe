@@ -91,7 +91,8 @@ In Docker: `docker exec -it nubbe nubbectl api user create alex -admin`.
 Change passwords on a running daemon through the web admin,
 `nubbectl api user update alex -password-prompt`, or
 `/msg *nubbe user update -password …`. Use `nubbedb change-password` only
-while the daemon is stopped.
+while the daemon is stopped. Enter a nonempty password at the prompt or on
+standard input.
 
 ## 4. Connect a client
 

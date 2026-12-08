@@ -187,3 +187,10 @@ func TestConnLimitDirectives(t *testing.T) {
 		}
 	}
 }
+
+func TestLogRotationRejectsOverflow(t *testing.T) {
+	_, err := loadString(t, "log-file /tmp/n.log 8796093022208\n")
+	if err == nil || !strings.Contains(err.Error(), "max size") {
+		t.Fatalf("load error = %v, want invalid rotation size", err)
+	}
+}

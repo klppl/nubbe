@@ -72,8 +72,8 @@ address unless the scheme ends in `+insecure`.
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
 | `upstream-insecure allow\|admin-only\|deny` | Who may skip upstream TLS verification |
 | `upstream-engine <path>` | Unix socket of a [`nubbe-engine`](engine) daemon to hold IRC connections across restarts |
-| `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
-| `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
+| `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked. OAuth 2.0 requires HTTPS for discovery and introspection. |
+| `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs. The rotation size limit is 8,796,093,022,207 MiB. |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
 
 Use a dedicated, case-sensitive directory for `message-store fs`. User and

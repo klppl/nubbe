@@ -118,13 +118,17 @@ func main() {
 }
 
 func readPassword() (string, error) {
+	return readPasswordInput(os.Stdin, terminal.IsTerminal, terminal.ReadPassword)
+}
+
+func readPasswordInput(input *os.File, isTerminal func(int) bool, readTerminal func(int) ([]byte, error)) (string, error) {
 	var password []byte
 	var err error
-	fd := int(os.Stdin.Fd())
+	fd := int(input.Fd())
 
-	if terminal.IsTerminal(fd) {
+	if isTerminal(fd) {
 		fmt.Printf("Password: ")
-		password, err = terminal.ReadPassword(int(os.Stdin.Fd()))
+		password, err = readTerminal(fd)
 		if err != nil {
 			return "", err
 		}
@@ -132,7 +136,7 @@ func readPassword() (string, error) {
 	} else {
 		fmt.Fprintf(os.Stderr, "Warning: Reading password from stdin.\n")
 		// TODO: the buffering messes up repeated calls to readPassword
-		scanner := bufio.NewScanner(os.Stdin)
+		scanner := bufio.NewScanner(input)
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
 				return "", err
@@ -141,9 +145,9 @@ func readPassword() (string, error) {
 		}
 		password = scanner.Bytes()
 
-		if len(password) == 0 {
-			return "", fmt.Errorf("zero length password")
-		}
+	}
+	if len(password) == 0 {
+		return "", fmt.Errorf("zero length password")
 	}
 
 	return string(password), nil

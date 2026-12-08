@@ -122,7 +122,9 @@ The following directives are supported:
 	- _ws+unix://<path>_ listens for plain-text WebSocket connections on a Unix
 	  domain socket
 	- _ident://[host][:port]_ listens for plain-text ident connections (default
-	  port: 113)
+	  port: 113). When NAT preserves the source port but the ident request
+	  arrives on a different local address, Nubbe answers only if there is
+	  exactly one matching upstream connection.
 	- _http+prometheus://<loopback>:<port>_ listens for plain-text HTTP
 	  connections and serves Prometheus metrics (host must be loopback)
 	- _http+insecure+prometheus://[host]:<port>_ listens for plain-text HTTP
@@ -248,7 +250,8 @@ The following directives are supported:
 	When the file grows larger than _max-size-mib_ MiB (default: 100), it is
 	renamed to _path.1_, existing backups are shifted (_path.1_ to _path.2_,
 	and so on) and a new file is started. At most _max-backups_ (default: 5)
-	rotated files are kept; 0 keeps none.
+	rotated files are kept; 0 keeps none. The maximum size is
+	8,796,093,022,207 MiB.
 
 	The size limits can be changed by reloading the configuration, the path
 	requires a restart.
