@@ -380,9 +380,21 @@ func (c *Client) roundTrip(ctx context.Context, req *Request) (net.Conn, *bufio.
 		netConn.Close()
 		return nil, nil, nil, &Error{Code: rep.Code, Message: rep.Error}
 	}
+	// Stop the cancellation hook before clearing the deadline: once the
+	// connection is returned, a late cancel must not break the stream.
+	if !stop() {
+		netConn.Close()
+		return nil, nil, nil, fmt.Errorf("failed to read reply from nubbe-engine: %w", ctx.Err())
+	}
 	netConn.SetDeadline(time.Time{})
+	if testHookRoundTripDone != nil {
+		testHookRoundTripDone()
+	}
 	return netConn, r, rep, nil
 }
+
+// testHookRoundTripDone runs just before roundTrip returns a connection.
+var testHookRoundTripDone func()
 
 // Connect opens or resumes a session. On success the returned Conn carries
 // IRC lines.

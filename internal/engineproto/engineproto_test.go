@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestClientConnect checks framing: the reply line, then IRC lines that may
@@ -88,5 +89,52 @@ func TestFingerprint(t *testing.T) {
 	b.TLS.InsecureSkipVerify = true
 	if a.Fingerprint() == b.Fingerprint() {
 		t.Error("different options have the same fingerprint")
+	}
+}
+
+// TestClientConnectLateCancel cancels the caller's context just as Connect
+// returns. The returned stream must stay usable.
+func TestClientConnectLateCancel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "engine.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		if _, err := ReadRequest(r); err != nil {
+			return
+		}
+		WriteReply(c, &Reply{OK: true})
+		line, _ := r.ReadString('\n')
+		c.Write([]byte("echo " + line))
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	testHookRoundTripDone = func() {
+		cancel()
+		// Give a still-registered cancellation hook time to fire.
+		time.Sleep(50 * time.Millisecond)
+	}
+	defer func() { testHookRoundTripDone = nil }()
+
+	cl := &Client{Path: path}
+	conn, _, err := cl.Connect(ctx, "s", &DialOptions{Addr: "irc.example.org:6667"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "PING x\r\n"); err != nil {
+		t.Fatalf("write after late cancel: %v", err)
+	}
+	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "echo PING x\r\n" {
+		t.Fatalf("read after late cancel = %q, %v", line, err)
 	}
 }
