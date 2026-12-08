@@ -50,6 +50,8 @@ func TestAuth(t *testing.T) {
 	check(ip, plugin.Continue)
 	fail("::ffff:" + ip)
 	check(ip, plugin.Drop)
+	env.Manager.AuthResult(ctx, &plugin.AuthEvent{RemoteIP: ip})
+	check(ip, plugin.Drop)
 	if _, err := env.Command("user", "", false, "fail2ban", "list"); err == nil {
 		t.Error("non-admin used list")
 	}
@@ -81,11 +83,18 @@ func TestTrackingCap(t *testing.T) {
 	g.now = func() time.Time { return now }
 	ev := &plugin.AuthEvent{Err: errors.New("bad credentials")}
 	for i := 0; i < maxTracked+10; i++ {
-		ev.RemoteIP = fmt.Sprintf("2001:db8::%x", i)
+		now = now.Add(time.Millisecond)
+		ev.RemoteIP = fmt.Sprintf("2001:db8:%x::1", i)
 		g.OnAuthResult(ctx, ev)
 	}
 	if len(g.tracked) != maxTracked {
 		t.Fatalf("tracked %d addresses, want %d", len(g.tracked), maxTracked)
+	}
+	if _, ok := g.tracked[g.trackedIP(ev.RemoteIP)]; !ok {
+		t.Fatal("newest prefix was not tracked")
+	}
+	if _, ok := g.tracked[g.trackedIP("2001:db8::1")]; ok {
+		t.Fatal("oldest prefix was not evicted")
 	}
 	now = now.Add(g.window)
 	g.OnConnectionAttempt(ctx, ev)
@@ -214,4 +223,14 @@ func TestServerSettings(t *testing.T) {
 		t.Fatalf("typed options = %v, %v", cfg, err)
 	}
 	plugintest.New(t, New, cfg)
+}
+
+func TestIPv6BanUsesPrefix(t *testing.T) {
+	g := New().(*guard)
+	g.count = 1
+	ctx := context.Background()
+	g.OnAuthResult(ctx, &plugin.AuthEvent{RemoteIP: "2001:db8::1", Err: errors.New("bad credentials")})
+	if g.OnConnectionAttempt(ctx, &plugin.AuthEvent{RemoteIP: "2001:db8::2"}) != plugin.Drop {
+		t.Fatal("ban did not apply to the prefix")
+	}
 }

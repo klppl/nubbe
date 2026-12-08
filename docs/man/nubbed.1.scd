@@ -55,6 +55,9 @@ $<hostname> <text>_, or via _/notice $\* <text>_ if the connection isn't bound
 to a particular network. All currently connected bouncer users will receive the
 message from the special _BouncerServ_ service.
 
+Nubbe closes the connection after three failed SASL logins. With the fail2ban
+plugin enabled, a ban closes the connection immediately. IPv6 bans cover a /64.
+
 # OPTIONS
 
 *-h, -help*

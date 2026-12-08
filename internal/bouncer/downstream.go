@@ -354,6 +354,7 @@ type downstreamRegistration struct {
 	networkID   int64
 
 	negotiatingCaps bool
+	saslFailures    int
 
 	authUsername string
 }
@@ -802,6 +803,10 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 			break
 		}
 
+		if !dc.srv.dispatchConnectionAttempt(ctx, dc.conn.RemoteAddr()) {
+			return dc.rejectRegistration(ctx, "Connection refused")
+		}
+
 		var username, clientName, networkName string
 		var impersonating bool
 		switch credentials.mechanism {
@@ -899,6 +904,13 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 				Command: irc.ERR_SASLFAIL,
 				Params:  []string{dc.nick, authErrorReason(err)},
 			})
+			dc.registration.saslFailures++
+			if !dc.srv.dispatchConnectionAttempt(ctx, dc.conn.RemoteAddr()) {
+				return dc.rejectRegistration(ctx, "Connection refused")
+			}
+			if dc.registration.saslFailures >= 3 {
+				return dc.rejectRegistration(ctx, "Too many SASL authentication failures")
+			}
 			break
 		}
 
@@ -1935,6 +1947,11 @@ func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, net *network
 	}
 }
 
+func (dc *downstreamConn) rejectRegistration(ctx context.Context, reason string) error {
+	dc.SendMessage(ctx, &irc.Message{Command: "ERROR", Params: []string{reason}})
+	return io.EOF
+}
+
 func (dc *downstreamConn) runUntilRegistered() error {
 	ctx, cancel := context.WithTimeout(context.TODO(), downstreamRegisterTimeout)
 	defer cancel()
@@ -1963,7 +1980,7 @@ func (dc *downstreamConn) runUntilRegistered() error {
 		}
 
 		if err := dc.handleMessage(ctx, msg); err != nil {
-			return fmt.Errorf("failed to handle IRC command %q: %v", msg, err)
+			return fmt.Errorf("failed to handle IRC command %q: %w", msg, err)
 		}
 
 		if dc.registration.nick == "" || dc.registration.username == "" || dc.registration.negotiatingCaps {

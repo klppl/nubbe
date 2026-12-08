@@ -123,7 +123,40 @@ func (g *guard) trackedIP(raw string) netip.Addr {
 			return netip.Addr{}
 		}
 	}
+	return trackingKey(ip)
+}
+
+func trackingKey(ip netip.Addr) netip.Addr {
+	ip = ip.WithZone("").Unmap()
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().Addr()
+	}
 	return ip
+}
+
+func (g *guard) makeRoom(ip netip.Addr, now time.Time) bool {
+	if _, exists := g.tracked[ip]; exists || len(g.tracked) < maxTracked {
+		return true
+	}
+	var oldest netip.Addr
+	var oldestTime time.Time
+	for key, a := range g.tracked {
+		if now.Before(a.bannedUntil) {
+			continue
+		}
+		last := a.bannedUntil
+		if len(a.failures) > 0 {
+			last = a.failures[len(a.failures)-1]
+		}
+		if !oldest.IsValid() || last.Before(oldestTime) {
+			oldest, oldestTime = key, last
+		}
+	}
+	if !oldest.IsValid() {
+		return false
+	}
+	delete(g.tracked, oldest)
+	return true
 }
 
 func (g *guard) prune(now time.Time) {
@@ -163,12 +196,15 @@ func (g *guard) OnAuthResult(_ context.Context, ev *plugin.AuthEvent) {
 	defer g.mu.Unlock()
 	now := g.now()
 	g.prune(now)
-	a, exists := g.tracked[ip]
+	a := g.tracked[ip]
+	if now.Before(a.bannedUntil) {
+		return
+	}
 	if ev.Err == nil {
 		delete(g.tracked, ip)
 		return
 	}
-	if now.Before(a.bannedUntil) || (!exists && len(g.tracked) >= maxTracked) {
+	if !g.makeRoom(ip, now) {
 		return
 	}
 	cutoff := now.Add(-g.window)
@@ -230,9 +266,11 @@ func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
 		return "", fmt.Errorf("invalid IP address")
 	}
 	ip = ip.WithZone("").Unmap()
-	if !g.trackedIP(ip.String()).IsValid() {
+	key := g.trackedIP(ip.String())
+	if !key.IsValid() {
 		return "", fmt.Errorf("IP address %s is exempt (loopback or allowlisted)", ip)
 	}
+	ip = key
 	dur := g.timeout
 	if strings.TrimSpace(rawMinutes) != "" {
 		m, err := strconv.ParseInt(strings.TrimSpace(rawMinutes), 10, 64)
@@ -244,6 +282,10 @@ func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
 	g.mu.Lock()
 	now := g.now()
 	g.prune(now)
+	if !g.makeRoom(ip, now) {
+		g.mu.Unlock()
+		return "", fmt.Errorf("ban table is full")
+	}
 	cutoff := now.Add(-g.window)
 	prev := g.tracked[ip]
 	activeFailures := prev.banFailures
@@ -266,7 +308,7 @@ func (g *guard) unbanIP(rawIP string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid IP address")
 	}
-	ip = ip.WithZone("").Unmap()
+	ip = trackingKey(ip)
 	g.mu.Lock()
 	delete(g.tracked, ip)
 	g.mu.Unlock()

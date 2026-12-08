@@ -8,6 +8,8 @@ nav_order: 3
 
 Refuses IRC connections from an IP address for a while after repeated failed logins. Useful when port 6697 is open to the internet.
 
+IPv4 failures are tracked per address and IPv6 failures per /64. Active bans last until expiry or manual removal, even if a login succeeds. When the tracking table fills, new sources replace the oldest non-banned entries.
+
 ## Turn it on
 
 Load it with its options (all optional):
