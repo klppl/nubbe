@@ -1328,7 +1328,7 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 			return nil, err
 		}
 
-		msg, err := irc.ParseMessage(raw)
+		msg, err := xirc.ParseMessage(raw)
 		if err != nil {
 			return nil, err
 		}

@@ -1138,7 +1138,7 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 			return nil, err
 		}
 
-		msg, err := irc.ParseMessage(raw)
+		msg, err := xirc.ParseMessage(raw)
 		if err != nil {
 			return nil, err
 		}

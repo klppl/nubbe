@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -310,7 +311,7 @@ func (net *network) runConn(ctx context.Context) error {
 	}
 
 	for _, command := range uc.network.ConnectCommands {
-		m, err := irc.ParseMessage(command)
+		m, err := xirc.ParseMessage(command)
 		if err != nil {
 			uc.logger.Warn("failed to parse connect command", "command", command, "err", err)
 		} else {
@@ -353,6 +354,17 @@ func (net *network) run() {
 	if !net.user.isEnabled.Load() || !net.Enabled {
 		return
 	}
+
+	// A panic here must not take down the whole process: fail only this
+	// network. runConn's deferred cleanup has already closed the upstream
+	// connection and reported the disconnection.
+	defer func() {
+		if err := recover(); err != nil {
+			net.logger.Error("panic running network", "addr", net.Addr, "err", err, "stack", string(debug.Stack()))
+			net.user.srv.metrics.workerPanicsTotal.Inc()
+			net.user.events <- eventUpstreamConnectionError{net, fmt.Errorf("internal error: %v", err)}
+		}
+	}()
 
 	ctx, cancel := context.WithCancel(context.TODO())
 	go func() {

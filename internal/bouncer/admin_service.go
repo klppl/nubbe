@@ -14,10 +14,10 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
-	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/xirc"
 )
 
 // adminCallTimeout bounds how long an admin API call waits for a user
@@ -808,7 +808,7 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 			return adminapi.InvalidError(fmt.Sprintf("too many connect commands (maximum %d)", maxConnectCommands))
 		}
 		for _, cmd := range cmds {
-			if _, err := irc.ParseMessage(cmd); err != nil {
+			if _, err := xirc.ParseMessage(cmd); err != nil {
 				return adminapi.InvalidError(fmt.Sprintf("connect command must be a valid raw IRC command string: %q: %v", cmd, err))
 			}
 		}
