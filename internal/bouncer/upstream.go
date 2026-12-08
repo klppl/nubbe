@@ -395,10 +395,12 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	}
 
 	traffic := &trafficCounters{since: time.Now()}
+	cfg := network.user.srv.Config()
 	options := connOptions{
 		Logger:         logger,
-		RateLimitDelay: upstreamMessageDelay,
-		RateLimitBurst: upstreamMessageBurst,
+		RateLimitDelay: cfg.UpstreamFloodDelay,
+		RateLimitBurst: cfg.UpstreamFloodBurst,
+		QueueSize:      upstreamQueueSize,
 		Traffic:        traffic,
 	}
 
@@ -478,7 +480,7 @@ func (uc *upstreamConn) watchLiveness(interval, timeout time.Duration) {
 				pingedAt = last
 				// Write directly: plugins don't see liveness PINGs, and the
 				// user goroutine may be blocked.
-				uc.conn.SendMessage(context.Background(), &irc.Message{
+				uc.conn.SendPriority(context.Background(), &irc.Message{
 					Command: "PING",
 					Params:  []string{livenessToken},
 				})
@@ -925,7 +927,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 	switch msg.Command {
 	case "PING":
-		uc.SendMessage(ctx, &irc.Message{
+		// Ahead of queued lines: a long paste must not make the server
+		// time us out.
+		uc.sendPriority(ctx, &irc.Message{
 			Command: "PONG",
 			Params:  msg.Params,
 		})
@@ -1335,7 +1339,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 					uc.availableMemberships = stdMemberships
 				}
 			case "soju.im/SAFERATE":
-				uc.rateLimit = negate
+				uc.rateLimit.Store(negate && uc.srv.Config().UpstreamFloodDelay > 0)
 			}
 			if err != nil {
 				return err
@@ -2496,6 +2500,13 @@ func (uc *upstreamConn) sendRawUpstream(ctx context.Context, msg *irc.Message) {
 
 	uc.srv.metrics.upstreamOutMessagesTotal.Inc()
 	uc.conn.SendMessage(ctx, msg)
+}
+
+// sendPriority sends a message ahead of the rate-limited queue. Plugins don't
+// see it.
+func (uc *upstreamConn) sendPriority(ctx context.Context, msg *irc.Message) {
+	uc.srv.metrics.upstreamOutMessagesTotal.Inc()
+	uc.conn.SendPriority(ctx, msg)
 }
 
 func (uc *upstreamConn) SendMessageLabeled(ctx context.Context, downstreamID uint64, msg *irc.Message) {

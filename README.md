@@ -8,6 +8,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Multiple users and networks, SQLite or PostgreSQL
 - Detects hung IRC servers (PING timeout) and reconnects
 - Per-network SOCKS5 proxy, including Tor `.onion` servers
+- Flood protection: lines to IRC servers are paced so pastes don't cause Excess Flood
 - Chat history for clients (IRCv3 `chathistory`), detached channels, push
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …

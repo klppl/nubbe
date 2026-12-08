@@ -27,6 +27,8 @@ nothing is lost or replayed twice across devices.
 | `away`, `autoreply` | Automatic away when no client is connected, plus [autoreply](plugins/autoreply) |
 | Restarting ZNC drops every network | [`nubbe-engine`](engine) keeps them connected while Nubbe restarts |
 | `cert` | `certfp generate` (SASL EXTERNAL) |
+| `FloodRate`, `FloodBurst` | `upstream-flood <delay> <burst>` in the config file (server-wide) |
+| `Proxy` / SOCKS (via a module) | `network update -proxy socks5://host:port` |
 
 ## Importing your ZNC config
 

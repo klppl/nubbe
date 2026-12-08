@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klppl/nubbe/logging"
 	"github.com/klppl/nubbe/msgstore"
@@ -192,5 +193,31 @@ func TestLogRotationRejectsOverflow(t *testing.T) {
 	_, err := loadString(t, "log-file /tmp/n.log 8796093022208\n")
 	if err == nil || !strings.Contains(err.Error(), "max size") {
 		t.Fatalf("load error = %v, want invalid rotation size", err)
+	}
+}
+
+func TestUpstreamFloodDirective(t *testing.T) {
+	srv, err := loadString(t, "hostname x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.UpstreamFloodDelay != DefaultUpstreamFloodDelay || srv.UpstreamFloodBurst != DefaultUpstreamFloodBurst {
+		t.Errorf("defaults = %v, %v", srv.UpstreamFloodDelay, srv.UpstreamFloodBurst)
+	}
+	srv, err = loadString(t, "upstream-flood 500ms 4\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.UpstreamFloodDelay != 500*time.Millisecond || srv.UpstreamFloodBurst != 4 {
+		t.Errorf("got %v, %v", srv.UpstreamFloodDelay, srv.UpstreamFloodBurst)
+	}
+	srv, err = loadString(t, "upstream-flood 0 1\n")
+	if err != nil || srv.UpstreamFloodDelay != 0 {
+		t.Errorf("disable: %v, %v", srv, err)
+	}
+	for _, cfg := range []string{"upstream-flood 2s", "upstream-flood fast 10", "upstream-flood -1s 10", "upstream-flood 2s 0", "upstream-flood 2s x"} {
+		if _, err := loadString(t, cfg+"\n"); err == nil || !strings.Contains(err.Error(), "upstream-flood") {
+			t.Errorf("%q: got %v", cfg, err)
+		}
 	}
 }

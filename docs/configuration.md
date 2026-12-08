@@ -76,6 +76,7 @@ in the man page.
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
 | `upstream-insecure allow\|admin-only\|deny` | Who may use plain-text upstream connections or skip TLS verification |
 | `upstream-engine <path>` | Unix socket of a [`nubbe-engine`](engine) daemon to hold IRC connections across restarts |
+| `upstream-flood <delay> <burst>` | Pace lines sent to each IRC server: `burst` at once, then one per `delay` (default `2s 10`, delay `0` turns it off) |
 | `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked. OAuth 2.0 requires HTTPS for discovery and introspection. |
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs. The rotation size limit is 8,796,093,022,207 MiB. |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
@@ -97,6 +98,18 @@ proxy's address and its limits.
 # allow 20 logins in progress and 60 new connections a minute per address
 max-unauth-conns-per-ip 20
 max-conn-rate-per-ip 60
+```
+
+`upstream-flood` keeps a client paste or a plugin burst from getting you
+disconnected for *Excess Flood*. Each IRC connection has its own token bucket;
+up to 512 lines wait in its queue without slowing your other networks, and
+answers to the server's `PING` skip the queue. Servers that advertise
+`soju.im/SAFERATE` aren't paced. The directive is reloaded on `SIGHUP` and
+applies from each network's next connection.
+
+```
+# a private server that tolerates more
+upstream-flood 500ms 20
 ```
 
 Settings marked *editable live* can also be changed in the web admin or with

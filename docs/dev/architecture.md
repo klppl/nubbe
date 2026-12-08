@@ -15,6 +15,19 @@ Nubbe manages two types of connections:
 On startup, Nubbe will iterate over the list of networks stored in the database
 and try to open an upstream connection for each network.
 
+## Outgoing queues and flood protection
+
+Each `conn` has a writer goroutine fed by two channels. `SendMessage` queues on
+the normal channel (64 lines for clients, `upstreamQueueSize` = 512 for
+servers); `SendPriority` queues on a small priority channel that the writer
+drains first and that skips rate limiting. For upstream connections the normal
+queue is paced by a `rate.Limiter` built from `upstream-flood` (the
+`soju.im/SAFERATE` ISUPPORT token clears `conn.rateLimit`, an `atomic.Bool`,
+and ends a pending wait). While waiting for a token, the writer still sends
+priority messages: replies to server `PING` and the liveness `PING` use it, so
+a long paste can't make the server time the connection out. Priority messages
+bypass `UpstreamSendHook`.
+
 ## Upstream liveness
 
 Each upstream connection has a watchdog goroutine

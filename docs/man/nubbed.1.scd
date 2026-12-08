@@ -455,6 +455,21 @@ The following directives are supported:
 	Keep the socket private (mode 0600, owned by the same user as nubbed):
 	anyone able to open it controls every upstream IRC connection.
 
+*upstream-flood* <delay> <burst>
+	Pace the lines nubbed sends to each upstream IRC server, so that a client
+	paste or a plugin burst does not get the connection closed for flooding.
+	Each connection has a token bucket: _burst_ lines may be sent at once,
+	then one line per _delay_ (a duration such as _2s_). A _delay_ of _0_
+	disables pacing. Defaults to _2s 10_.
+
+	Up to 512 lines wait in each connection's queue without blocking the
+	user's other networks and clients. Replies to the server's PING are sent
+	ahead of the queue. Pacing is turned off for servers that advertise the
+	_soju.im/SAFERATE_ ISUPPORT token.
+
+	The directive is reloaded on HUP and applies to each network's next
+	connection.
+
 *plugin* <name> [{ ... }]
 	Enable a compiled-in plugin. Can be specified multiple times; plugins are
 	invoked in the order they appear in the configuration file. Plugin names

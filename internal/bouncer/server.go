@@ -41,8 +41,6 @@ var (
 	engineCloseTimeout             = 10 * time.Second
 	engineGapNoticeWindow          = 15 * time.Minute
 	writeTimeout                   = 10 * time.Second
-	upstreamMessageDelay           = 2 * time.Second
-	upstreamMessageBurst           = 10
 	backlogTimeout                 = 10 * time.Second
 	handleDownstreamMessageTimeout = 10 * time.Second
 	downstreamRegisterTimeout      = 30 * time.Second
@@ -59,6 +57,11 @@ const (
 	upstreamPingInterval = 2 * time.Minute
 	upstreamPingTimeout  = time.Minute
 )
+
+// upstreamQueueSize is the number of lines queued for an IRC server before
+// the user goroutine waits: a paste of this many lines is paced out by the
+// upstream-flood token bucket without blocking other networks or clients.
+const upstreamQueueSize = 512
 
 // engineQuitMessage is the QUIT message nubbe-engine sends when nubbed ends
 // a session (network stopped, deleted or reconnected).
@@ -225,6 +228,8 @@ func NewServer(db database.Database) *Server {
 			UpstreamInsecure:    config.UpstreamInsecureAllow,
 			MaxUnauthConnsPerIP: config.DefaultMaxUnauthConnsPerIP,
 			MaxConnRatePerIP:    config.DefaultMaxConnRatePerIP,
+			UpstreamFloodDelay:  config.DefaultUpstreamFloodDelay,
+			UpstreamFloodBurst:  config.DefaultUpstreamFloodBurst,
 		},
 		Auth: auth.NewInternal(),
 	})
