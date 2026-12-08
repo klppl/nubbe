@@ -93,9 +93,15 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if !strings.EqualFold(ev.Msg.Command, "PRIVMSG") || len(ev.Msg.Params) < 2 {
 		return plugin.Continue
 	}
+	if ev.Nick != "" && ev.Msg.Prefix != nil && strings.EqualFold(ev.Msg.Prefix.Name, ev.Nick) {
+		return plugin.Continue
+	}
 
 	target := ev.Msg.Params[0]
-	text := ev.Msg.Params[1]
+	text, isAction, ok := parseCTCP(ev.Msg.Params[1])
+	if !ok {
+		return plugin.Continue
+	}
 	lowerText := strings.ToLower(text)
 
 	var matched string
@@ -110,7 +116,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	var noticeText string
-	if ev.Msg.Prefix != nil && ev.Msg.Prefix.Name != "" {
+	if isAction {
+		if ev.Msg.Prefix != nil && ev.Msg.Prefix.Name != "" {
+			noticeText = fmt.Sprintf("highlight (%s) in %s: * %s %s", matched, target, ev.Msg.Prefix.Name, text)
+		} else {
+			noticeText = fmt.Sprintf("highlight (%s) in %s: * %s", matched, target, text)
+		}
+	} else if ev.Msg.Prefix != nil && ev.Msg.Prefix.Name != "" {
 		noticeText = fmt.Sprintf("highlight (%s) in %s from %s: %s", matched, target, ev.Msg.Prefix.Name, text)
 	} else {
 		noticeText = fmt.Sprintf("highlight (%s) in %s: %s", matched, target, text)
@@ -133,4 +145,23 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	}
 	return plugin.Continue
+}
+
+// parseCTCP inspects an IRC message text for CTCP framing (\x01...\x01).
+// Non-CTCP messages return (text, false, true).
+// CTCP ACTION messages return (actionText, true, true).
+// All other CTCP messages return ("", false, false).
+func parseCTCP(text string) (string, bool, bool) {
+	if !strings.HasPrefix(text, "\x01") {
+		return text, false, true
+	}
+	inner := strings.TrimPrefix(text, "\x01")
+	inner = strings.TrimSuffix(inner, "\x01")
+	if len(inner) >= 7 && strings.EqualFold(inner[:7], "ACTION ") {
+		return inner[7:], true, true
+	}
+	if strings.EqualFold(inner, "ACTION") {
+		return "", true, true
+	}
+	return "", false, false
 }
