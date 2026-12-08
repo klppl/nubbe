@@ -112,10 +112,19 @@ func TestChunking(t *testing.T) {
 				t.Fatal(err)
 			}
 			plain := strings.Repeat("ü🥾abc", 100)
-			first := env.UpstreamSend("user", "net", "PRIVMSG #chan :"+plain)
-			parts := []string{first.Params[1]}
-			for _, sent := range env.Backend.Sent() {
-				parts = append(parts, sent.Msg.Params[1])
+			ev := &plugin.MessageEvent{
+				User: "user", Network: "net",
+				Msg: &irc.Message{Command: "PRIVMSG", Params: []string{"#chan", plain}},
+			}
+			if env.Manager.UpstreamSend(context.Background(), ev) != plugin.Continue {
+				t.Fatal("long message was dropped")
+			}
+			parts := []string{ev.Msg.Params[1]}
+			for _, extra := range ev.Extra {
+				parts = append(parts, extra.Params[1])
+			}
+			if sent := env.Backend.Sent(); len(sent) != 0 {
+				t.Fatalf("fragments unexpectedly queued via SendToUpstream: %+v", sent)
 			}
 			if len(parts) < 3 {
 				t.Fatalf("got only %d chunks", len(parts))
@@ -250,11 +259,11 @@ func TestPanelsAndActions(t *testing.T) {
 			t.Fatalf("unexpected row actions: %+v", row.Actions)
 		}
 	}
-	// Verify long key shows prefix + ellipsis + length, short key shows only ellipsis + length.
-	if panels[0].Rows[0].Cells[0] != "#secret" || panels[0].Rows[0].Cells[1] != "CBC" || !strings.HasPrefix(panels[0].Rows[0].Cells[2], "Su…") || !strings.Contains(panels[0].Rows[0].Cells[2], "23 bytes") {
+	// Verify masked keys show only byte length and never reveal key prefixes.
+	if panels[0].Rows[0].Cells[0] != "#secret" || panels[0].Rows[0].Cells[1] != "CBC" || panels[0].Rows[0].Cells[2] != "set (23 bytes)" {
 		t.Fatalf("row 0 = %+v", panels[0].Rows[0])
 	}
-	if panels[0].Rows[1].Cells[0] != "bob" || panels[0].Rows[1].Cells[1] != "ECB" || panels[0].Rows[1].Cells[2] != "… (2 bytes)" {
+	if panels[0].Rows[1].Cells[0] != "bob" || panels[0].Rows[1].Cells[1] != "ECB" || panels[0].Rows[1].Cells[2] != "set (2 bytes)" {
 		t.Fatalf("row 1 = %+v", panels[0].Rows[1])
 	}
 
@@ -466,5 +475,59 @@ func TestDH1080IncomingRateLimitProtectsSharedQueue(t *testing.T) {
 	// Another user's legitimate fish keyx must still succeed immediately.
 	if _, err := f.startKeyExchange("bob", "net", "carol"); err != nil {
 		t.Fatalf("bob startKeyExchange failed due to alice flood: %v", err)
+	}
+}
+
+func TestTopicClearNotEncrypted(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	if err := setKey(context.Background(), env.Host, "user", "net", "#chan", "cbc", testKey); err != nil {
+		t.Fatal(err)
+	}
+	out := env.UpstreamSend("user", "net", "TOPIC #chan :")
+	if out == nil || len(out.Params) != 2 || out.Params[1] != "" {
+		t.Fatalf("clearing topic was altered: %v", out)
+	}
+}
+
+func TestDecryptRejectsWrongKeyGarbageAndCTCP(t *testing.T) {
+	goodBlock, err := blowfish.NewCipher([]byte("correct-fish-key-123"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongBlock, err := blowfish.NewCipher([]byte("wrong-fish-key-99999"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid IRC formatting codes and UTF-8 must still decrypt cleanly.
+	formatted := "\x02bold\x02 \x0304red\x0f åäö 🥾"
+	if got, ok := decrypt(goodBlock, encrypt(goodBlock, "cbc", formatted)); !ok || got != formatted {
+		t.Fatalf("formatted plaintext failed round-trip: (%q, %v)", got, ok)
+	}
+
+	// Decrypted plaintext containing CTCP \x01 or invalid UTF-8 must be rejected.
+	for _, bad := range []string{
+		"\x01VERSION\x01",
+		"hello \x01injected",
+		string([]byte{0xff, 0xfe, 0xfd}),
+		"bell\x07here",
+	} {
+		if got, ok := decrypt(goodBlock, encrypt(goodBlock, "cbc", bad)); ok {
+			t.Errorf("decrypt accepted invalid plaintext %q -> %q", bad, got)
+		}
+	}
+
+	// Decrypting with a wrong key should reject virtually all ciphertexts
+	// instead of passing raw binary garbage through.
+	accepted := 0
+	const trials = 100
+	for i := range trials {
+		ct := encrypt(goodBlock, "cbc", fmt.Sprintf("ordinary irc message number %d with some length", i))
+		if _, ok := decrypt(wrongBlock, ct); ok {
+			accepted++
+		}
+	}
+	if accepted > 5 {
+		t.Fatalf("wrong-key decrypt accepted %d/%d messages, expected near zero", accepted, trials)
 	}
 }

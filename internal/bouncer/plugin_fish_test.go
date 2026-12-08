@@ -98,4 +98,39 @@ func TestServer_pluginFish(t *testing.T) {
 	if inbound := readPluginMessage(t, dc, "PRIVMSG"); inbound.Params[1] != "fish test" {
 		t.Fatalf("wrong inbound plaintext: %v", inbound)
 	}
+
+	// Fragment ordering: send a long multi-chunk message followed immediately by
+	// a second message. All fragments of message 1 must reach upstream before
+	// message 2 (no interleaving).
+	longMsg := strings.Repeat("abcdef0123", 40) // 400 bytes -> splits into multiple encrypted lines
+	dc.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"alice", longMsg}})
+	dc.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"alice", "SECOND"}})
+
+	var wireLines []*irc.Message
+	for {
+		m := readPluginMessage(t, uc, "PRIVMSG")
+		wireLines = append(wireLines, m)
+		// Echo each encrypted line back through upstream so FiSH decrypts it
+		// for us on dc, letting us inspect the exact plaintext order.
+		echo := m.Copy()
+		echo.Prefix = &irc.Prefix{Name: testUsername, User: "u", Host: "host"}
+		uc.WriteMessage(echo)
+		plain := readPluginMessage(t, dc, "PRIVMSG")
+		if plain.Params[1] == "SECOND" {
+			break
+		}
+		if len(wireLines) > 10 {
+			t.Fatalf("too many wire lines waiting for SECOND: %d", len(wireLines))
+		}
+	}
+	if len(wireLines) < 3 {
+		t.Fatalf("expected >= 2 fragments plus SECOND, got %d messages", len(wireLines))
+	}
+	// Verify no extra fragments arrive after SECOND.
+	roundtrip(t, uc)
+	for _, m := range roundtrip(t, dc) {
+		if m.Command == "PRIVMSG" {
+			t.Fatalf("fragment arrived out of order after SECOND: %v", m)
+		}
+	}
 }

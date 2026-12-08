@@ -2373,11 +2373,22 @@ func (uc *upstreamConn) readMessages(u *user) error {
 }
 
 func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
+	var extra []*irc.Message
 	if uc.registered && uc.srv.pluginManager() != nil {
-		if msg = uc.dispatchUpstreamSend(ctx, msg); msg == nil {
+		msg, extra = uc.dispatchUpstreamSend(ctx, msg)
+		if msg == nil {
 			return
 		}
 	}
+	uc.sendRawUpstream(ctx, msg)
+	for _, m := range extra {
+		if m != nil {
+			uc.sendRawUpstream(ctx, m)
+		}
+	}
+}
+
+func (uc *upstreamConn) sendRawUpstream(ctx context.Context, msg *irc.Message) {
 	if !uc.caps.IsEnabled("message-tags") {
 		msg = msg.Copy()
 		msg.Tags = nil

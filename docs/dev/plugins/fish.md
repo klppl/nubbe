@@ -37,8 +37,8 @@ keys and ECB mode), and `off` (only answer exchanges you start with
 On each network's plugin page (`ScopeNetwork`), `fish` exposes:
 
 - **Keys** panel: lists each configured target, its cipher mode (`CBC` or `ECB`),
-  and a masked preview of the key (with its byte length; full keys are never
-  displayed), with a **Delete** row action.
+  and its byte length (key contents are never shown in the web UI; visible via
+  `fish showkey`), with a **Delete** row action.
 - **Set key** action: save a 1–56 byte key (write-only secret field) for a nick
   or channel in `cbc` or `ecb` mode.
 - **Key exchange** action: start a DH1080 key exchange (CBC) with a nick.
