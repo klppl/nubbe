@@ -7,7 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,8 +97,15 @@ func TestSqliteMessageIDsAfterRetention(t *testing.T) {
 			if mode == "new" {
 				upgrade()
 			} else {
-				exec(strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1))
-				exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1))
+				exec(sqliteV0Schema)
+				msgIDIdx := slices.Index(sqliteMigrations, sqliteMessageIDMigration)
+				if msgIDIdx <= 0 {
+					t.Fatalf("sqliteMessageIDMigration not found in sqliteMigrations")
+				}
+				for i := 1; i < msgIDIdx; i++ {
+					exec(sqliteMigrations[i])
+				}
+				exec(fmt.Sprintf("PRAGMA user_version = %d", msgIDIdx))
 			}
 
 			now := time.Now().UTC()

@@ -141,4 +141,14 @@ CREATE TABLE server_setting (
 	value TEXT NOT NULL
 );
 	`,
+	`
+		ALTER TABLE "User" ADD COLUMN away_message TEXT;
+		ALTER TABLE "User" ADD COLUMN away_delay INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE "User" ADD COLUMN away_nick VARCHAR(255);
+		ALTER TABLE "User" ADD COLUMN buffextras BOOLEAN NOT NULL DEFAULT FALSE;
+		ALTER TABLE "Network" ADD COLUMN away_message TEXT;
+		ALTER TABLE "Network" ADD COLUMN away_delay INTEGER NOT NULL DEFAULT -1;
+		ALTER TABLE "Network" ADD COLUMN away_nick VARCHAR(255);
+		ALTER TABLE "Network" ADD COLUMN buffextras BOOLEAN;
+	`,
 }

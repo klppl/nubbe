@@ -245,6 +245,16 @@ CREATE TABLE server_setting (
 );
 	`,
 	sqliteMessageIDMigration,
+	`
+		ALTER TABLE User ADD COLUMN away_message TEXT;
+		ALTER TABLE User ADD COLUMN away_delay INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE User ADD COLUMN away_nick TEXT;
+		ALTER TABLE User ADD COLUMN buffextras INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE Network ADD COLUMN away_message TEXT;
+		ALTER TABLE Network ADD COLUMN away_delay INTEGER NOT NULL DEFAULT -1;
+		ALTER TABLE Network ADD COLUMN away_nick TEXT;
+		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
+	`,
 }
 
 const sqliteMessageIDMigration = `

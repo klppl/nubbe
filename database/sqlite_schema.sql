@@ -8,7 +8,11 @@ CREATE TABLE User (
 	created_at TEXT NOT NULL,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	downstream_interacted_at TEXT,
-	max_networks INTEGER NOT NULL DEFAULT -1
+	max_networks INTEGER NOT NULL DEFAULT -1,
+	away_message TEXT,
+	away_delay INTEGER NOT NULL DEFAULT 0,
+	away_nick TEXT,
+	buffextras INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE Network (
@@ -30,6 +34,10 @@ CREATE TABLE Network (
 	auto_away INTEGER NOT NULL DEFAULT 1,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	tls_insecure_skip_verify INTEGER NOT NULL DEFAULT 0,
+	away_message TEXT,
+	away_delay INTEGER NOT NULL DEFAULT -1,
+	away_nick TEXT,
+	buffextras INTEGER,
 	FOREIGN KEY(user) REFERENCES User(id),
 	UNIQUE(user, addr, nick),
 	UNIQUE(user, name)

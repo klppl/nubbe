@@ -8,7 +8,11 @@ CREATE TABLE "User" (
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
 	enabled BOOLEAN NOT NULL DEFAULT TRUE,
 	downstream_interacted_at TIMESTAMP WITH TIME ZONE,
-	max_networks INTEGER NOT NULL DEFAULT -1
+	max_networks INTEGER NOT NULL DEFAULT -1,
+	away_message TEXT,
+	away_delay INTEGER NOT NULL DEFAULT 0,
+	away_nick VARCHAR(255),
+	buffextras BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TYPE sasl_mechanism AS ENUM ('PLAIN', 'EXTERNAL');
@@ -32,6 +36,10 @@ CREATE TABLE "Network" (
 	auto_away BOOLEAN NOT NULL DEFAULT TRUE,
 	enabled BOOLEAN NOT NULL DEFAULT TRUE,
 	tls_insecure_skip_verify BOOLEAN NOT NULL DEFAULT FALSE,
+	away_message TEXT,
+	away_delay INTEGER NOT NULL DEFAULT -1,
+	away_nick VARCHAR(255),
+	buffextras BOOLEAN,
 	UNIQUE("user", addr, nick),
 	UNIQUE("user", name)
 );
