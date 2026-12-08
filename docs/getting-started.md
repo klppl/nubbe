@@ -88,7 +88,10 @@ nubbectl api user create alex -admin
 ```
 
 In Docker: `docker exec -it nubbe nubbectl api user create alex -admin`.
-You can change the password later in the web admin or with `/msg *nubbe user update -password …`.
+Change passwords on a running daemon through the web admin,
+`nubbectl api user update alex -password-prompt`, or
+`/msg *nubbe user update -password …`. Use `nubbedb change-password` only
+while the daemon is stopped.
 
 ## 4. Connect a client
 

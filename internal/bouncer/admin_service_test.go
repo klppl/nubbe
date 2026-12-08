@@ -487,3 +487,43 @@ func TestAdminService_upstreamsExcludeConnecting(t *testing.T) {
 		t.Errorf("Upstreams = %d, want 0 while registering", st.Upstreams)
 	}
 }
+
+func TestUserUpdatesPreservePasswordReset(t *testing.T) {
+	srv, svc := startAdminTestServer(t)
+	ctx := t.Context()
+	if _, err := svc.CreateUser(ctx, "alice", adminapi.UserParams{Password: ptr("old")}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := srv.db.GetUser(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.SetPassword("new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.db.StoreUser(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	u := srv.getUser("alice")
+	if _, err := adminCall(ctx, &adminService{srv: srv}, u, func(ctx context.Context, u *user) (struct{}, error) {
+		u.bumpDownstreamInteractionTime(ctx)
+		return struct{}{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		got, err := srv.db.GetUser(ctx, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Password != record.Password || got.DownstreamInteractedAt.IsZero() {
+			t.Fatal("account update lost the reset password or interaction timestamp")
+		}
+	}
+	check()
+	if err := svc.UpdateUser(ctx, "alice", adminapi.UserParams{Nick: ptr("new-nick")}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

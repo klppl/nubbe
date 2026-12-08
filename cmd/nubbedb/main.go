@@ -18,8 +18,8 @@ import (
 
 const usage = `usage: nubbedb [-config path] <action> [options...]
 
-Edit the nubbe database. Note, the nubbe daemon must be restarted after database
-changes.
+Edit the Nubbe database while nubbed is stopped. For password changes while
+nubbed is running, use nubbectl or the web admin.
 
 Commands:
 
@@ -106,7 +106,7 @@ func main() {
 			log.Fatalf("failed to set user password: %v", err)
 		}
 
-		if err := db.StoreUser(ctx, user); err != nil {
+		if err := db.UpdateUser(ctx, user.ID, database.UserUpdate{Password: &user.Password}); err != nil {
 			log.Fatalf("failed to update password: %v", err)
 		}
 	default:

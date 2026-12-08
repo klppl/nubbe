@@ -21,14 +21,19 @@ func (internal) AuthPlain(ctx context.Context, db database.Database, username, p
 		return newInvalidCredentialsError(fmt.Errorf("user not found: %w", err))
 	}
 
+	oldHash := u.Password
 	upgraded, err := u.CheckPassword(password)
 	if err != nil {
 		return newInvalidCredentialsError(err)
 	}
 
 	if upgraded {
-		if err := db.StoreUser(ctx, u); err != nil {
+		swapped, err := db.CompareAndSwapUserPassword(ctx, u.ID, oldHash, u.Password)
+		if err != nil {
 			return err
+		}
+		if !swapped {
+			return newInvalidCredentialsError(fmt.Errorf("password changed during authentication"))
 		}
 	}
 

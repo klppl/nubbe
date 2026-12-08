@@ -85,6 +85,8 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	create*, plus *-password-prompt* to prompt interactively for a new
 	password, and *-disable-password* to clear the password so the user can
 	only log in with other mechanisms such as client certificates.
+	Use this command or the web admin for live password resets.
+	Use *nubbedb change-password* while the daemon is stopped.
 
 *api user delete* <name>
 	Delete a user account.

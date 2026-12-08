@@ -376,31 +376,21 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		}
 	}
 
-	apply := func(record *database.User) error {
-		if hashed != nil {
-			record.Password = *hashed
-		}
-		if p.Admin != nil {
-			record.Admin = *p.Admin
-		}
-		if p.Enabled != nil {
-			record.Enabled = *p.Enabled
-		}
-		if p.Nick != nil {
-			record.Nick = strings.TrimSpace(*p.Nick)
-		}
-		if p.Realname != nil {
-			record.Realname = strings.TrimSpace(*p.Realname)
-		}
-		if p.MaxNetworks != nil {
-			record.MaxNetworks = *p.MaxNetworks
-		}
-		return nil
+	update := database.UserUpdate{
+		Password: hashed, Admin: p.Admin, Enabled: p.Enabled, MaxNetworks: p.MaxNetworks,
+	}
+	if p.Nick != nil {
+		nick := strings.TrimSpace(*p.Nick)
+		update.Nick = &nick
+	}
+	if p.Realname != nil {
+		realname := strings.TrimSpace(*p.Realname)
+		update.Realname = &realname
 	}
 
 	if u := s.lookupUser(username); u != nil {
 		_, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
-			err := u.updateUser(ctx, apply)
+			err := u.updateUser(ctx, update)
 			// Force clients to re-authenticate with the new password. The
 			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
@@ -421,10 +411,7 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 	if err != nil {
 		return err
 	}
-	if err := apply(record); err != nil {
-		return err
-	}
-	return s.srv.db.StoreUser(ctx, record)
+	return s.srv.db.UpdateUser(ctx, record.ID, update)
 }
 
 func (s *adminService) DeleteUser(ctx context.Context, username string) error {

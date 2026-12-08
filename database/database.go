@@ -39,6 +39,9 @@ type Database interface {
 	ListUsers(ctx context.Context) ([]User, error)
 	GetUser(ctx context.Context, username string) (*User, error)
 	StoreUser(ctx context.Context, user *User) error
+	UpdateUser(ctx context.Context, id int64, update UserUpdate) error
+	UpdateUserInteraction(ctx context.Context, id int64, at time.Time) error
+	CompareAndSwapUserPassword(ctx context.Context, id int64, oldHash, newHash string) (bool, error)
 	DeleteUser(ctx context.Context, id int64) error
 	GetUsernameByID(ctx context.Context, id int64) (string, error)
 	ListInactiveUsernames(ctx context.Context, limit time.Time) ([]string, error)

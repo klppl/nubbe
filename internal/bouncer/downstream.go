@@ -2067,10 +2067,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			record.Nick = nick
 			err = dc.srv.db.StoreNetwork(ctx, dc.user.ID, &record)
 		} else {
-			err = dc.user.updateUser(ctx, func(record *database.User) error {
-				record.Nick = nick
-				return nil
-			})
+			err = dc.user.updateUser(ctx, database.UserUpdate{Nick: &nick})
 		}
 		if err != nil {
 			dc.logger.Error("failed to update nick", "err", err)
@@ -2135,10 +2132,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				_, err = dc.user.updateNetwork(ctx, &record, false)
 			}
 		} else {
-			err = dc.user.updateUser(ctx, func(record *database.User) error {
-				record.Realname = realname
-				return nil
-			})
+			err = dc.user.updateUser(ctx, database.UserUpdate{Realname: &realname})
 		}
 
 		if err != nil {
