@@ -30,6 +30,7 @@ It's built on a modern IRCv3 core and adds the admin comfort of ZNC.
 | **Web admin** | Users, networks, channels, plugins, logs and traffic in the browser. |
 | **Plugins** | FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban and more, loaded live. |
 | **Chat control** | Manage networks, plugins and the server from any IRC client with `/msg *nubbe`. |
+| **Upgrade without disconnecting** | With [`nubbe-engine`](engine), restarts and updates never drop your IRC connections. |
 | **Easy to run** | A single static binary or a small container image for amd64 and arm64. |
 
 ## Five-minute tour

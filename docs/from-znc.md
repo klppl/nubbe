@@ -25,6 +25,7 @@ nothing is lost or replayed twice across devices.
 | `fail2ban` | [fail2ban](plugins/fail2ban) |
 | `clientnotify` | [clientnotify](plugins/clientnotify) |
 | `away`, `autoreply` | Automatic away when no client is connected, plus [autoreply](plugins/autoreply) |
+| Restarting ZNC drops every network | [`nubbe-engine`](engine) keeps them connected while Nubbe restarts |
 | `cert` | `certfp generate` (SASL EXTERNAL) |
 
 ## Importing your ZNC config

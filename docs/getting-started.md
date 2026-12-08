@@ -33,8 +33,12 @@ services:
       - "6697:6697"                    # IRC over TLS
 ```
 
-Tags: `latest` (newest release), `0.2` (newest 0.2.x), `0.2.1` (exact
+Tags: `latest` (newest release), `0.3` (newest 0.3.x), `0.3.0` (exact
 version) and `edge` (the main branch).
+
+{: .tip }
+Add [`nubbe-engine`](engine) (`ghcr.io/klppl/nubbe-engine`) to update Nubbe
+without dropping your IRC connections.
 
 ### Binaries
 
