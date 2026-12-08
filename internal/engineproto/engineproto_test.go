@@ -3,9 +3,13 @@ package engineproto
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +140,74 @@ func TestClientConnectLateCancel(t *testing.T) {
 	}
 	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "echo PING x\r\n" {
 		t.Fatalf("read after late cancel = %q, %v", line, err)
+	}
+}
+
+func TestRequestVersion(t *testing.T) {
+	for _, tc := range []struct {
+		req  Request
+		want int
+	}{
+		{Request{Op: OpList}, 1},
+		{Request{Op: OpConnect, Dial: &DialOptions{Addr: "a:1"}}, 1},
+		{Request{Op: OpConnect, Dial: &DialOptions{Addr: "a:1", Proxy: "socks5://p:1"}}, 2},
+	} {
+		var b strings.Builder
+		if err := WriteRequest(&b, &tc.req); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadRequest(bufio.NewReader(strings.NewReader(b.String())))
+		if err != nil || got.Version != tc.want {
+			t.Errorf("%+v: version %d, %v; want %d", tc.req, got.Version, err, tc.want)
+		}
+	}
+	// The fingerprint of options without a proxy is unchanged, so
+	// sessions dialed by older releases still resume
+	old := DialOptions{Addr: "irc.example.org:6697"}
+	if !strings.Contains(fmt.Sprint(mustJSON(t, old)), `{"addr":"irc.example.org:6697"}`) {
+		t.Errorf("options without proxy encode as %s", mustJSON(t, old))
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// An engine that only speaks version 1 refuses a proxied request with its
+// own version: the client reports an upgrade error and never treats it as
+// success.
+func TestClientOldEngineRefusesProxy(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "nubbe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "engine.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if _, err := ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		// What a version 1 engine answers to "v":2
+		WriteReply(c, &Reply{Version: 1, Code: CodeVersion, Error: "protocol version 2, want 1"})
+	}()
+	cl := &Client{Path: path}
+	_, _, err = cl.Connect(context.Background(), "s", &DialOptions{Addr: "x.onion:6667", Proxy: "socks5://127.0.0.1:9050"})
+	if !IsCode(err, CodeVersion) {
+		t.Fatalf("Connect = %v, want a version error", err)
 	}
 }

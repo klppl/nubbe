@@ -62,8 +62,11 @@ type Network struct {
 	HasConnectCommands    bool
 	CertFP                string
 	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	Enabled               bool
+	// Proxy is the SOCKS5 proxy URL, with the password redacted. Sending it
+	// back unchanged in NetworkParams keeps the stored password.
+	Proxy    string
+	AutoAway bool
+	Enabled  bool
 }
 
 // NetworkStatus combines a Network with live upstream connection metadata.
@@ -121,8 +124,11 @@ type NetworkParams struct {
 	ConnectCommands       *[]string
 	CertFP                *string
 	TLSInsecureSkipVerify *bool
-	AutoAway              *bool
-	Enabled               *bool
+	// Proxy is a SOCKS5 proxy URL ("socks5://[user:pass@]host:port"); an
+	// empty string connects directly.
+	Proxy    *string
+	AutoAway *bool
+	Enabled  *bool
 
 	// IgnoreLimit skips the maximum number of enabled networks check. It is
 	// an operation flag, not a stored field.

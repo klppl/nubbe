@@ -134,6 +134,10 @@ connected IRC network.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP
   sockets to IRC servers, outbound source IPs (`upstream-user-ip`) and
   `identd` visibility apply to the engine's host or container.
+- **Proxies.** For a network with a SOCKS5 proxy (`-proxy`), the engine
+  dials the proxy, which resolves the server name. This needs an engine from
+  the same release or newer: an older engine refuses with a version error
+  instead of connecting directly. Changing the proxy opens a fresh connection.
 - **Unix-socket networks.** Networks using `irc+unix://` are dialed by
   `nubbed` directly, not through the engine.
 

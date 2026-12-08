@@ -94,7 +94,7 @@ func (s *session) expired(cutoff time.Time) bool {
 	return !s.dead && !s.closing && s.attached == nil && !s.detachedAt.IsZero() && !s.detachedAt.After(cutoff)
 }
 
-func (s *session) attach(conn net.Conn) *stream {
+func (s *session) attach(conn net.Conn, version int) *stream {
 	s.mu.Lock()
 	if old := s.attached; old != nil {
 		old.stop()
@@ -121,6 +121,7 @@ func (s *session) attach(conn net.Conn) *stream {
 		gapUntilReply: s.gap,
 	}
 	reply := &engineproto.Reply{
+		Version:    version,
 		OK:         true,
 		LocalAddr:  s.upstream.LocalAddr().String(),
 		RemoteAddr: s.upstream.RemoteAddr().String(),

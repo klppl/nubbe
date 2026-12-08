@@ -72,8 +72,10 @@ type Network struct {
 	HasConnectCommands    bool   `json:"has_connect_commands"`
 	CertFP                string `json:"certfp"`
 	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify"`
-	AutoAway              bool   `json:"auto_away"`
-	Enabled               bool   `json:"enabled"`
+	// Proxy has its password redacted.
+	Proxy    string `json:"proxy"`
+	AutoAway bool   `json:"auto_away"`
+	Enabled  bool   `json:"enabled"`
 }
 
 // NetworkStatus is the JSON representation of adminapi.NetworkStatus.
@@ -128,6 +130,7 @@ type NetworkParams struct {
 	ConnectCommands       *[]string `json:"connect_commands,omitempty"`
 	CertFP                *string   `json:"certfp,omitempty"`
 	TLSInsecureSkipVerify *bool     `json:"tls_insecure_skip_verify,omitempty"`
+	Proxy                 *string   `json:"proxy,omitempty"`
 	AutoAway              *bool     `json:"auto_away,omitempty"`
 	Enabled               *bool     `json:"enabled,omitempty"`
 	// IgnoreLimit skips the max-networks check for this request.
@@ -220,6 +223,7 @@ func FromNetwork(n adminapi.Network) Network {
 		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
+		Proxy:                 n.Proxy,
 		AutoAway:              n.AutoAway,
 		Enabled:               n.Enabled,
 	}
@@ -237,6 +241,7 @@ func (n Network) toAPI() adminapi.Network {
 		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
+		Proxy:                 n.Proxy,
 		AutoAway:              n.AutoAway,
 		Enabled:               n.Enabled,
 	}
@@ -319,6 +324,7 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
@@ -336,6 +342,7 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,

@@ -23,8 +23,16 @@ for the complete specification.
 
 `nubbed` opens a new Unix socket connection to `nubbe-engine` for each
 operation. Control messages are single-line JSON objects terminated by `\n`
-(max `MaxLineLength`, 1 MiB) carrying protocol version `Version = 1`; both
-sides reject mismatched versions with `CodeVersion`.
+(max `MaxLineLength`, 1 MiB) carrying a protocol version `v`. The engine
+speaks `MinVersion = 1` to `Version = 2`. A request carries the lowest version
+that can express it (`Request.MinVersion`: 2 only when `dial.proxy` is set),
+and the reply echoes it, so releases mix unless a proxy is used. The client
+rejects a reply below the request's minimum or above its version with
+`CodeVersion`: a version 1 engine answering a proxied request fails instead of
+dialing directly. Version 2 adds `DialOptions.Proxy` (SOCKS5 URL, part of the
+fingerprint; `omitempty`, so existing fingerprints are unchanged). Both
+`nubbed` and the engine dial proxies with `internal/upstreamproxy`, which
+sends host names unresolved to the proxy.
 
 | Op | Request fields | Reply / behavior |
 |---|---|---|

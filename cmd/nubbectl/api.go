@@ -642,6 +642,7 @@ type networkFlagValues struct {
 	connectCommands       optionalStringSlice
 	certfp                optionalString
 	tlsInsecureSkipVerify optionalBool
+	proxy                 optionalString
 	autoAway              optionalBool
 	enabled               optionalBool
 	ignoreLimit           bool
@@ -657,6 +658,7 @@ func (f *networkFlagValues) register(fs *flag.FlagSet) {
 	fs.Var(&f.connectCommands, "connect-command", "raw IRC command to send on connect (repeatable; empty string clears)")
 	fs.Var(&f.certfp, "certfp", "pinned SHA-256 or SHA-512 TLS certificate fingerprint (empty string clears)")
 	fs.Var(&f.tlsInsecureSkipVerify, "tls-insecure-skip-verify", "disable TLS certificate verification (true|false)")
+	fs.Var(&f.proxy, "proxy", "SOCKS5 proxy URL, socks5://[user:pass@]host:port (empty string clears)")
 	fs.Var(&f.autoAway, "auto-away", "automatically mark away when detached (true|false)")
 	fs.Var(&f.enabled, "enabled", "enable or disable network (true|false)")
 	fs.BoolVar(&f.ignoreLimit, "ignore-limit", false, "skip the user's maximum enabled networks check")
@@ -673,6 +675,7 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 		ConnectCommands:       f.connectCommands.ptr(),
 		CertFP:                f.certfp.ptr(),
 		TLSInsecureSkipVerify: f.tlsInsecureSkipVerify.ptr(),
+		Proxy:                 f.proxy.ptr(),
 		AutoAway:              f.autoAway.ptr(),
 		Enabled:               f.enabled.ptr(),
 		IgnoreLimit:           f.ignoreLimit,
@@ -682,7 +685,7 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 func (f *networkFlagValues) anySet() bool {
 	return f.addr.set || f.name.set || f.nick.set || f.username.set ||
 		f.realname.set || f.pass.set || f.connectCommands.set ||
-		f.certfp.set || f.tlsInsecureSkipVerify.set || f.autoAway.set || f.enabled.set
+		f.certfp.set || f.tlsInsecureSkipVerify.set || f.proxy.set || f.autoAway.set || f.enabled.set
 }
 
 func runAPINetworkCreate(ctx context.Context, opts *apiOptions, args []string) error {

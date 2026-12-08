@@ -137,6 +137,12 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	*-tls-insecure-skip-verify* [true|false]
 		Disable TLS certificate verification (insecure; prefer *-certfp*).
 
+	*-proxy* <url>
+		SOCKS5 proxy, _socks5://[user:pass@]host:port_. The proxy also
+		resolves the server name (Tor _.onion_ works). An empty value
+		connects directly. Output and the JSON field *proxy* show the
+		password as _xxxxx_; sending that value back keeps it.
+
 	*-auto-away* [true|false]
 		Automatically mark away when all clients disconnect.
 

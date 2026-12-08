@@ -20,7 +20,8 @@ PINGs, tracks session state and buffers incoming lines. When *nubbed* starts
 again, it resumes every session without networks seeing a quit or rejoin.
 
 Networks using _irc+unix://_ addresses are dialed directly by *nubbed* and do
-not go through nubbe-engine.
+not go through nubbe-engine. For networks with a SOCKS5 proxy, nubbe-engine
+connects through the proxy, which resolves the server's host name.
 
 # OPTIONS
 

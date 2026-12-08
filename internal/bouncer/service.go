@@ -23,6 +23,7 @@ import (
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/certfp"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -255,8 +256,8 @@ func init() {
 		"network": {
 			children: serviceCommandSet{
 				"create": {
-					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
+					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-proxy url] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp; -proxy socks5://[user:pass@]host:port connects through a SOCKS5 proxy such as Tor)",
 					handle: handleServiceNetworkCreate,
 				},
 				"status": {
@@ -264,8 +265,8 @@ func init() {
 					handle: handleServiceNetworkStatus,
 				},
 				"update": {
-					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
+					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-proxy url] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp; -proxy \"\" connects directly again)",
 					handle: handleServiceNetworkUpdate,
 				},
 				"delete": {
@@ -631,10 +632,10 @@ func getNetworkFromArg(ctx *serviceContext, params []string) (*network, []string
 
 type networkFlagSet struct {
 	*flag.FlagSet
-	Addr, Name, Nick, Username, Pass, Realname, CertFP *string
-	AutoAway, Enabled, TLSInsecureSkipVerify           *bool
-	IgnoreLimit                                        bool
-	ConnectCommands                                    []string
+	Addr, Name, Nick, Username, Pass, Realname, CertFP, Proxy *string
+	AutoAway, Enabled, TLSInsecureSkipVerify                  *bool
+	IgnoreLimit                                               bool
+	ConnectCommands                                           []string
 }
 
 func newNetworkFlagSet() *networkFlagSet {
@@ -646,6 +647,7 @@ func newNetworkFlagSet() *networkFlagSet {
 	fs.Var(stringPtrFlag{&fs.Pass}, "pass", "")
 	fs.Var(stringPtrFlag{&fs.Realname}, "realname", "")
 	fs.Var(stringPtrFlag{&fs.CertFP}, "certfp", "")
+	fs.Var(stringPtrFlag{&fs.Proxy}, "proxy", "")
 	fs.Var(boolPtrFlag{&fs.AutoAway}, "auto-away", "")
 	fs.Var(boolPtrFlag{&fs.Enabled}, "enabled", "")
 	fs.Var(boolPtrFlag{&fs.TLSInsecureSkipVerify}, "tls-insecure-skip-verify", "")
@@ -665,6 +667,7 @@ func (fs *networkFlagSet) params() adminapi.NetworkParams {
 		Pass:                  fs.Pass,
 		CertFP:                fs.CertFP,
 		TLSInsecureSkipVerify: fs.TLSInsecureSkipVerify,
+		Proxy:                 fs.Proxy,
 		AutoAway:              fs.AutoAway,
 		Enabled:               fs.Enabled,
 		IgnoreLimit:           fs.IgnoreLimit,
@@ -751,6 +754,9 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 			if label := transport.statusLabel(); label != "" {
 				statuses = append(statuses, label)
 			}
+		}
+		if net.Proxy != "" {
+			statuses = append(statuses, "via proxy "+upstreamproxy.Host(net.Proxy))
 		}
 
 		name := net.GetName()

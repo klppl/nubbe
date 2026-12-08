@@ -53,11 +53,28 @@ See [Plugins](plugins/) for what each plugin offers.
 | `network status` | List your networks and their connection state |
 | `network create -addr <host> [-name <name>]` | Add a network |
 | `network update [name] -nick <nick> …` | Change a network. With filesystem history, renaming fails if the destination already has history. |
+| `network update [name] -proxy socks5://127.0.0.1:9050` | Connect through a SOCKS5 proxy (`-proxy ""` connects directly again) |
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
 | `sasl set-plain <account> <password>` | Log in with SASL on connect |
 | `sasl status` / `sasl reset` | Show or remove SASL login |
 | `certfp generate` / `certfp fingerprint` | Client certificate for SASL EXTERNAL |
+
+### SOCKS5 proxy and Tor
+
+`-proxy socks5://[user:pass@]host:port` (on `network create` or `update`)
+connects that network through a SOCKS5 proxy. The proxy also looks up the IRC
+server's name, so DNS doesn't leak and Tor `.onion` addresses work:
+
+```
+network create -name libera-tor -addr ircs://libera75jm6of4wxpxt4aynol3xjmbtxgfyjpu34ss4d7r7q2v5zrpyd.onion -proxy socks5://127.0.0.1:9050
+```
+
+`socks5h://` is accepted as the same thing. Interfaces show the proxy password
+as `xxxxx`; sending that value back keeps it. A proxy can't be used with
+`irc+unix://`, and `upstream-user-ip` doesn't apply. `network status` tags the
+network `via proxy host:port`. With [`nubbe-engine`](engine), the engine dials
+the proxy.
 
 ## Channels
 

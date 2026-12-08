@@ -57,6 +57,10 @@ Changes take effect right away and are stored in the database.
   enter the full replacement list, one raw IRC command per line, or select
   **Clear saved connect commands** to remove them. Raw commands can contain
   credentials.
+- **Advanced → SOCKS5 proxy** connects a network through a proxy such as Tor
+  (`socks5://127.0.0.1:9050`); the proxy also looks up the server's name. A
+  saved proxy password is shown as `xxxxx`: leave it to keep it. Networks
+  with a proxy get a **proxy** badge.
 - CSRF tokens, strict cookies, a strict Content Security Policy and login rate
   limiting are always on.
 - `+insecure` listeners still mark cookies `Secure`, so browsers must reach them

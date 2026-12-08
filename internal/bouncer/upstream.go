@@ -20,6 +20,7 @@ import (
 
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/engineproto"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -298,6 +299,14 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	}
 
 	enginePath := network.user.srv.Config().UpstreamEngine
+	proxyURL := record.Proxy
+	if proxyURL != "" {
+		if len(network.user.srv.Config().UpstreamUserIPs) > 0 {
+			logger.Info("connecting through a proxy, ignoring upstream-user-ip", "proxy", upstreamproxy.Host(proxyURL))
+		} else {
+			logger.Info("connecting through a proxy", "proxy", upstreamproxy.Host(proxyURL))
+		}
+	}
 	var engineReply *engineproto.Reply
 	var netConn net.Conn
 	switch u.Scheme {
@@ -334,7 +343,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 
 		if enginePath != "" {
 			logger.Info("connecting to TLS server through nubbe-engine", "addr", addr, "engine", enginePath)
-			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, tlsOpts)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, tlsOpts, proxyURL)
 			if err != nil {
 				return nil, err
 			}
@@ -342,7 +351,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		}
 
 		logger.Info("connecting to TLS server", "addr", addr)
-		netConn, err = dialTCP(ctx, network.user, addr)
+		netConn, err = dialUpstream(ctx, network.user, addr, proxyURL)
 		if err != nil {
 			return nil, err
 		}
@@ -359,7 +368,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 
 		if enginePath != "" {
 			logger.Warn("connecting to upstream over plain-text through nubbe-engine, traffic is unencrypted", "addr", addr, "policy", policy, "engine", enginePath)
-			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, nil)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, nil, proxyURL)
 			if err != nil {
 				return nil, err
 			}
@@ -367,11 +376,14 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		}
 
 		logger.Warn("connecting to upstream over plain-text, traffic is unencrypted", "addr", addr, "policy", policy)
-		netConn, err = dialTCP(ctx, network.user, addr)
+		netConn, err = dialUpstream(ctx, network.user, addr, proxyURL)
 		if err != nil {
 			return nil, err
 		}
 	case "irc+unix", "unix":
+		if proxyURL != "" {
+			return nil, fmt.Errorf("a proxy cannot be used with a Unix socket address")
+		}
 		var dialer net.Dialer
 		logger.Info("connecting to Unix socket", "path", u.Path)
 		netConn, err = dialer.DialContext(ctx, "unix", u.Path)
@@ -489,9 +501,9 @@ func (uc *upstreamConn) livenessError(err error) error {
 
 // dialEngine asks nubbe-engine to connect to addr, or to resume the
 // network's detached session.
-func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpts *engineproto.TLSOptions) (net.Conn, *engineproto.Reply, error) {
-	opts := &engineproto.DialOptions{Addr: addr, TLS: tlsOpts}
-	if len(network.user.srv.Config().UpstreamUserIPs) > 0 {
+func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpts *engineproto.TLSOptions, proxyURL string) (net.Conn, *engineproto.Reply, error) {
+	opts := &engineproto.DialOptions{Addr: addr, TLS: tlsOpts, Proxy: proxyURL}
+	if proxyURL == "" && len(network.user.srv.Config().UpstreamUserIPs) > 0 {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, nil, err
@@ -581,6 +593,16 @@ func engineError(path string, err error) error {
 		}
 	}
 	return fmt.Errorf("nubbe-engine at %v: %v", path, err)
+}
+
+// dialUpstream connects to addr, through the SOCKS5 proxy at proxyURL if
+// set. The proxy resolves addr's host name, and upstream-user-ip does not
+// apply.
+func dialUpstream(ctx context.Context, user *user, addr, proxyURL string) (net.Conn, error) {
+	if proxyURL != "" {
+		return upstreamproxy.Dial(ctx, proxyURL, nil, addr)
+	}
+	return dialTCP(ctx, user, addr)
 }
 
 func dialTCP(ctx context.Context, user *user, addr string) (net.Conn, error) {

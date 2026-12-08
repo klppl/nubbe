@@ -625,6 +625,19 @@ character.
 		server administrator may forbid it with the _upstream-insecure_
 		directive.
 
+	*-proxy* <url>
+		Connect through a SOCKS5 proxy, given as
+		_socks5://[user:pass@]host:port_ (_socks5h://_ is accepted as an
+		alias; the port defaults to 1080). The proxy resolves the server's
+		host name, so DNS lookups for the IRC server go through the proxy
+		too and Tor _.onion_ addresses work. An empty string connects
+		directly. Not allowed with _irc+unix://_ addresses; _upstream-user-ip_
+		does not apply. With _upstream-engine_, *nubbe-engine*(1) dials the
+		proxy.
+
+		Commands and the admin interfaces show the proxy password as
+		_xxxxx_. Sending that redacted value back keeps the stored password.
+
 	*-nick* <nickname>
 		Connect with the specified nickname. By default, the account's username
 		is used.
@@ -680,6 +693,7 @@ character.
 	Show a list of saved networks and their current status. Networks not using
 	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
 	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
+	Networks with a proxy are tagged "via proxy <host:port>".
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.

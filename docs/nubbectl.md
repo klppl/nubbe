@@ -48,7 +48,8 @@ its line ending. Run `nubbectl api help` for every command.
 
 In Docker, prefix commands with `docker exec -it nubbe`.
 
-Network output shows whether an upstream password or connect commands are set.
+Network output shows whether an upstream password or connect commands are set,
+and the SOCKS5 proxy (`-proxy`) with its password shown as `xxxxx`.
 On update, omit `-pass` and `-connect-command` to keep their saved values.
 Repeat `-connect-command` for each command in the replacement list. Pass an
 empty string to either flag to clear the corresponding value.
@@ -67,3 +68,7 @@ Network responses use the boolean fields `has_pass` and
 `connect_commands`. Network creation and update still accept
 `pass` and `connect_commands`. Send an empty string or empty array,
 respectively, to clear them.
+
+`proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
+a direct connection). Responses redact its password as `xxxxx`; sending the
+redacted value back in an update keeps the stored password.

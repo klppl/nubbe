@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/plugin"
 )
 
@@ -612,6 +613,9 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
 	}
 	if p.TLSInsecureSkipVerify != nil {
 		n.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
+	}
+	if p.Proxy != nil && *p.Proxy != n.Proxy {
+		n.Proxy = upstreamproxy.Redact(strings.TrimSpace(*p.Proxy))
 	}
 	if p.AutoAway != nil {
 		n.AutoAway = *p.AutoAway

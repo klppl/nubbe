@@ -151,6 +151,7 @@ func TestRoundTrip(t *testing.T) {
 		ConnectCommands:       slicePtr([]string{"MODE al_irc +i", "JOIN #test"}),
 		CertFP:                strPtr("AABBCC"),
 		TLSInsecureSkipVerify: boolPtr(false),
+		Proxy:                 strPtr("socks5://tor:torpass@127.0.0.1:9050"),
 		AutoAway:              boolPtr(true),
 		Enabled:               boolPtr(true),
 	})
@@ -168,7 +169,8 @@ func TestRoundTrip(t *testing.T) {
 	body := raw.Body.String()
 	if raw.Code != http.StatusOK || strings.Contains(body, `"pass":`) || strings.Contains(body, `"connect_commands":`) ||
 		strings.Contains(body, "netpass") || strings.Contains(body, "JOIN #test") ||
-		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) {
+		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) ||
+		strings.Contains(body, "torpass") || !strings.Contains(body, `"proxy":"socks5://tor:xxxxx@127.0.0.1:9050"`) {
 		t.Fatal("network JSON must report credential presence without returning their values")
 	}
 
