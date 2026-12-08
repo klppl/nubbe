@@ -37,3 +37,8 @@ race condition or inconsistent state) and to rate-limit each user.
 The user dispatcher goroutine receives from the `user.events` channel. Upstream
 and downstream message handlers are called from this goroutine, thus they can
 safely access both upstream and downstream state.
+
+Reader goroutines parse with `xirc.Reader` and `xirc.ParseMessage`, never with
+`irc.NewConn` or `irc.ParseMessage` directly: irc.v4 panics on a line made only
+of tags, and its reader has no line length limit. Client lines are capped at
+`xirc.MaxClientLineLength`, server lines at `xirc.MaxServerLineLength`.

@@ -76,8 +76,11 @@ func (nc netIRCConn) GetPeerCertificate() *x509.Certificate {
 	return certs[0]
 }
 
+// newNetIRCConn wraps a client connection. Lines are bounded to the IRCv3
+// client limit, so an unauthenticated peer cannot make nubbed buffer an
+// unbounded line.
 func newNetIRCConn(c net.Conn) ircConn {
-	return newBoundedNetIRCConn(c, c, xirc.MaxServerLineLength)
+	return newBoundedNetIRCConn(c, c, xirc.MaxClientLineLength)
 }
 
 func newBoundedNetIRCConn(c net.Conn, rw io.ReadWriter, maxLine int) ircConn {
