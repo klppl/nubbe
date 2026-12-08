@@ -61,7 +61,11 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    IRC lines before live traffic resumes. If the buffer exceeds
    `-buffer-lines` or `-buffer-bytes`, buffered lines are dropped,
    `State.Gap` is set, `State.Buffered` is `0`, and `Reply.State` reflects
-   the current IRC state instead.
+   the current IRC state instead. `State.Away` is the last `305`/`306` the
+   server sent (absent from older engines). `nubbed` restores its away state
+   from it (or sends `AWAY` once if absent), requests the capabilities it
+   wants that are not enabled yet (except `sasl`), and sends `MONITOR C`
+   before monitoring its current targets again.
 5. **Teardown.** `OpClose` sends `QUIT` and removes the session. An EOF
    from the IRC server closes the attached stream (so `nubbed` reconnects
    normally) or drops a detached session. Detached sessions older than

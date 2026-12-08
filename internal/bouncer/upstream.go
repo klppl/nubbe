@@ -114,10 +114,10 @@ func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
 	}
 
 	uc.detachTimer = time.AfterFunc(dur, func() {
-		uc.conn.network.user.events <- eventChannelDetach{
+		uc.conn.network.user.sendEvent(eventChannelDetach{
 			uc:   uc.conn,
 			name: uc.Name,
-		}
+		})
 	})
 }
 
@@ -257,6 +257,9 @@ type upstreamConn struct {
 	// resumeBuffered counts the buffered lines still to be handled after a
 	// resume, see finishResume.
 	resumeBuffered int
+	// awayUnknown is set when a resumed session did not report its away
+	// state: the next updateAway sends AWAY even if away is unchanged.
+	awayUnknown bool
 	// awayGraceUntil delays auto-away after a resume, see startAwayGrace.
 	awayGraceUntil time.Time
 }
@@ -442,6 +445,10 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 	if err := network.waitEngineSessionClosed(ctx); err != nil {
 		return nil, nil, err
 	}
+
+	// Remember the engine before dialing: even a failed or cancelled
+	// connect may leave a session there for stop to close.
+	network.enginePath.Store(&path)
 
 	client := &engineproto.Client{Path: path}
 	session := engineproto.SessionID(network.user.ID, network.ID)
@@ -951,7 +958,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				return newNeedMoreParamsError(msg.Command)
 			}
 			caps := subParams[len(subParams)-1]
-			more := len(subParams) >= 2 && msg.Params[len(subParams)-2] == "*"
+			more := len(subParams) >= 2 && subParams[len(subParams)-2] == "*"
 
 			uc.handleSupportedCaps(caps)
 
@@ -2186,8 +2193,18 @@ func (uc *upstreamConn) handleSupportedCaps(capsStr string) {
 }
 
 func (uc *upstreamConn) updateCaps(ctx context.Context) {
+	uc.requestCaps(ctx, false)
+}
+
+// requestCaps requests the capabilities nubbed wants. With skipSASL, sasl is
+// left out: acknowledging it starts authentication, which a resumed session
+// has already done (or chose not to).
+func (uc *upstreamConn) requestCaps(ctx context.Context, skipSASL bool) {
 	var requestCaps []string
 	for c := range permanentUpstreamCaps {
+		if skipSASL && c == "sasl" {
+			continue
+		}
 		if uc.caps.IsAvailable(c) && !uc.caps.IsEnabled(c) {
 			requestCaps = append(requestCaps, c)
 		}
@@ -2337,7 +2354,7 @@ func (uc *upstreamConn) runUntilRegistered(ctx context.Context) error {
 	return nil
 }
 
-func (uc *upstreamConn) readMessages(ch chan<- event) error {
+func (uc *upstreamConn) readMessages(u *user) error {
 	for {
 		msg, err := uc.ReadMessage()
 		if errors.Is(err, io.EOF) {
@@ -2346,7 +2363,9 @@ func (uc *upstreamConn) readMessages(ch chan<- event) error {
 			return fmt.Errorf("failed to read IRC command: %v", err)
 		}
 
-		ch <- eventUpstreamMessage{msg, uc}
+		if !u.sendEvent(eventUpstreamMessage{msg, uc}) {
+			break
+		}
 	}
 
 	return nil
@@ -2483,21 +2502,21 @@ func (uc *upstreamConn) updateAway(ctx context.Context) {
 	if uc.user.srv.isShuttingDown() {
 		return
 	}
-	// After a resume, give clients time to reconnect before marking the
-	// user away, so a nubbed restart isn't visible as away and back.
-	if !uc.away && time.Now().Before(uc.awayGraceUntil) {
-		return
-	}
-
 	away := true
 	uc.forEachDownstream(func(dc *downstreamConn) {
 		if dc.away == nil {
 			away = false
 		}
 	})
-	if away == uc.away {
+	// After a resume, give clients time to reconnect before marking the
+	// user away, so a nubbed restart isn't visible as away and back.
+	if away && !uc.away && time.Now().Before(uc.awayGraceUntil) {
 		return
 	}
+	if away == uc.away && !uc.awayUnknown {
+		return
+	}
+	uc.awayUnknown = false
 	if away {
 		reason := "Auto away"
 		if uc.caps.IsAvailable("draft/pre-away") {

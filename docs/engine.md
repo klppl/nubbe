@@ -71,7 +71,10 @@ Point `nubbed` at the shared socket in your `config` file:
 upstream-engine /run/nubbe-engine/engine.sock
 ```
 
-Restart `nubbe` once to pick up the directive. You can confirm the engine is
+Reload (`SIGHUP`, `docker kill -s HUP nubbe`) or restart `nubbe` to pick up
+the directive: networks use it from their next connection. Sessions already
+held by an engine stay there until their network is stopped, which closes them
+on the engine they were dialed through. You can confirm the engine is
 reachable and inspect held sessions on the **Server** page in the web admin
 or with `nubbectl api server info`.
 
@@ -116,7 +119,8 @@ connected IRC network.
   in admin status.
 - **Auto-away waits after a restart.** A resumed `nubbed` gives clients two
   minutes to reconnect before marking you away, so a restart doesn't show up
-  as away and back.
+  as away and back. If you were auto-away when `nubbed` restarted, the first
+  client to connect marks you back.
 - **Detach timeout.** If `nubbed` does not reconnect within `-max-detach`,
   the engine closes the session.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP

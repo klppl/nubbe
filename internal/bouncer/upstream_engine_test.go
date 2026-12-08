@@ -304,6 +304,7 @@ func resumeState(buffered int, gap bool) *engineproto.SessionState {
 		CapsEnabled:   []string{"message-tags", "away-notify"},
 		UserModes:     "+iw",
 		Channels:      []string{"#resumed"},
+		Away:          new(bool),
 		Gap:           gap,
 		Buffered:      buffered,
 		DetachedAt:    resumeBaseTime,
@@ -518,6 +519,103 @@ func TestEngine_resumeGap(t *testing.T) {
 	}
 }
 
+// resumeWithClient resumes a session in state st while a client is
+// connected, and returns the commands nubbed sends upstream until (and
+// including) the NAMES of the resumed channel.
+func resumeWithClient(t *testing.T, st *engineproto.SessionState) []*irc.Message {
+	t.Helper()
+	env := newEngineTestEnv(t, nil, nil)
+	t.Cleanup(env.srv.Shutdown)
+
+	req := env.engine.next(t, engineproto.OpConnect)
+	dc := createTestDownstream(t, env.srv)
+	t.Cleanup(func() { dc.Close() })
+	registerDownstreamConn(t, dc, env.network)
+	roundtrip(t, dc)
+
+	uc := req.reply(t, &engineproto.Reply{OK: true, Resumed: true, State: st})
+	return readAllUntil(t, uc, "NAMES", func(msg *irc.Message) bool { return msg.Command == "NAMES" })
+}
+
+func sentCommand(msgs []*irc.Message, cmd string, params ...string) bool {
+	for _, msg := range msgs {
+		if msg.Command == cmd && strings.Join(msg.Params, " ") == strings.Join(params, " ") {
+			return true
+		}
+	}
+	return false
+}
+
+// A session that was auto-away when nubbed restarted is marked back when a
+// client is connected (M1).
+func TestEngine_resumeRestoresAway(t *testing.T) {
+	st := resumeState(0, false)
+	away := true
+	st.Away = &away
+	if sent := resumeWithClient(t, st); !sentCommand(sent, "AWAY") {
+		t.Errorf("no AWAY sent to mark the user back, sent: %v", sent)
+	}
+}
+
+// An engine that does not report the away state gets AWAY either way.
+func TestEngine_resumeUnknownAway(t *testing.T) {
+	st := resumeState(0, false)
+	st.Away = nil
+	if sent := resumeWithClient(t, st); !sentCommand(sent, "AWAY") {
+		t.Errorf("no AWAY sent with an unknown away state, sent: %v", sent)
+	}
+}
+
+// A session that is not away is left alone.
+func TestEngine_resumeNotAway(t *testing.T) {
+	sent := resumeWithClient(t, resumeState(0, false))
+	for _, msg := range sent {
+		if msg.Command == "AWAY" {
+			t.Errorf("unexpected %v", msg)
+		}
+	}
+}
+
+// Capabilities this nubbed wants but the previous one did not request are
+// requested on resume (L2).
+func TestEngine_resumeRequestsCaps(t *testing.T) {
+	st := resumeState(0, false)
+	st.CapsAvailable["server-time"] = ""
+	if sent := resumeWithClient(t, st); !sentCommand(sent, "CAP", "REQ", "server-time") {
+		t.Errorf("server-time not requested on resume, sent: %v", sent)
+	}
+}
+
+// Monitored targets left by the previous nubbed are cleared before the
+// wanted ones are added again (L3).
+func TestEngine_resumeClearsMonitor(t *testing.T) {
+	st := resumeState(0, false)
+	nick := st.Nick
+	st.Registration = append(st.Registration, ":irc.test 005 "+nick+" MONITOR=100 :are supported")
+	sent := resumeWithClient(t, st)
+	clear, add := -1, -1
+	for i, msg := range sent {
+		if msg.Command != "MONITOR" {
+			continue
+		}
+		if msg.Params[0] == "C" && clear < 0 {
+			clear = i
+		}
+		if msg.Params[0] == "+" && add < 0 {
+			add = i
+		}
+	}
+	if clear < 0 {
+		t.Fatalf("MONITOR C not sent on resume, sent: %v", sent)
+	}
+	if add >= 0 && add < clear {
+		t.Errorf("MONITOR + sent before MONITOR C: %v", sent)
+	}
+	if add < 0 {
+		t.Errorf("wanted nick not monitored again, sent: %v", sent)
+	}
+}
+
 const resumeTestPluginName = "test-resume"
 
 // resumeTestPlugin records upstream-connected events and tries to hold joins.
@@ -630,6 +728,35 @@ func TestEngine_deleteClosesSession(t *testing.T) {
 	closeReq := env.engine.next(t, engineproto.OpClose)
 	if want := engineproto.SessionID(env.user.ID, env.network.ID); closeReq.Session != want || closeReq.Quit == "" {
 		t.Errorf("close request = %+v, want session %q with a QUIT message", closeReq.Request, want)
+	}
+	closeReq.reply(t, &engineproto.Reply{OK: true})
+}
+
+// Removing upstream-engine with SIGHUP must not orphan the sessions that
+// were dialed through it: stopping the network still closes its session.
+func TestEngine_deleteClosesSessionAfterEngineRemoved(t *testing.T) {
+	env := newEngineTestEnv(t, nil, nil)
+	defer env.srv.Shutdown()
+
+	req := env.engine.next(t, engineproto.OpConnect)
+	uc := req.reply(t, &engineproto.Reply{OK: true})
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	cfg := *env.srv.Config()
+	cfg.UpstreamEngine = ""
+	env.srv.SetConfig(&cfg)
+
+	u := env.srv.getUser(testUsername)
+	if _, err := callUser(context.Background(), u, func(ctx context.Context, u *user) (struct{}, error) {
+		return struct{}{}, u.deleteNetwork(ctx, env.network.ID)
+	}); err != nil {
+		t.Fatalf("deleteNetwork: %v", err)
+	}
+
+	closeReq := env.engine.next(t, engineproto.OpClose)
+	if want := engineproto.SessionID(env.user.ID, env.network.ID); closeReq.Session != want {
+		t.Errorf("close request = %+v, want session %q", closeReq.Request, want)
 	}
 	closeReq.reply(t, &engineproto.Reply{OK: true})
 }

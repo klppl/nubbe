@@ -133,14 +133,20 @@ func (p UpstreamInsecurePolicy) Allows(admin bool) bool {
 }
 
 type BasicServer struct {
-	Hostname                  string
-	Title                     string
-	MsgStore                  MsgStore
-	HTTPOrigins               []string
-	HTTPIngress               string
-	AcceptProxyIPs            IPSet
-	AcceptProxyUnix           bool
-	MaxUserNetworks           int
+	Hostname        string
+	Title           string
+	MsgStore        MsgStore
+	HTTPOrigins     []string
+	HTTPIngress     string
+	AcceptProxyIPs  IPSet
+	AcceptProxyUnix bool
+	MaxUserNetworks int
+	// MaxUnauthConnsPerIP limits the client connections from one IP (one
+	// /64 for IPv6) that have not authenticated yet. 0 means no limit.
+	MaxUnauthConnsPerIP int
+	// MaxConnRatePerIP limits the client connections one IP (one /64 for
+	// IPv6) may open per minute. 0 means no limit.
+	MaxConnRatePerIP          int
 	UpstreamUserIPs           []*net.IPNet
 	DisableInactiveUsersDelay time.Duration
 	MessageExpiry             time.Duration
@@ -167,6 +173,12 @@ type Server struct {
 	Plugins    []plugin.PluginConfig
 }
 
+// Defaults of the per-IP client connection limits.
+const (
+	DefaultMaxUnauthConnsPerIP = 10
+	DefaultMaxConnRatePerIP    = 30
+)
+
 func Defaults() *Server {
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -181,6 +193,10 @@ func Defaults() *Server {
 			HTTPIngress:      "https://" + hostname,
 			MaxUserNetworks:  -1,
 			UpstreamInsecure: UpstreamInsecureAllow,
+			// Generous for people behind one NAT, tight enough to stop
+			// one host from piling up unauthenticated connections.
+			MaxUnauthConnsPerIP: DefaultMaxUnauthConnsPerIP,
+			MaxConnRatePerIP:    DefaultMaxConnRatePerIP,
 		},
 		DB: DB{
 			Driver: database.DriverSQLite3,
@@ -223,6 +239,8 @@ func Load(filename string) (*Server, error) {
 		AcceptProxyIP       []string `scfg:"accept-proxy-ip"`
 		AcceptProxyUnix     string   `scfg:"accept-proxy-unix"`
 		MaxUserNetworks     int      `scfg:"max-user-networks"`
+		MaxUnauthConnsPerIP string   `scfg:"max-unauth-conns-per-ip"`
+		MaxConnRatePerIP    string   `scfg:"max-conn-rate-per-ip"`
 		UpstreamUserIP      []string `scfg:"upstream-user-ip"`
 		DisableInactiveUser string   `scfg:"disable-inactive-user"`
 		MessageExpiry       string   `scfg:"message-expiry"`
@@ -377,6 +395,23 @@ func Load(filename string) (*Server, error) {
 		srv.AcceptProxyUnix = b
 	}
 	srv.MaxUserNetworks = raw.MaxUserNetworks
+	for _, d := range []struct {
+		name  string
+		value string
+		dst   *int
+	}{
+		{"max-unauth-conns-per-ip", raw.MaxUnauthConnsPerIP, &srv.MaxUnauthConnsPerIP},
+		{"max-conn-rate-per-ip", raw.MaxConnRatePerIP, &srv.MaxConnRatePerIP},
+	} {
+		if d.value == "" {
+			continue
+		}
+		n, err := strconv.Atoi(d.value)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("directive %v: want a number, 0 or more, got %q", d.name, d.value)
+		}
+		*d.dst = n
+	}
 	var hasIPv4, hasIPv6 bool
 	for _, s := range raw.UpstreamUserIP {
 		_, n, err := net.ParseCIDR(s)

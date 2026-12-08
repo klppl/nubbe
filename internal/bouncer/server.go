@@ -140,7 +140,12 @@ type Server struct {
 	listenAddrs   []string
 	tlsConfigured bool
 	users         map[string]*user
-	shutdown      bool
+	// shutdown is set (under lock) by Shutdown. It is atomic so that user
+	// goroutines can read it without taking lock.
+	shutdown atomic.Bool
+	// crashedUsers holds the names of users whose goroutine panicked. They
+	// are loaded again on their next login.
+	crashedUsers map[string]struct{}
 
 	sessionMu         sync.Mutex
 	sessionGeneration uint64
@@ -168,6 +173,7 @@ type Server struct {
 	fileConfig        *Config
 	settingsOverrides map[string]string
 	pluginData        *pluginDataCache
+	connLimiter       *connLimiter
 	// pluginCtx is cancelled on shutdown, see plugin.Initializer.
 	pluginCtx    context.Context
 	pluginCancel context.CancelFunc
@@ -191,12 +197,15 @@ func NewServer(db database.Database) *Server {
 		startedAt: time.Now(),
 	}
 	srv.pluginData = newPluginDataCache(db)
+	srv.connLimiter = newConnLimiter()
 	srv.pluginCtx, srv.pluginCancel = context.WithCancel(context.Background())
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{
-			Hostname:         "localhost",
-			MaxUserNetworks:  -1,
-			UpstreamInsecure: config.UpstreamInsecureAllow,
+			Hostname:            "localhost",
+			MaxUserNetworks:     -1,
+			UpstreamInsecure:    config.UpstreamInsecureAllow,
+			MaxUnauthConnsPerIP: config.DefaultMaxUnauthConnsPerIP,
+			MaxConnRatePerIP:    config.DefaultMaxConnRatePerIP,
 		},
 		Auth: auth.NewInternal(),
 	})
@@ -402,9 +411,7 @@ func (s *Server) sendWebPush(ctx context.Context, sub *webpush.Subscription, vap
 
 // isShuttingDown reports whether Shutdown has been called.
 func (s *Server) isShuttingDown() bool {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	return s.shutdown
+	return s.shutdown.Load()
 }
 
 func (s *Server) Shutdown() {
@@ -416,17 +423,24 @@ func (s *Server) Shutdown() {
 	s.pluginMu.Unlock()
 
 	s.lock.Lock()
-	s.shutdown = true
+	s.shutdown.Store(true)
 	for ln := range s.listeners {
 		if err := ln.Close(); err != nil {
 			s.Logger.Error("failed to stop listener", "err", err)
 		}
 	}
+	users := make([]*user, 0, len(s.users))
 	for _, u := range s.users {
-		// Leave nubbe-engine sessions running for the next nubbed process
-		u.events <- eventStop{detach: true}
+		users = append(users, u)
 	}
 	s.lock.Unlock()
+
+	// Send outside the lock: a user goroutine may need it to drain its
+	// queue (e.g. getUser from a plugin host call).
+	for _, u := range users {
+		// Leave nubbe-engine sessions running for the next nubbed process
+		u.sendEvent(eventStop{detach: true})
+	}
 
 	s.Logger.Info("waiting for users to finish")
 	s.stopWG.Wait()
@@ -452,12 +466,19 @@ func (s *Server) createUser(ctx context.Context, user *database.User) (*user, er
 	return s.addUserLocked(user), nil
 }
 
+// forEachUser calls f for each loaded user. f runs without s.lock held, so
+// it may block on a user goroutine (which may itself need s.lock).
 func (s *Server) forEachUser(f func(*user)) {
 	s.lock.Lock()
+	users := make([]*user, 0, len(s.users))
 	for _, u := range s.users {
-		f(u)
+		users = append(users, u)
 	}
 	s.lock.Unlock()
+
+	for _, u := range users {
+		f(u)
+	}
 }
 
 func (s *Server) getUser(name string) *user {
@@ -476,13 +497,28 @@ func (s *Server) addUserLocked(user *database.User) *user {
 
 	go func() {
 		defer func() {
+			crashed := false
 			if err := recover(); err != nil {
 				s.Logger.Error("panic serving user", "user", user.Username, "err", err, "stack", string(debug.Stack()))
 				s.metrics.workerPanicsTotal.Inc()
+				// Nobody handles this user's events any more: drop its
+				// clients and upstream connections instead of leaking
+				// them. nubbe-engine sessions stay detached, so the
+				// reloaded user resumes them.
+				u.abort()
+				crashed = true
 			}
 
 			s.lock.Lock()
-			delete(s.users, u.Username)
+			if s.users[u.Username] == u {
+				delete(s.users, u.Username)
+			}
+			if crashed {
+				if s.crashedUsers == nil {
+					s.crashedUsers = make(map[string]struct{})
+				}
+				s.crashedUsers[u.Username] = struct{}{}
+			}
 			s.lock.Unlock()
 
 			s.stopWG.Done()
@@ -503,9 +539,7 @@ func (s *Server) serveConn(ic ircConn) {
 		}
 	}()
 
-	s.lock.Lock()
-	shutdown := s.shutdown
-	s.lock.Unlock()
+	shutdown := s.shutdown.Load()
 
 	s.metrics.downstreams.Add(1)
 	defer s.metrics.downstreams.Add(-1)
@@ -522,6 +556,19 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
+	cfg := s.Config()
+	releaseConnLimit, ok := s.connLimiter.acquire(ic.RemoteAddr(), cfg.MaxUnauthConnsPerIP, cfg.MaxConnRatePerIP)
+	if !ok {
+		dc.logger.Debug("connection refused: too many connections from this address")
+		dc.SendMessage(context.TODO(), &irc.Message{
+			Command: "ERROR",
+			Params:  []string{"Too many connections from your address, try again later"},
+		})
+		return
+	}
+	// Released early once registered, see below
+	defer releaseConnLimit()
+
 	if !s.dispatchConnectionAttempt(context.TODO(), ic.RemoteAddr()) {
 		dc.logger.Info("connection refused by plugin")
 		dc.SendMessage(context.TODO(), &irc.Message{
@@ -531,7 +578,9 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
-	if err := dc.runUntilRegistered(); err != nil {
+	err := dc.runUntilRegistered()
+	releaseConnLimit()
+	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			dc.logger.Info("connection error", "err", err)
 		}
@@ -548,11 +597,17 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
-	user.events <- eventDownstreamConnected{dc}
-	if err := dc.readMessages(user.events); err != nil {
+	if !user.sendEvent(eventDownstreamConnected{dc}) {
+		dc.SendMessage(context.TODO(), &irc.Message{
+			Command: "ERROR",
+			Params:  []string{"Internal server error"},
+		})
+		return
+	}
+	if err := dc.readMessages(user); err != nil {
 		dc.logger.Info("connection error", "err", err)
 	}
-	user.events <- eventDownstreamDisconnected{dc}
+	user.sendEvent(eventDownstreamDisconnected{dc})
 }
 
 func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, error) {
@@ -561,7 +616,10 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 		return user, nil
 	}
 
-	if _, err := s.db.GetUser(ctx, username); err == nil {
+	if record, err := s.db.GetUser(ctx, username); err == nil {
+		if u := s.reloadCrashedUser(record); u != nil {
+			return u, nil
+		}
 		return nil, fmt.Errorf("user %q exists in the DB but hasn't been loaded by the bouncer -- a restart may help", username)
 	}
 
@@ -578,6 +636,24 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 	return user, nil
 }
 
+// reloadCrashedUser starts the user goroutine again for a user whose
+// previous goroutine panicked. It returns nil if the user did not crash or
+// the server is shutting down.
+func (s *Server) reloadCrashedUser(record *database.User) *user {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	if u := s.users[record.Username]; u != nil {
+		return u
+	}
+	if _, ok := s.crashedUsers[record.Username]; !ok || s.shutdown.Load() {
+		return nil
+	}
+	delete(s.crashedUsers, record.Username)
+	s.Logger.Info("reloading user after a crash", "user", record.Username)
+	return s.addUserLocked(record)
+}
+
 func (s *Server) serveConnAdmin(ic ircConn) {
 	defer func() {
 		if err := recover(); err != nil {
@@ -585,9 +661,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 		}
 	}()
 
-	s.lock.Lock()
-	shutdown := s.shutdown
-	s.lock.Unlock()
+	shutdown := s.shutdown.Load()
 
 	ctx := context.TODO()
 	remoteAddr := ic.RemoteAddr().String()

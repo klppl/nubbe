@@ -497,7 +497,7 @@ func (dc *downstreamConn) ReadMessage() (*irc.Message, error) {
 	return msg, nil
 }
 
-func (dc *downstreamConn) readMessages(ch chan<- event) error {
+func (dc *downstreamConn) readMessages(u *user) error {
 	for {
 		msg, err := dc.ReadMessage()
 		if errors.Is(err, io.EOF) {
@@ -506,7 +506,9 @@ func (dc *downstreamConn) readMessages(ch chan<- event) error {
 			return fmt.Errorf("failed to read IRC command: %v", err)
 		}
 
-		ch <- eventDownstreamMessage{msg, dc}
+		if !u.sendEvent(eventDownstreamMessage{msg, dc}) {
+			break
+		}
 	}
 
 	return nil
@@ -2695,7 +2697,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 					Params:  params,
 				}
 				dc.srv.forEachUser(func(u *user) {
-					u.events <- eventBroadcast{broadcastMsg}
+					u.sendEvent(eventBroadcast{broadcastMsg})
 				})
 				continue
 			}
