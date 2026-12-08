@@ -10,6 +10,10 @@ Add the `file-upload` directive to your configuration file:
 
     file-upload fs ./uploads
 
+The filesystem driver stores files in one directory per account. Account
+names must be single directory names, and storage remains confined to the
+configured directory even if it contains symlinks.
+
 Ensure an HTTP listener is set up. For instance, when using an HTTP reverse
 proxy:
 

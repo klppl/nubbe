@@ -255,7 +255,9 @@ The following directives are supported:
 
 	Supported drivers:
 
-	- _fs_ stores uploaded files on disk. _source_ is required.
+	- _fs_ stores uploaded files under _source_, in a directory per account.
+	  Account names must be single directory names. Reads and writes are
+	  confined to _source_.
 	- _http_ stores uploaded files through an external HTTP service. _source_ is
 	  required and must be an HTTP URL. When receiving a file, nubbed will send an
 	  HTTP POST request to that URL, sending the file as is in the HTTP request

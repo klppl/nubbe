@@ -20,7 +20,12 @@ type fileuploadFS struct {
 var _ Uploader = (*fileuploadFS)(nil)
 
 func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error) {
-	f, err := os.Open(filepath.Join(fs.dir, filepath.FromSlash(filename)))
+	root, err := os.OpenRoot(fs.dir)
+	var f *os.File
+	if err == nil {
+		defer root.Close()
+		f, err = root.Open(filepath.FromSlash(filename))
+	}
 	if err != nil {
 		return "", time.Time{}, nil, &httpError{
 			Code: http.StatusNotFound,
@@ -55,12 +60,33 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		}
 	}
 
-	dir := filepath.Join(fs.dir, username)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if !filepath.IsLocal(username) || username == "." || strings.ContainsAny(username, "/\\\x00") {
+		return "", &httpError{
+			Code: http.StatusForbidden,
+			Body: strings.NewReader("invalid upload account name"),
+		}
+	}
+	if origBasename != "" && filepath.Base(origBasename) != origBasename {
+		return "", &httpError{
+			Code: http.StatusBadRequest,
+			Body: strings.NewReader("invalid upload filename"),
+		}
+	}
+
+	if err := os.MkdirAll(fs.dir, 0700); err != nil {
+		return "", fmt.Errorf("failed to create upload directory: %w", err)
+	}
+	root, err := os.OpenRoot(fs.dir)
+	if err != nil {
+		return "", fmt.Errorf("failed to open upload directory: %w", err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll(username, 0700); err != nil {
 		return "", fmt.Errorf("failed to create user upload directory: %w", err)
 	}
 
 	var f *os.File
+	var filename string
 	for i := 0; i < 100; i++ {
 		tokenLen := 8
 		if origBasename != "" && i == 0 {
@@ -77,7 +103,8 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		}
 		basename += suffix
 
-		f, err = os.OpenFile(filepath.Join(dir, basename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		filename = username + string(filepath.Separator) + basename
+		f, err = root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			break
 		} else if !os.IsExist(err) {
@@ -90,13 +117,13 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 	defer f.Close()
 
 	if _, err := io.Copy(f, r); err != nil {
-		os.Remove(f.Name())
+		root.Remove(filename)
 		return "", fmt.Errorf("failed to write file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
+		root.Remove(filename)
 		return "", fmt.Errorf("failed to close file: %w", err)
 	}
 
-	return url.PathEscape(username) + "/" + url.PathEscape(filepath.Base(f.Name())), nil
+	return url.PathEscape(username) + "/" + url.PathEscape(filepath.Base(filename)), nil
 }
