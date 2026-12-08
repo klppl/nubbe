@@ -628,7 +628,7 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 	}
 
 	if record, err := s.db.GetUser(ctx, username); err == nil {
-		if u := s.reloadCrashedUser(record); u != nil {
+		if u := s.reloadCrashedUser(ctx, record); u != nil {
 			return u, nil
 		}
 		return nil, fmt.Errorf("user %q exists in the DB but hasn't been loaded by the bouncer -- a restart may help", username)
@@ -650,7 +650,17 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 // reloadCrashedUser starts the user goroutine again for a user whose
 // previous goroutine panicked. It returns nil if the user did not crash or
 // the server is shutting down.
-func (s *Server) reloadCrashedUser(record *database.User) *user {
+func (s *Server) reloadCrashedUser(ctx context.Context, record *database.User) *user {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if _, deleting := s.deletingUsers[record.ID]; deleting {
+		return nil
+	}
+	current, err := s.db.GetUser(ctx, record.Username)
+	if err != nil || current.ID != record.ID || !current.CreatedAt.Equal(record.CreatedAt) {
+		return nil
+	}
+	record = current
 	s.lock.Lock()
 	defer s.lock.Unlock()
 

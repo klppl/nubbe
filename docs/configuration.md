@@ -76,6 +76,14 @@ address unless the scheme ends in `+insecure`.
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
 
+Use a dedicated, case-sensitive directory for `message-store fs`. User and
+network directory names can collide on case-insensitive volumes. On disk,
+use names that remain distinct after filesystem normalization and after
+Nubbe replaces slashes with hyphens. Retention matches regular files in the `user/network/target/YYYY-MM-DD.log` layout.
+Deleting a user through Nubbe moves the account's history into a private
+`.nubbe-deleted@*` directory under the history root. These archives are kept
+outside automatic retention and can be removed by the operator.
+
 The per-IP limits count an IPv6 client by its /64. They apply to IRC and
 WebSocket clients, not to Unix sockets. Behind a reverse proxy, set
 `accept-proxy-ip` so that clients are told apart: otherwise they all share the

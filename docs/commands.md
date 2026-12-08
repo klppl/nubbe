@@ -52,7 +52,7 @@ See [Plugins](plugins/) for what each plugin offers.
 |---|---|
 | `network status` | List your networks and their connection state |
 | `network create -addr <host> [-name <name>]` | Add a network |
-| `network update [name] -nick <nick> …` | Change a network |
+| `network update [name] -nick <nick> …` | Change a network. With filesystem history, renaming fails if the destination already has history. |
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
 | `sasl set-plain <account> <password>` | Log in with SASL on connect |

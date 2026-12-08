@@ -26,6 +26,7 @@ var ErrCleanup = errors.New("msgstore cleanup error")
 const (
 	fsMessageStoreMaxFiles = 20
 	fsMessageStoreMaxTries = 100
+	fsQuarantinePrefix     = ".nubbe-deleted@"
 )
 
 func EscapeFilename(unsafe string) (safe string) {
@@ -551,11 +552,56 @@ func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network,
 func (ms *fsMessageStore) RenameNetwork(oldNet, newNet *database.Network) error {
 	oldDir := filepath.Join(ms.root, EscapeFilename(oldNet.GetName()))
 	newDir := filepath.Join(ms.root, EscapeFilename(newNet.GetName()))
-	// Avoid loosing data by overwriting an existing directory
-	if _, err := os.Stat(newDir); err == nil {
+	if oldDir == newDir {
+		return nil
+	}
+	// A destination without a current network may still contain old history.
+	if _, err := os.Lstat(newDir); err == nil {
 		return fmt.Errorf("destination %q already exists", newDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Lstat(oldDir); errors.Is(err, os.ErrNotExist) {
+		return nil // No history to move.
+	} else if err != nil {
+		return err
+	}
+	for entity, f := range ms.files {
+		if strings.HasPrefix(f.Name(), oldDir+string(filepath.Separator)) {
+			f.Close()
+			delete(ms.files, entity)
+		}
 	}
 	return os.Rename(oldDir, newDir)
+}
+
+// QuarantineUserHistory moves a deleted users logs out of the active layout.
+// The returned function restores the directory if database deletion fails.
+func QuarantineUserHistory(root, username string) (restore func() error, err error) {
+	if username == "" {
+		return nil, fmt.Errorf("missing history account name")
+	}
+	source := filepath.Join(root, EscapeFilename(username))
+	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		return func() error { return nil }, nil
+	} else if err != nil {
+		return nil, err
+	}
+	archive, err := os.MkdirTemp(root, fsQuarantinePrefix)
+	if err != nil {
+		return nil, err
+	}
+	history := filepath.Join(archive, "history")
+	if err := os.Rename(source, history); err != nil {
+		os.Remove(archive)
+		return nil, err
+	}
+	return func() error {
+		if err := os.Rename(history, source); err != nil {
+			return err
+		}
+		return os.Remove(archive)
+	}, nil
 }
 
 func truncateDay(t time.Time) time.Time {
@@ -584,31 +630,29 @@ func DeleteMessagesBefore(root string, before time.Time) error {
 			return err
 		}
 
-		// Skip directories
-		if d.IsDir() {
+		if d.IsDir() && filepath.Dir(path) == filepath.Clean(root) && strings.HasPrefix(d.Name(), fsQuarantinePrefix) {
+			return filepath.SkipDir
+		}
+		if !d.Type().IsRegular() {
 			return nil
 		}
-
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) != 4 {
+			return nil
+		}
 		name := d.Name()
-
-		// Skip non-log files
-		if !strings.HasSuffix(name, ".log") {
+		const layout = "2006-01-02.log"
+		if len(name) != len(layout) || name[:10] >= cutoff {
+			return nil
+		}
+		if _, err := time.Parse(layout, name); err != nil {
 			return nil
 		}
 
-		// Extract date from filename
-		if len(name) < 10 {
-			return nil
-		}
-		fileDate := name[:10]
-
-		// Skip if file date is on or after cutoff
-		// ISO 8601 can be compared lexicographically
-		if cutoff <= fileDate {
-			return nil
-		}
-
-		// Otherwise delete the file
 		return os.Remove(path)
 	})
 	if err != nil {
@@ -650,7 +694,7 @@ func cleanupEmptyDirsRecursively(dir string, keep bool) (bool, error) {
 		}
 
 		for _, entry := range entries {
-			if !entry.IsDir() {
+			if !entry.IsDir() || (keep && strings.HasPrefix(entry.Name(), fsQuarantinePrefix)) {
 				empty = false
 				continue
 			}

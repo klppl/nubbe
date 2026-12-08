@@ -178,3 +178,33 @@ func TestDeleteMessagesBeforeReportsCleanupErrors(t *testing.T) {
 		t.Error("expected empty directory to remain when cleanup fails")
 	}
 }
+
+func TestDeleteMessagesBeforeKeepsUnmanagedLogs(t *testing.T) {
+	root := t.TempDir()
+	names := []string{
+		"2020-01-01.log",
+		"unrelated/2020-01-01.log",
+		"user/net/channel/sub/2020-01-01.log",
+		"user/net/channel/2020-01-01.backup.log",
+		"user/net/channel/2020-02-31.log",
+		".nubbe-deleted@random/history/net/channel/2020-01-01.log",
+	}
+	for _, name := range names {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("history"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutoff := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := DeleteMessagesBefore(root, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Error(err)
+		}
+	}
+}

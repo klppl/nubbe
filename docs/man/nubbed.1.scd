@@ -217,7 +217,11 @@ The following directives are supported:
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
-	  are discarded.
+	  are discarded. Use a dedicated, case-sensitive directory. Retention
+	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
+	  User deletion quarantines history outside automatic retention in a
+	  private directory whose name starts with _.nubbe-deleted@_. A network
+	  rename fails if the destination already contains history.
 	- _memory_ stores messages in memory. For each channel/user, only the
 	  latest 4K messages are kept in memory, older messages are discarded. This
 	  driver is very basic and doesn't support features such as the

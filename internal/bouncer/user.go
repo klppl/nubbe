@@ -1310,7 +1310,19 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 		return nil, err
 	}
 
+	renaming := network.GetName() != record.GetName()
+	renameStore, moveHistory := u.msgStore.(msgstore.RenameNetworkStore)
+	if renaming && moveHistory {
+		if err := renameStore.RenameNetwork(&network.Network, record); err != nil {
+			return nil, fmt.Errorf("failed to move network history: %w", err)
+		}
+	}
 	if err := u.srv.db.StoreNetwork(ctx, u.ID, record); err != nil {
+		if renaming && moveHistory {
+			if restoreErr := renameStore.RenameNetwork(record, &network.Network); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("failed to restore network history: %w", restoreErr))
+			}
+		}
 		return nil, err
 	}
 
@@ -1359,15 +1371,6 @@ func (u *user) replaceNetwork(ctx context.Context, network *network, record *dat
 		updatedNetwork.lastError = network.lastError
 	}
 	updatedNetwork.updateCasemapping(network.casemap)
-
-	// The filesystem message store needs to be notified whenever the network
-	// is renamed
-	renameNetMsgStore, ok := u.msgStore.(msgstore.RenameNetworkStore)
-	if ok && updatedNetwork.GetName() != network.GetName() {
-		if err := renameNetMsgStore.RenameNetwork(&network.Network, &updatedNetwork.Network); err != nil {
-			network.logger.Error("failed to update message store network name", "new_name", updatedNetwork.GetName(), "err", err)
-		}
-	}
 
 	// This will re-connect to the upstream server
 	u.addNetwork(updatedNetwork)
