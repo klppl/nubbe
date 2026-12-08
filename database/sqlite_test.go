@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,7 @@ func TestSqliteMigrations(t *testing.T) {
 	// The migrated schema must support the latest columns.
 	testServerOptionsRoundTrip(t, db)
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
+	testNetworkProxyRoundTrip(t, db)
 }
 
 func TestSqliteMessageIDsAfterRetention(t *testing.T) {
@@ -97,8 +99,18 @@ func TestSqliteMessageIDsAfterRetention(t *testing.T) {
 			if mode == "new" {
 				upgrade()
 			} else {
+				// The schema just before the message ID migration: the
+				// latest one, without what later migrations added.
 				exec(strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1))
-				exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1))
+				version := slices.Index(sqliteMigrations, sqliteMessageIDMigration)
+				for _, m := range sqliteMigrations[version+1:] {
+					table, column, ok := parseAddColumn(m)
+					if !ok {
+						t.Fatalf("cannot undo migration %q", m)
+					}
+					exec(fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column))
+				}
+				exec(fmt.Sprintf("PRAGMA user_version = %d", version))
 			}
 
 			now := time.Now().UTC()
@@ -155,6 +167,16 @@ func TestSqliteNetworkTLSInsecureSkipVerify(t *testing.T) {
 	defer db.Close()
 
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
+}
+
+func TestSqliteNetworkProxy(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	testNetworkProxyRoundTrip(t, db)
 }
 
 func TestSqliteUserCreatedAt(t *testing.T) {
@@ -214,4 +236,14 @@ func TestSqliteListMessagesTagOnly(t *testing.T) {
 	if err == nil {
 		t.Fatal("ListMessages() of a tag-only line: want an error")
 	}
+}
+
+// parseAddColumn parses an "ALTER TABLE <table> ADD COLUMN <column> ..."
+// migration.
+func parseAddColumn(migration string) (table, column string, ok bool) {
+	f := strings.Fields(migration)
+	if len(f) < 6 || !strings.EqualFold(f[0]+" "+f[1], "ALTER TABLE") || !strings.EqualFold(f[3]+" "+f[4], "ADD COLUMN") {
+		return "", "", false
+	}
+	return f[2], f[5], true
 }

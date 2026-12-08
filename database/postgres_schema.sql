@@ -32,6 +32,7 @@ CREATE TABLE "Network" (
 	auto_away BOOLEAN NOT NULL DEFAULT TRUE,
 	enabled BOOLEAN NOT NULL DEFAULT TRUE,
 	tls_insecure_skip_verify BOOLEAN NOT NULL DEFAULT FALSE,
+	proxy TEXT,
 	UNIQUE("user", addr, nick),
 	UNIQUE("user", name)
 );

@@ -141,4 +141,5 @@ CREATE TABLE server_setting (
 	value TEXT NOT NULL
 );
 	`,
+	`ALTER TABLE "Network" ADD COLUMN proxy TEXT`,
 }

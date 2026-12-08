@@ -207,8 +207,11 @@ type Network struct {
 	// TLSInsecureSkipVerify disables upstream TLS certificate verification.
 	// Ignored when CertFP is set (pinning takes precedence).
 	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	Enabled               bool
+	// Proxy is an optional SOCKS5 proxy URL for the upstream connection
+	// ("socks5://[user:pass@]host:port"). Empty means a direct connection.
+	Proxy    string
+	AutoAway bool
+	Enabled  bool
 }
 
 func NewNetwork(addr string) *Network {

@@ -245,6 +245,7 @@ CREATE TABLE server_setting (
 );
 	`,
 	sqliteMessageIDMigration,
+	`ALTER TABLE Network ADD COLUMN proxy TEXT`,
 }
 
 const sqliteMessageIDMigration = `

@@ -30,6 +30,7 @@ CREATE TABLE Network (
 	auto_away INTEGER NOT NULL DEFAULT 1,
 	enabled INTEGER NOT NULL DEFAULT 1,
 	tls_insecure_skip_verify INTEGER NOT NULL DEFAULT 0,
+	proxy TEXT,
 	FOREIGN KEY(user) REFERENCES User(id),
 	UNIQUE(user, addr, nick),
 	UNIQUE(user, name)

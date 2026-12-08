@@ -513,7 +513,7 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 		SELECT id, name, addr, nick, username, realname, certfp, pass,
 			connect_commands, sasl_mechanism, sasl_plain_username, sasl_plain_password,
 			sasl_external_cert, sasl_external_key, auto_away, enabled,
-			tls_insecure_skip_verify
+			tls_insecure_skip_verify, proxy
 		FROM Network
 		WHERE user = ?`,
 		userID)
@@ -526,11 +526,11 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	for rows.Next() {
 		var net Network
 		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
-		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
+		var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
 		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
 			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
-			&net.TLSInsecureSkipVerify)
+			&net.TLSInsecureSkipVerify, &proxy)
 		if err != nil {
 			return nil, err
 		}
@@ -540,6 +540,7 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 		net.Realname = realname.String
 		net.CertFP = certfp.String
 		net.Pass = pass.String
+		net.Proxy = proxy.String
 		if connectCommands.Valid {
 			net.ConnectCommands = strings.Split(connectCommands.String, "\r\n")
 		}
@@ -592,6 +593,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		sql.Named("auto_away", network.AutoAway),
 		sql.Named("enabled", network.Enabled),
 		sql.Named("tls_insecure_skip_verify", network.TLSInsecureSkipVerify),
+		sql.Named("proxy", toNullString(network.Proxy)),
 
 		sql.Named("id", network.ID), // only for UPDATE
 		sql.Named("user", userID),   // only for INSERT
@@ -606,7 +608,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 				sasl_mechanism = :sasl_mechanism, sasl_plain_username = :sasl_plain_username, sasl_plain_password = :sasl_plain_password,
 				sasl_external_cert = :sasl_external_cert, sasl_external_key = :sasl_external_key,
 				auto_away = :auto_away, enabled = :enabled,
-				tls_insecure_skip_verify = :tls_insecure_skip_verify
+				tls_insecure_skip_verify = :tls_insecure_skip_verify, proxy = :proxy
 			WHERE id = :id`, args...)
 	} else {
 		var res sql.Result
@@ -614,11 +616,11 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 			INSERT INTO Network(user, name, addr, nick, username, realname, certfp, pass,
 				connect_commands, sasl_mechanism, sasl_plain_username,
 				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
-				tls_insecure_skip_verify)
+				tls_insecure_skip_verify, proxy)
 			VALUES (:user, :name, :addr, :nick, :username, :realname, :certfp, :pass,
 				:connect_commands, :sasl_mechanism, :sasl_plain_username,
 				:sasl_plain_password, :sasl_external_cert, :sasl_external_key, :auto_away, :enabled,
-				:tls_insecure_skip_verify)`,
+				:tls_insecure_skip_verify, :proxy)`,
 			args...)
 		if err != nil {
 			return err
