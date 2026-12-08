@@ -286,6 +286,19 @@ The following directives are supported:
 	By default, only the request host is authorized. Use this directive to
 	enable cross-origin WebSockets.
 
+*file-upload-user-quota* <bytes>
+	Limit stored filesystem upload bytes per account. Default 0 (unlimited).
+
+*file-upload-global-quota* <bytes>
+	Limit total stored filesystem upload bytes, including legacy files.
+	Default 0 (unlimited). Active uploads reserve capacity before writing.
+
+*file-upload-expiry* <days>d
+	Expire filesystem uploads after the given time since modification. The
+	daemon removes expired uploads at startup and every minute. Default 0d
+	(off). Anyone with an upload URL can download the file until deletion or
+	expiry.
+
 *http-ingress* <url>
 	External URL on which HTTPS listeners are exposed.
 
@@ -893,6 +906,15 @@ character.
 
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
+
+*user uploads* [username]
+	List the account's filesystem uploads and storage usage.
+
+*user delete-upload* <upload-id> [username]
+	Delete a filesystem upload. Only administrators can target other accounts.
+
+*server uploads*
+	Show total filesystem upload usage and quota. Administrators only.
 
 *user sessions* [username]
 	List active IRC clients and browser sessions, with the session ID, client

@@ -92,6 +92,15 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	change. Use this command or the web admin for live password resets.
 	Use *nubbedb change-password* while the daemon is stopped.
 
+*api user uploads* <name>
+	List filesystem uploads and storage usage for an account.
+
+*api user delete-upload* <name> <upload-id>
+	Delete a filesystem upload and withdraw its download URL.
+
+*api server uploads*
+	Show total filesystem upload usage and quota.
+
 *api user sessions* <name>
 	List active IRC clients and browser sessions.
 

@@ -3,6 +3,7 @@
 	<h1>{{if .IsNew}}New user{{else}}Edit user: {{.Username}}{{end}}</h1>
 	{{if not .IsNew}}<a class="btn" href="{{url (printf "/users/%s/devices" (pathEscape .Username))}}">Device certificates</a>
 	<a class="btn" href="{{url (printf "/users/%s/sessions" (pathEscape .Username))}}">Sessions</a>
+	<a class="btn" href="{{url (printf "/users/%s/uploads" (pathEscape .Username))}}">Uploads</a>
 	<a class="btn" href="{{url (printf "/users/%s/plugins" (pathEscape .Username))}}">Plugins</a>{{end}}
 	{{if .CurrentUser.Admin}}
 	<a class="btn" href="{{url "/users"}}">Back to users</a>

@@ -348,9 +348,11 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session> ...")
+		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session|uploads|delete-upload> ...")
 	}
 	switch rest[0] {
+	case "uploads", "delete-upload":
+		return runAPIUploads(ctx, opts, "user "+rest[0], rest[1:])
 	case "sessions", "revoke-session":
 		return runAPIUserSessions(ctx, opts, rest[0], rest[1:])
 	case "show":
@@ -362,7 +364,7 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	case "delete":
 		return runAPIUserDelete(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions or revoke-session)", rest[0])
+		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions, revoke-session, uploads or delete-upload)", rest[0])
 	}
 }
 

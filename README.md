@@ -9,6 +9,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Chat history for clients (IRCv3 `chathistory`), detached channels, push
 - Filesystem history stays with the account and network across renames
 - View and revoke active IRC and browser sessions
+- Filesystem uploads with storage quotas, expiry and removal
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`

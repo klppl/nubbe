@@ -3,6 +3,7 @@
 	<h1>Sessions for {{.Username}}</h1>
 	<a class="btn" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit user</a>
 </div>
+{{if .Flash}}<div class="alert alert-success" role="status">{{.Flash}}</div>{{end}}
 {{$path := printf "/users/%s/sessions" (pathEscape .Username)}}
 {{if .Sessions}}
 <div class="card">

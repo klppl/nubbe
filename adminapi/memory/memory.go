@@ -667,3 +667,10 @@ func (s *Service) ListSessions(ctx context.Context, username string) ([]adminapi
 func (s *Service) RevokeSessions(ctx context.Context, username, id string) (int, error) {
 	return s.RevokeBrowserSessions(ctx, s, username, id)
 }
+
+func (*Service) Uploads(context.Context, string) (adminapi.UploadUsage, error) {
+	return adminapi.UploadUsage{}, adminapi.ErrUploadsUnavailable
+}
+func (*Service) DeleteUpload(context.Context, string, string) error {
+	return adminapi.ErrUploadsUnavailable
+}

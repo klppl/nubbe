@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func sessionTarget(ctx *serviceContext, args []string) (string, error) {
+func serviceAccountTarget(ctx *serviceContext, args []string) (string, error) {
 	if len(args) > 1 {
 		return "", fmt.Errorf("expected at most one username")
 	}
@@ -22,7 +22,7 @@ func sessionTarget(ctx *serviceContext, args []string) (string, error) {
 }
 
 func handleUserSessions(ctx *serviceContext, args []string) error {
-	username, err := sessionTarget(ctx, args)
+	username, err := serviceAccountTarget(ctx, args)
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func handleUserRevokeSession(ctx *serviceContext, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("a session ID or all is required")
 	}
-	username, err := sessionTarget(ctx, args[1:])
+	username, err := serviceAccountTarget(ctx, args[1:])
 	if err != nil {
 		return err
 	}

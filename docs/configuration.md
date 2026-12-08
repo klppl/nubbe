@@ -102,6 +102,32 @@ WebSocket clients, not to Unix sockets. Behind a reverse proxy, set
 `accept-proxy-ip` so that clients are told apart: otherwise they all share the
 proxy's address and its limits.
 
+### Filesystem uploads
+
+Use a dedicated directory with `file-upload fs <dir>`. Anyone with a download
+URL can use it until the file is deleted or expires.
+
+| Directive | Effect |
+|---|---|
+| `file-upload-user-quota <bytes>` | Storage budget for each account |
+| `file-upload-global-quota <bytes>` | Storage budget across the upload directory, including legacy files |
+| `file-upload-expiry <days>d` | Expire uploads after this many days |
+
+Set either quota to `0` for unlimited storage and expiry to `0d` to keep files
+until deletion. These are the defaults. Uploads reserve quota before writing.
+A request over its budget receives HTTP 507. Without Content-Length, a request
+reserves the remaining allowance up to the per-upload cap. Retention uses file
+modification time and runs at startup and once per minute.
+
+```
+file-upload fs /var/lib/nubbe/uploads
+file-upload-user-quota 104857600
+file-upload-global-quota 1073741824
+file-upload-expiry 30d
+```
+
+For `file-upload http`, configure quotas and retention in the external service.
+
 ```
 # allow 20 logins in progress and 60 new connections a minute per address
 max-unauth-conns-per-ip 20

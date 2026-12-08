@@ -166,6 +166,10 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.mux.Handle("GET /users/{username}/sessions", s.requireAuth(http.HandlerFunc(s.handleSessions)))
 	s.mux.Handle("POST /users/{username}/sessions/{session}", s.requireAuth(http.HandlerFunc(s.handleRevokeSession)))
 
+	s.mux.Handle("GET /users/{username}/uploads", s.requireAuth(http.HandlerFunc(s.handleUploads)))
+	s.mux.Handle("POST /users/{username}/uploads/{upload}", s.requireAuth(http.HandlerFunc(s.handleDeleteUpload)))
+	s.mux.Handle("GET /server/uploads", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUploads))))
+
 	// Networks (admin or self).
 	s.mux.Handle("GET /users/{username}/networks", s.requireAuth(http.HandlerFunc(s.handleNetworksList)))
 	s.mux.Handle("GET /users/{username}/networks/new", s.requireAuth(http.HandlerFunc(s.handleNetworkNewGet)))

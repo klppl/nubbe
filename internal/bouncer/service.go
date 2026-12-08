@@ -321,6 +321,18 @@ func init() {
 					handle: handleUserSessions,
 					global: true,
 				},
+				"uploads": {
+					usage:  "[username]",
+					desc:   "list uploads and storage usage",
+					handle: handleUserUploads,
+					global: true,
+				},
+				"delete-upload": {
+					usage:  "<upload-id> [username]",
+					desc:   "delete an uploaded file",
+					handle: handleUserDeleteUpload,
+					global: true,
+				},
 				"revoke-session": {
 					usage:  "<session-id|all> [username]",
 					desc:   "revoke an active session or all sessions",
@@ -456,6 +468,12 @@ func init() {
 		},
 		"server": {
 			children: serviceCommandSet{
+				"uploads": {
+					desc:   "show global upload storage usage",
+					handle: handleServerUploads,
+					admin:  true,
+					global: true,
+				},
 				"status": {
 					desc:   "show server statistics",
 					handle: handleServiceServerStatus,

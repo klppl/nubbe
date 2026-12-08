@@ -289,6 +289,8 @@ func (s *Server) Start() error {
 		s.messageExpiryLoop()
 	}()
 
+	s.stopWG.Go(s.uploadExpiryLoop)
+
 	return nil
 }
 
