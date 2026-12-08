@@ -553,3 +553,22 @@ func (m *Manager) Commands() []Command {
 	}
 	return out
 }
+
+// PluginCommands returns the BouncerServ commands registered by the named
+// plugin, or nil if the plugin is unknown or disabled.
+func (m *Manager) PluginCommands(name string) []Command {
+	if m == nil {
+		return nil
+	}
+	e, ok := m.byName[name]
+	if !ok || e.disabled.Load() || len(e.commandDefs) == 0 {
+		return nil
+	}
+	out := make([]Command, 0, len(e.commandDefs))
+	for i := range m.commands {
+		if m.commands[i].entry == e {
+			out = append(out, m.commands[i].cmd)
+		}
+	}
+	return out
+}
