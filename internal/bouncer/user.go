@@ -71,7 +71,8 @@ type eventDownstreamMessage struct {
 }
 
 type eventDownstreamConnected struct {
-	dc *downstreamConn
+	dc       *downstreamConn
+	admitted chan bool
 }
 
 type eventDownstreamDisconnected struct {
@@ -895,11 +896,11 @@ func (u *user) run() {
 		case eventUpstreamMessage:
 			msg, uc := e.msg, e.uc
 			if uc.isClosed() {
-				uc.logger.Debug("ignoring message on closed connection", "line", msg.String())
+				uc.logger.Debug("ignoring message on closed connection", "line", redactIRCLine(msg))
 				break
 			}
 			if err := uc.handleMessage(ctx, msg); err != nil {
-				uc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
+				uc.logger.Warn("failed to handle message", "line", redactIRCLine(msg), "err", err)
 			}
 			uc.handledResumeLine(ctx)
 		case eventChannelDetach:
@@ -932,7 +933,7 @@ func (u *user) run() {
 					Command: "ERROR",
 					Params:  []string{"This bouncer account is disabled"},
 				})
-				// TODO: close dc after the error message is sent
+				e.admitted <- false
 				break
 			}
 
@@ -948,7 +949,7 @@ func (u *user) run() {
 					})
 				}
 				dc.logger.Warn("failed to handle new registered connection", "err", err)
-				// TODO: close dc after the error message is sent
+				e.admitted <- false
 				break
 			}
 
@@ -975,6 +976,7 @@ func (u *user) run() {
 			if u.srv.pluginManager() != nil {
 				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
+			e.admitted <- true
 		case eventDownstreamDisconnected:
 			dc := e.dc
 
@@ -1008,11 +1010,11 @@ func (u *user) run() {
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc
 			if dc.isClosed() {
-				dc.logger.Debug("ignoring message on closed connection", "line", msg.String())
+				dc.logger.Debug("ignoring message on closed connection", "line", redactIRCLine(msg))
 				break
 			}
 			if err := dc.handleMessage(ctx, msg); err != nil {
-				dc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
+				dc.logger.Warn("failed to handle message", "line", redactIRCLine(msg), "err", err)
 				dc.Close()
 			}
 		case eventBroadcast:

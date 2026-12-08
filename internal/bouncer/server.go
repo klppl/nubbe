@@ -599,11 +599,20 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
-	if !user.sendEvent(eventDownstreamConnected{dc}) {
+	admitted := make(chan bool, 1)
+	if !user.sendEvent(eventDownstreamConnected{dc: dc, admitted: admitted}) {
 		dc.SendMessage(context.TODO(), &irc.Message{
 			Command: "ERROR",
 			Params:  []string{"Internal server error"},
 		})
+		return
+	}
+	select {
+	case ok := <-admitted:
+		if !ok {
+			return // Deferred shutdown flushes the rejection.
+		}
+	case <-user.done:
 		return
 	}
 	if err := dc.readMessages(user); err != nil {
