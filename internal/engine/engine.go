@@ -47,8 +47,11 @@ type Options struct {
 	// Zero means the defaults; a negative PingInterval disables it.
 	PingInterval time.Duration
 	PingTimeout  time.Duration
-	Logger       *slog.Logger
-	Now          func() time.Time
+	// AllowedUIDs are user IDs, besides the engine's own, allowed to
+	// connect to the socket.
+	AllowedUIDs []int
+	Logger      *slog.Logger
+	Now         func() time.Time
 }
 
 // Listen creates a private Unix socket, replacing a stale socket if present.
@@ -86,7 +89,9 @@ func Listen(path string) (*net.UnixListener, error) {
 }
 
 type Engine struct {
-	options    Options
+	options Options
+	// uid is the engine's user ID, always allowed to connect.
+	uid        int
 	mu         sync.Mutex
 	sessions   map[string]*session
 	operations map[string]*operation
@@ -119,6 +124,7 @@ func New(options Options) *Engine {
 	}
 	return &Engine{
 		options:    options,
+		uid:        os.Getuid(),
 		sessions:   make(map[string]*session),
 		operations: make(map[string]*operation),
 	}
@@ -133,6 +139,9 @@ func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
 	defer stop()
 	if e.options.MaxDetach > 0 {
 		go e.expire(ctx)
+	}
+	if _, err := peerUIDFD(-1); errors.Is(err, errPeerCredUnsupported) {
+		e.options.Logger.Warn("peer credentials are not supported on this platform, relying on the socket's 0600 mode")
 	}
 
 	var serveErr error
@@ -210,6 +219,11 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			e.options.Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
 		}
 	}()
+	if err := e.checkPeer(conn); err != nil {
+		// No reply: the peer learns nothing about the engine.
+		e.options.Logger.Warn("rejected engine connection", "err", err)
+		return
+	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	// A stalled request gets its own deadline, independent of upstream I/O.
 	conn.SetReadDeadline(time.Now().Add(dialTimeout))

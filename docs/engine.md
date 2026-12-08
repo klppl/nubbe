@@ -104,6 +104,7 @@ Pass flags as the container `command:` or on the command line when running
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
 | `-ping-interval <duration>` | `2m` | Send a `PING` after this long without a line from the server (`0` disables the liveness check) |
 | `-ping-timeout <duration>` | `1m` | Close the server connection if nothing arrives this long after that `PING` |
+| `-allow-uid <uid>` | — | Also accept socket connections from this user ID (repeatable) |
 | `-debug` | `false` | Enable debug logging |
 | `-version` | — | Print version and exit |
 
@@ -144,6 +145,12 @@ every IRC connection it holds: they can attach to streams, send or read IRC
 traffic, and close sessions.
 
 - `nubbe-engine` creates its socket with mode `0600`.
+- On accept, it checks the peer's user ID (`SO_PEERCRED` on Linux,
+  `LOCAL_PEERCRED`/`getpeereid` on macOS and FreeBSD) and closes connections
+  from any user other than its own, without a reply. If `nubbed` must run as
+  another user, allow it with `-allow-uid <uid>`. Rejections are logged as
+  `rejected engine connection`. On other platforms the check is skipped and
+  the engine logs a warning at startup.
 - Keep both containers running as UID `1000` (the default `nubbe` user in
   both images) so `nubbed` can connect without loosening permissions.
 - Do not mount the socket volume into unrelated containers.

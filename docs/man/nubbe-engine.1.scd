@@ -55,6 +55,11 @@ not go through nubbe-engine.
 	PING. An attached *nubbed* then sees the stream end and reconnects; a
 	detached session is forgotten. Defaults to _1m_.
 
+*-allow-uid* <uid>
+	Also accept socket connections from processes running as this user ID.
+	Can be given several times. Connections from the engine's own user are
+	always accepted. See *SECURITY*.
+
 *-debug*
 	Enable debug logging.
 
@@ -75,6 +80,13 @@ sessions and closing them).
 nubbe-engine creates the socket with mode 0600. Run nubbe-engine and
 *nubbed*(1) under the same dedicated user account (for example _nubbe_,
 UID 1000) and keep the socket directory private to that user.
+
+On each connection, nubbe-engine reads the peer's user ID from the kernel
+(_SO_PEERCRED_ on Linux, _LOCAL_PEERCRED_ on macOS and FreeBSD) and closes
+the connection without a reply unless it is the engine's own user ID or one
+given with *-allow-uid*. This holds even if the socket mode is loosened. On
+other platforms the check is unavailable: nubbe-engine logs a warning at
+startup and relies on the socket mode alone.
 
 # AUTHORS
 

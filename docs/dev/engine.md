@@ -37,6 +37,15 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 `connect` that loses a race with engine shutdown (dialed, but quit before it
 attached) fails with `internal`, not `dial_failed`.
 
+## Peer check
+
+`Engine.handle` first calls `checkPeer`: for a `*net.UnixConn` it reads the
+peer uid (`peercred_linux.go`: `SO_PEERCRED`; `peercred_bsd.go`:
+`LOCAL_PEERCRED` on darwin and freebsd) and drops the connection without a
+reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
+`Options.AllowedUIDs` (`-allow-uid`). `peercred_other.go` returns
+`errPeerCredUnsupported`, which allows the connection; `Serve` warns once.
+
 ## Session lifecycle
 
 1. **IDs and fingerprints.** `nubbed` names each session with

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/klppl/nubbe/internal/engine"
@@ -32,6 +33,14 @@ func run() error {
 	flag.DurationVar(&options.MaxDetach, "max-detach", engine.DefaultMaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
 	flag.DurationVar(&options.PingInterval, "ping-interval", engine.DefaultPingInterval, "send a PING after this long without a line from the server (0 disables the liveness check)")
 	flag.DurationVar(&options.PingTimeout, "ping-timeout", engine.DefaultPingTimeout, "close the server connection if nothing arrives this long after a PING")
+	flag.Func("allow-uid", "also accept socket connections from this user ID (repeatable)", func(v string) error {
+		uid, err := strconv.Atoi(v)
+		if err != nil || uid < 0 {
+			return fmt.Errorf("invalid user ID %q", v)
+		}
+		options.AllowedUIDs = append(options.AllowedUIDs, uid)
+		return nil
+	})
 	flag.Parse()
 	if *version {
 		fmt.Println(Version)
