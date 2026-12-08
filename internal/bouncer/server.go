@@ -143,6 +143,9 @@ type Server struct {
 	// shutdown is set (under lock) by Shutdown. It is atomic so that user
 	// goroutines can read it without taking lock.
 	shutdown atomic.Bool
+	// crashedUsers holds the names of users whose goroutine panicked. They
+	// are loaded again on their next login.
+	crashedUsers map[string]struct{}
 
 	sessionMu         sync.Mutex
 	sessionGeneration uint64
@@ -490,13 +493,28 @@ func (s *Server) addUserLocked(user *database.User) *user {
 
 	go func() {
 		defer func() {
+			crashed := false
 			if err := recover(); err != nil {
 				s.Logger.Error("panic serving user", "user", user.Username, "err", err, "stack", string(debug.Stack()))
 				s.metrics.workerPanicsTotal.Inc()
+				// Nobody handles this user's events any more: drop its
+				// clients and upstream connections instead of leaking
+				// them. nubbe-engine sessions stay detached, so the
+				// reloaded user resumes them.
+				u.abort()
+				crashed = true
 			}
 
 			s.lock.Lock()
-			delete(s.users, u.Username)
+			if s.users[u.Username] == u {
+				delete(s.users, u.Username)
+			}
+			if crashed {
+				if s.crashedUsers == nil {
+					s.crashedUsers = make(map[string]struct{})
+				}
+				s.crashedUsers[u.Username] = struct{}{}
+			}
 			s.lock.Unlock()
 
 			s.stopWG.Done()
@@ -579,7 +597,10 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 		return user, nil
 	}
 
-	if _, err := s.db.GetUser(ctx, username); err == nil {
+	if record, err := s.db.GetUser(ctx, username); err == nil {
+		if u := s.reloadCrashedUser(record); u != nil {
+			return u, nil
+		}
 		return nil, fmt.Errorf("user %q exists in the DB but hasn't been loaded by the bouncer -- a restart may help", username)
 	}
 
@@ -594,6 +615,24 @@ func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, e
 		return nil, fmt.Errorf("failed to automatically create user %q after successful authentication: %v", username, err)
 	}
 	return user, nil
+}
+
+// reloadCrashedUser starts the user goroutine again for a user whose
+// previous goroutine panicked. It returns nil if the user did not crash or
+// the server is shutting down.
+func (s *Server) reloadCrashedUser(record *database.User) *user {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	if u := s.users[record.Username]; u != nil {
+		return u
+	}
+	if _, ok := s.crashedUsers[record.Username]; !ok || s.shutdown.Load() {
+		return nil
+	}
+	delete(s.crashedUsers, record.Username)
+	s.Logger.Info("reloading user after a crash", "user", record.Username)
+	return s.addUserLocked(record)
 }
 
 func (s *Server) serveConnAdmin(ic ircConn) {

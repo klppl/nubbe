@@ -1465,6 +1465,18 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	return nil
 }
 
+// abort closes the user's client connections and stops its networks,
+// leaving nubbe-engine sessions detached. It is called on the user goroutine
+// after a panic, once nothing reads u.events any more.
+func (u *user) abort() {
+	for _, dc := range u.downstreamConns {
+		dc.Close()
+	}
+	for _, n := range u.networks {
+		n.stopWith(true)
+	}
+}
+
 // sendEvent queues e for the user goroutine. It returns false, without
 // blocking, once the user goroutine has exited (nobody reads u.events then).
 func (u *user) sendEvent(e event) bool {

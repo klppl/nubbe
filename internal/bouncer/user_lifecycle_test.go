@@ -2,7 +2,9 @@ package bouncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -156,4 +158,53 @@ func TestShutdownWithFullQueueAndLockingUser(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Shutdown deadlocked")
 	}
+}
+
+// A panic in the user goroutine must close that user's connections and let
+// the user log in again without restarting nubbed.
+func TestUserPanicStopsNetworksAndReloadsOnLogin(t *testing.T) {
+	db := createTempSqliteDB(t)
+	record := createTestUser(t, db)
+	network, upstream := createTestUpstream(t, db, record)
+	defer upstream.Close()
+
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	defer srv.Shutdown()
+
+	uc := mustAccept(t, upstream)
+	defer uc.Close()
+	registerUpstreamConn(t, uc)
+
+	dc := createTestDownstream(t, srv)
+	defer dc.Close()
+	registerDownstreamConn(t, dc, network)
+
+	u := srv.getUser(testUsername)
+	u.events <- eventUserCall{fn: func(ctx context.Context, u *user) {
+		panic("test panic")
+	}}
+
+	// The upstream connection is closed rather than leaked.
+	uc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		_, err := uc.ReadMessage()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("upstream connection still open after the user goroutine panicked")
+		} else if err != nil {
+			break
+		}
+	}
+	uc.SetReadDeadline(time.Time{})
+
+	// The next login loads the user again, which reconnects upstream.
+	dc2 := createTestDownstream(t, srv)
+	defer dc2.Close()
+	registerDownstreamConn(t, dc2, network)
+	uc2 := mustAccept(t, upstream)
+	defer uc2.Close()
+	registerUpstreamConn(t, uc2)
 }
