@@ -134,7 +134,7 @@ func loadConfig() (*config.Server, *bouncer.Config, error) {
 	var fileUploader fileupload.Uploader
 	if raw.FileUpload != nil {
 		var err error
-		fileUploader, err = fileupload.New(raw.FileUpload.Driver, raw.FileUpload.Source)
+		fileUploader, err = fileupload.NewWithLimits(raw.FileUpload.Driver, raw.FileUpload.Source, raw.FileUpload.Limits)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create file uploader: %v", err)
 		}

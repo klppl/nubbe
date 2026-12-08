@@ -84,14 +84,6 @@ type SearchStore interface {
 	Search(ctx context.Context, network *database.Network, options *SearchMessageOptions) ([]*irc.Message, error)
 }
 
-// RenameNetworkStore is a message store which needs to be notified of network
-// name changes.
-type RenameNetworkStore interface {
-	Store
-
-	RenameNetwork(oldNet, newNet *database.Network) error
-}
-
 type msgIDType uint
 
 const (

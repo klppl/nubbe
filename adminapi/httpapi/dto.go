@@ -102,7 +102,8 @@ type UserParams struct {
 	Realname    *string `json:"realname,omitempty"`
 	MaxNetworks *int    `json:"max_networks,omitempty"`
 	// DisablePassword clears the password (password-less login only).
-	DisablePassword bool `json:"disable_password,omitempty"`
+	DisablePassword   bool `json:"disable_password,omitempty"`
+	RevokeAllSessions bool `json:"revoke_all_sessions,omitempty"`
 }
 
 // CreateUserRequest is the JSON body for POST /v1/users.
@@ -291,7 +292,8 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 
@@ -304,7 +306,8 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 

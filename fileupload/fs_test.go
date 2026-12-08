@@ -12,11 +12,11 @@ import (
 func TestFSUploadAccountComponent(t *testing.T) {
 	fs := fileuploadFS{dir: t.TempDir()}
 	for _, name := range []string{"", ".", "..", `nested\account`, "invalid\x00name"} {
-		if _, err := fs.storeFile(strings.NewReader("upload"), name, "", "test.txt"); err == nil {
+		if _, err := fs.storeFile(t.Context(), strings.NewReader("upload"), name, "", "test.txt", -1); err == nil {
 			t.Errorf("accepted invalid account name %q", name)
 		}
 	}
-	link, err := fs.storeFile(strings.NewReader("upload"), "test.user", "", "test.txt")
+	link, err := fs.storeFile(t.Context(), strings.NewReader("upload"), "test.user", "", "test.txt", -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestFSUploadRootContainment(t *testing.T) {
 		r.Close()
 		t.Error("read accepted an out-of-root symlink")
 	}
-	if _, err := fs.storeFile(strings.NewReader("upload"), "account", "", "test.txt"); err == nil {
+	if _, err := fs.storeFile(t.Context(), strings.NewReader("upload"), "account", "", "test.txt", -1); err == nil {
 		t.Error("write accepted an out-of-root symlink")
 	}
 }

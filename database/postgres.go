@@ -181,7 +181,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx,
-		`SELECT id, username, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, username, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, created_at
 		FROM "User"`)
 	if err != nil {
@@ -194,7 +194,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 		var user User
 		var password, nick, realname sql.NullString
 		var downstreamInteractedAt sql.NullTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
 			return nil, err
 		}
 		user.Password = password.String
@@ -219,11 +219,11 @@ func (db *PostgresDB) GetUser(ctx context.Context, username string) (*User, erro
 	var password, nick, realname sql.NullString
 	var downstreamInteractedAt sql.NullTime
 	row := db.db.QueryRowContext(ctx,
-		`SELECT id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, created_at
+		`SELECT id, history_id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, created_at
 		FROM "User"
 		WHERE username = $1`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
+	if err := row.Scan(&user.ID, &user.HistoryID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &user.CreatedAt); err != nil {
 		return nil, err
 	}
 	user.Password = password.String
@@ -287,13 +287,17 @@ func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
 
 	var err error
 	if user.ID == 0 {
+		historyID := newHistoryID()
 		err = db.db.QueryRowContext(ctx, `
 			INSERT INTO "User" (username, password, admin, nick, realname,
-				enabled, downstream_interacted_at, max_networks)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				enabled, downstream_interacted_at, max_networks, history_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			RETURNING id, created_at`,
 			user.Username, password, user.Admin, nick, realname, user.Enabled,
-			downstreamInteractedAt, user.MaxNetworks).Scan(&user.ID, &user.CreatedAt)
+			downstreamInteractedAt, user.MaxNetworks, historyID).Scan(&user.ID, &user.CreatedAt)
+		if err == nil {
+			user.HistoryID = historyID
+		}
 	} else {
 		_, err = db.db.ExecContext(ctx, `
 			UPDATE "User"
@@ -338,7 +342,7 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, name, addr, nick, username, realname, certfp, pass, connect_commands, sasl_mechanism,
+		SELECT id, history_id, name, addr, nick, username, realname, certfp, pass, connect_commands, sasl_mechanism,
 			sasl_plain_username, sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
 			tls_insecure_skip_verify
 		FROM "Network"
@@ -353,7 +357,7 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 		var net Network
 		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
 		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
-		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
+		err := rows.Scan(&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
 			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
 			&net.TLSInsecureSkipVerify)
@@ -411,16 +415,20 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 
 	var err error
 	if network.ID == 0 {
+		historyID := newHistoryID()
 		err = db.db.QueryRowContext(ctx, `
 			INSERT INTO "Network" ("user", name, addr, nick, username, realname, certfp, pass, connect_commands,
 				sasl_mechanism, sasl_plain_username, sasl_plain_password, sasl_external_cert,
-				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify, history_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 			RETURNING id`,
 			userID, netName, network.Addr, nick, netUsername, realname, certfp, pass, connectCommands,
 			saslMechanism, saslPlainUsername, saslPlainPassword, network.SASL.External.CertBlob,
 			network.SASL.External.PrivKeyBlob, network.AutoAway, network.Enabled,
-			network.TLSInsecureSkipVerify).Scan(&network.ID)
+			network.TLSInsecureSkipVerify, historyID).Scan(&network.ID)
+		if err == nil {
+			network.HistoryID = historyID
+		}
 	} else {
 		_, err = db.db.ExecContext(ctx, `
 			UPDATE "Network"

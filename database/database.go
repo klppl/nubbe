@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -125,7 +127,14 @@ type DatabaseStats struct {
 	Channels int64
 }
 
+func newHistoryID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
 type User struct {
+	HistoryID              string // immutable filesystem identity
 	ID                     int64
 	Username               string
 	Password               string // hashed
@@ -194,6 +203,7 @@ type SASL struct {
 }
 
 type Network struct {
+	HistoryID       string // immutable filesystem identity
 	ID              int64
 	Name            string
 	Addr            string

@@ -141,4 +141,12 @@ CREATE TABLE server_setting (
 	value TEXT NOT NULL
 );
 	`,
+	`
+ ALTER TABLE "User" ADD COLUMN history_id TEXT NOT NULL DEFAULT '';
+ UPDATE "User" SET history_id = md5(random()::text || random()::text || id::text);
+ CREATE UNIQUE INDEX User_history_id ON "User"(history_id) WHERE history_id <> '';
+ ALTER TABLE "Network" ADD COLUMN history_id TEXT NOT NULL DEFAULT '';
+ UPDATE "Network" SET history_id = md5(random()::text || random()::text || id::text);
+ CREATE UNIQUE INDEX Network_history_id ON "Network"(history_id) WHERE history_id <> '';
+ `,
 }

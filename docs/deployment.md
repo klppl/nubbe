@@ -77,5 +77,4 @@ WebSocket connections and upload body handling to their respective handlers.
 
 ## Backups
 
-Back up the `db` file (or PostgreSQL database). It holds users, networks,
-plugin settings and, with the default `message-store db`, chat history.
+Use the [backup and restore guide](backup) to capture the database, filesystem history, uploads and configuration together.

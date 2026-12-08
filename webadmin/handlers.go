@@ -129,7 +129,7 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if prev, err := r.Cookie(sessionCookieName); err == nil {
 		oldID = prev.Value
 	}
-	sess, err := s.sessions.create(user, oldID)
+	sess, err := s.sessions.create(user, oldID, remoteIP(r))
 	if err != nil {
 		s.logger.Error("create session", "err", err)
 		s.renderError(w, r, http.StatusInternalServerError, "Unable to create session.")
