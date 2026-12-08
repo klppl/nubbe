@@ -346,7 +346,7 @@ The following directives are supported:
 	(days). For instance, "30d" deletes messages with timestamps older than
 	30 days. Messages are deleted once per day.
 
-	Note: When using _db sqlite_ and _message-store db_, SQLite does not
+	Note: When using _db sqlite3_ and _message-store db_, SQLite does not
 	automatically reclaim disk space after deletion. Run _VACUUM_ manually
 	to reclaim space.
 
@@ -452,6 +452,38 @@ The following directives are supported:
 		keyword "production down"
 	}
 	```
+
+	Bundled plugins (see <https://klppl.github.io/nubbe/plugins/> for each
+	one's per-user settings and commands):
+
+	- _autoreply_: replies once to private messages while the user is away
+	- _clientnotify_: notices when a client logs in from a new IP address
+	- _fail2ban_: bans IP addresses after repeated failed logins
+	- _fish_: FiSH (Blowfish) encryption of channels and private messages
+	- _highlight_: server-wide keyword alerts
+	- _ignore_: drops messages from ignored masks
+	- _nickserv_: identifies to NickServ and regains the nick
+	- _qauth_: logs in to QuakeNet's Q and sets the hidden host mode
+	- _watch_: last-seen times and alerts for chosen nicks
+	- _webhook_: push notifications to ntfy, Discord, Slack or any URL
+
+	Only these plugins take options in the block; the others accept none:
+
+	*fail2ban*
+		*count* <n>: failed logins within *window* that trigger a ban (1 to
+		1024, default 5). *timeout* <duration>: ban duration (default 15m).
+		*window* <duration>: period failures are counted over (default
+		15m). *allow* <ip-or-cidr...>: addresses never banned; may be
+		repeated.
+
+	*highlight*
+		*keyword* <text...>: a keyword that triggers a notice from
+		BouncerServ when it appears in a message. Repeat for more keywords.
+
+	*webhook*
+		*allow-private-targets* true|false: allow webhook URLs that resolve
+		to private or local addresses, such as a self-hosted ntfy on the LAN
+		(default false).
 
 	nubbed applies plugin directive changes on HUP. Administrators may also load
 	and configure plugins from the web admin interface or with _nubbectl api
@@ -901,7 +933,7 @@ character.
 	- The _-username_ flag is never valid, usernames are immutable.
 	- The _-nick_ and _-realname_ flag are only valid when updating the current
 	  user.
-	- The _-admin_, _-enabled_ and _-max_networks_ flags are only valid when
+	- The _-admin_, _-enabled_ and _-max-networks_ flags are only valid when
 	  updating another user.
 
 *user delete* <username> [confirmation token]
