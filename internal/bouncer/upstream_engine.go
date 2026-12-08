@@ -63,6 +63,13 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 	}
 
 	uc.account = st.Account
+	if st.Away != nil {
+		uc.away = *st.Away
+	} else {
+		// An older engine that does not track it: the first updateAway
+		// sends AWAY either way.
+		uc.awayUnknown = true
+	}
 	uc.modes = ""
 	if st.UserModes != "" {
 		modes := st.UserModes
@@ -100,6 +107,13 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 		uc.updateChannelAutoDetach(name)
 	}
 
+	// The previous nubbed process may have left targets monitored that no
+	// client wants now. Start from an empty list: updateMonitor adds the
+	// wanted targets back once the connection is in place.
+	if _, ok := uc.isupport["MONITOR"]; ok {
+		uc.SendMessage(ctx, &irc.Message{Command: "MONITOR", Params: []string{"C"}})
+	}
+
 	uc.resumeBuffered = st.Buffered
 	uc.logger.Info("connection resumed", "nick", uc.nick, "channels", uc.channels.Len())
 }
@@ -108,6 +122,9 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 // network.conn is set.
 func (u *user) startResumed(ctx context.Context, uc *upstreamConn) {
 	st := uc.resumeState
+
+	// This nubbed may want capabilities the previous one did not request
+	uc.requestCaps(ctx, true)
 
 	if _, ok := uc.isupport["MONITOR"]; !ok {
 		uc.startRegainNickTimer()

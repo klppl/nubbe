@@ -119,7 +119,8 @@ connected IRC network.
   in admin status.
 - **Auto-away waits after a restart.** A resumed `nubbed` gives clients two
   minutes to reconnect before marking you away, so a restart doesn't show up
-  as away and back.
+  as away and back. If you were auto-away when `nubbed` restarted, the first
+  client to connect marks you back.
 - **Detach timeout.** If `nubbed` does not reconnect within `-max-detach`,
   the engine closes the session.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP

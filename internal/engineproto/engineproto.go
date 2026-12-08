@@ -220,6 +220,10 @@ type SessionState struct {
 	UserModes string `json:"user_modes,omitempty"`
 	// Channels are the channels the session is in.
 	Channels []string `json:"channels"`
+	// Away is whether the server last confirmed the user as away
+	// (RPL_NOWAWAY) or back (RPL_UNAWAY). It is nil if the engine does not
+	// track away state.
+	Away *bool `json:"away,omitempty"`
 	// Gap is set when lines were dropped while detached.
 	Gap bool `json:"gap,omitempty"`
 	// Buffered is the number of lines that follow the reply before live

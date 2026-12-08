@@ -24,6 +24,7 @@ func newTracker() tracker {
 			CapsAvailable: make(map[string]string),
 			CapsEnabled:   []string{},
 			Channels:      []string{},
+			Away:          new(bool),
 		},
 		casemap: xirc.CaseMappingRFC1459,
 	}
@@ -117,6 +118,10 @@ func (t *tracker) track(line string, msg *irc.Message) {
 		}
 	case "901":
 		t.Account = ""
+	case "305", "306": // RPL_UNAWAY, RPL_NOWAWAY
+		// A new value each time: clones share the pointer
+		away := msg.Command == "306"
+		t.Away = &away
 	case "ACCOUNT":
 		if self {
 			t.Account = params[0]
