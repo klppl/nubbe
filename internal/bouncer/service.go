@@ -23,6 +23,7 @@ import (
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/certfp"
+	"github.com/klppl/nubbe/xirc"
 )
 
 const serviceNick = "BouncerServ"
@@ -834,7 +835,7 @@ func handleServiceNetworkQuote(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("network %q is not currently connected", net.GetName())
 	}
 
-	m, err := irc.ParseMessage(raw)
+	m, err := xirc.ParseMessage(raw)
 	if err != nil {
 		return fmt.Errorf("failed to parse command %q: %v", raw, err)
 	}

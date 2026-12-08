@@ -444,6 +444,10 @@ _upstream-insecure_ directive.
 Plain-text listeners should only be bound to loopback addresses, typically
 behind a TLS-terminating reverse proxy.
 
+Lines from clients are limited to 8703 bytes (8191 bytes of IRCv3 tags plus
+a 512-byte message), and lines from upstream servers to 1 MiB. A connection
+that sends a longer line, or a line with tags but no command, is closed.
+
 # IRC SERVICE
 
 Nubbe exposes an IRC service called *BouncerServ* to manage the bouncer.

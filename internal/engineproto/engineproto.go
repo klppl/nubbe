@@ -16,7 +16,9 @@
 //   - OpConnect attaches to the session with the given ID if one exists and
 //     was dialed with the same DialOptions; otherwise it closes any old
 //     session with that ID and dials a new one. If another nubbed is still
-//     attached to the session, that stream is closed first.
+//     attached to the session, that stream is closed first. Only a session
+//     that has completed registration (seen 001) is resumed; a session
+//     detached before that is closed with QUIT and replaced by a new one.
 //   - When the stream closes without OpClose (nubbed exits or crashes), the
 //     session is detached: the engine keeps the IRC connection, answers
 //     PINGs, keeps tracking state and buffers what the server sends.

@@ -19,12 +19,12 @@ import (
 func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 	st := uc.resumeState
 
-	uc.nick = st.Nick
+	uc.nick = resumedNick(st)
 	uc.username = database.GetUsername(&uc.user.User, &uc.network.Network)
 	uc.realname = database.GetRealname(&uc.user.User, &uc.network.Network)
 
 	for _, raw := range st.Registration {
-		msg, err := irc.ParseMessage(raw)
+		msg, err := xirc.ParseMessage(raw)
 		if err != nil {
 			uc.logger.Warn("failed to parse resumed registration line", "line", raw, "err", err)
 			continue
@@ -55,15 +55,6 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 			// Applied from st.UserModes below, which is more recent
 		}
 	}
-	if st.Nick == "" {
-		// Fall back to the nick of RPL_WELCOME
-		for _, raw := range st.Registration {
-			if msg, err := irc.ParseMessage(raw); err == nil && msg.Command == irc.RPL_WELCOME && len(msg.Params) > 0 {
-				uc.nick = msg.Params[0]
-			}
-		}
-	}
-
 	for name, value := range st.CapsAvailable {
 		uc.caps.Available[strings.ToLower(name)] = value
 	}

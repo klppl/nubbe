@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +25,12 @@ const (
 	DefaultBufferLines = 20000
 	DefaultBufferBytes = 8 << 20
 	DefaultMaxDetach   = 24 * time.Hour
-	dialTimeout        = 30 * time.Second
-	closeTimeout       = 5 * time.Second
-	streamTimeout      = 60 * time.Second
+	// dialTimeout is shorter than engineproto.Client's default 30s reply
+	// timeout, so a slow dial fails here before nubbed gives up on the
+	// request and leaves a fresh session to be detached unregistered.
+	dialTimeout   = 20 * time.Second
+	closeTimeout  = 5 * time.Second
+	streamTimeout = 60 * time.Second
 )
 
 // Options configure an Engine. Zero buffer limits mean the defaults.
@@ -186,6 +190,11 @@ func (e *Engine) allSessions() []*session {
 
 func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	defer func() {
+		if err := recover(); err != nil {
+			e.options.Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
+		}
+	}()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	// A stalled request gets its own deadline, independent of upstream I/O.
 	conn.SetReadDeadline(time.Now().Add(dialTimeout))
@@ -264,6 +273,9 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 			if st := s.attach(conn); st != nil {
 				return s, st, nil
 			}
+			// Not resumable: the session never registered, or it is
+			// already closing. Replace it with a fresh connection.
+			s.quit("Registration did not complete", time.Now().Add(closeTimeout))
 		} else {
 			s.quit("Connection settings changed", time.Now().Add(closeTimeout))
 		}

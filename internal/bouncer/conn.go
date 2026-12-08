@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/coder/websocket"
+	"github.com/klppl/nubbe/xirc"
 	"github.com/pires/go-proxyproto"
 	"github.com/pires/go-proxyproto/tlvparse"
 	"golang.org/x/time/rate"
@@ -38,9 +39,20 @@ type ircConn interface {
 
 type netConn net.Conn
 
+// netIRCConn reads with a bounded, panic-free reader and writes with
+// irc.Writer.
 type netIRCConn struct {
-	*irc.Conn
+	reader *xirc.Reader
+	writer *irc.Writer
 	netConn
+}
+
+func (nc netIRCConn) ReadMessage() (*irc.Message, error) {
+	return nc.reader.ReadMessage()
+}
+
+func (nc netIRCConn) WriteMessage(msg *irc.Message) error {
+	return nc.writer.WriteMessage(msg)
 }
 
 func (nc netIRCConn) GetPeerCertificate() *x509.Certificate {
@@ -64,8 +76,15 @@ func (nc netIRCConn) GetPeerCertificate() *x509.Certificate {
 	return certs[0]
 }
 
+// newNetIRCConn wraps a client connection. Lines are bounded to the IRCv3
+// client limit, so an unauthenticated peer cannot make nubbed buffer an
+// unbounded line.
 func newNetIRCConn(c net.Conn) ircConn {
-	return netIRCConn{irc.NewConn(c), c}
+	return newBoundedNetIRCConn(c, c, xirc.MaxClientLineLength)
+}
+
+func newBoundedNetIRCConn(c net.Conn, rw io.ReadWriter, maxLine int) ircConn {
+	return netIRCConn{xirc.NewReader(rw, maxLine), irc.NewWriter(rw), c}
 }
 
 // trafficCounters holds atomic per-connection byte and message counters.
@@ -98,11 +117,14 @@ func (c *countingReadWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// newCountingNetIRCConn wraps an upstream server connection, which gets the
+// larger server line limit.
 func newCountingNetIRCConn(c net.Conn, tc *trafficCounters) ircConn {
-	if tc == nil {
-		return newNetIRCConn(c)
+	var rw io.ReadWriter = c
+	if tc != nil {
+		rw = &countingReadWriter{rw: c, traffic: tc}
 	}
-	return netIRCConn{irc.NewConn(&countingReadWriter{rw: c, traffic: tc}), c}
+	return newBoundedNetIRCConn(c, rw, xirc.MaxServerLineLength)
 }
 
 func certFromProxyprotoHeader(header *proxyproto.Header) (*x509.Certificate, error) {
@@ -152,7 +174,7 @@ func (wic *websocketIRCConn) ReadMessage() (*irc.Message, error) {
 			return nil, err
 		}
 	}
-	return irc.ParseMessage(string(b))
+	return xirc.ParseMessage(string(b))
 }
 
 func (wic *websocketIRCConn) WriteMessage(msg *irc.Message) error {

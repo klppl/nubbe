@@ -16,6 +16,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/xirc"
 )
 
 const usage = `usage: nubbectl [-config path] <bouncerserv command...>
@@ -93,15 +94,15 @@ func run(ctx context.Context, cfg *config.Server, words []string) error {
 		return fmt.Errorf("dial %v: %v", path, err)
 	}
 	defer uc.Close()
-	c := irc.NewConn(uc)
-	if err := c.WriteMessage(&irc.Message{
+	r := xirc.NewReader(uc, xirc.MaxServerLineLength)
+	if err := irc.NewWriter(uc).WriteMessage(&irc.Message{
 		Command: "BOUNCERSERV",
 		Params:  []string{quoteWords(words)},
 	}); err != nil {
 		return fmt.Errorf("write: %v", err)
 	}
 	for {
-		m, err := c.ReadMessage()
+		m, err := r.ReadMessage()
 		if err != nil {
 			return fmt.Errorf("read: %v", err)
 		}

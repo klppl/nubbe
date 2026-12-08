@@ -45,10 +45,17 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    matching fingerprint exists, the engine attaches to it (closing any prior
    attached stream first) and sets `Reply.Resumed = true`. Otherwise it
    closes any old session with that ID and dials a fresh IRC connection.
+   Only a session that has seen `001` is resumed: one detached during
+   registration is closed with `QUIT` and replaced. `nubbed` also refuses a
+   resume without a nick: it sends `OpClose` and connects again. The engine's
+   20 s dial timeout is shorter than the client's 30 s reply timeout, so a
+   slow dial fails in the engine rather than leaving an unregistered session.
 3. **Detach.** If the Unix stream closes without `OpClose` (for instance
    when `nubbed` restarts or crashes), the session detaches. The engine
    keeps the IRC connection open, answers `PING`s, tracks IRC state, and
-   buffers incoming lines (adding an IRCv3 `time` tag when missing).
+   buffers incoming lines (adding an IRCv3 `time` tag when missing). Server
+   lines that do not parse (blank, whitespace-only or without a command) are
+   dropped, attached or not.
 4. **Replay and overflow.** On resume, `Reply.State` holds the detach-time
    `SessionState` snapshot, followed on the stream by `State.Buffered` raw
    IRC lines before live traffic resumes. If the buffer exceeds
@@ -59,3 +66,8 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    from the IRC server closes the attached stream (so `nubbed` reconnects
    normally) or drops a detached session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
+6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
+   on the session's reader goroutine, outside the session lock. Locked
+   sections release the lock with `defer`, and the reader, the stream writer
+   and the request handler recover from panics: a panic closes only that
+   session's IRC connection, which tears the session down.

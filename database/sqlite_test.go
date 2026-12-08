@@ -3,8 +3,11 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"testing"
+
+	"gopkg.in/irc.v4"
 )
 
 // SQLite version 0 schema. DO NOT EDIT.
@@ -101,4 +104,34 @@ func TestSqliteServerOptions(t *testing.T) {
 	}
 	defer db.Close()
 	testServerOptionsRoundTrip(t, db)
+}
+
+// A stored line without a command must not panic the history reader.
+func TestSqliteListMessagesTagOnly(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	user := &User{Username: "alice"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	network := NewNetwork("irc+insecure://localhost")
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatal(err)
+	}
+	msg := &irc.Message{
+		Tags:   irc.Tags{"time": "2026-01-01T00:00:00.000Z"},
+		Prefix: &irc.Prefix{},
+	}
+	if _, err := db.StoreMessages(ctx, network.ID, "#c", []*irc.Message{msg}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ListMessages(ctx, network.ID, "#c", &MessageOptions{Events: true, Limit: 10})
+	if err == nil {
+		t.Fatal("ListMessages() of a tag-only line: want an error")
+	}
 }
