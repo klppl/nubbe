@@ -59,7 +59,7 @@ func (t *tracker) track(line string, msg *irc.Message) {
 		}
 		t.Registration = []string{line}
 	case "002", "003", "004", "396", "005", "221":
-		t.Registration = append(t.Registration, line)
+		t.addRegistration(msg.Command, line)
 		switch msg.Command {
 		case "005":
 			for _, param := range params[1:] {
@@ -130,6 +130,21 @@ func (t *tracker) track(line string, msg *irc.Message) {
 			}
 		}
 	}
+}
+
+// addRegistration records a registration line to replay on resume. A later
+// 221 (user modes) or 396 (displayed host) supersedes the earlier one, so
+// the list does not grow with every mode or host change.
+func (t *tracker) addRegistration(command, line string) {
+	if command == "221" || command == "396" {
+		for i, prev := range t.Registration {
+			if msg, err := irc.ParseMessage(prev); err == nil && msg.Command == command {
+				t.Registration[i] = line
+				return
+			}
+		}
+	}
+	t.Registration = append(t.Registration, line)
 }
 
 func (t *tracker) removeChannel(name string) {
