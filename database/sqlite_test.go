@@ -97,8 +97,13 @@ func TestSqliteMessageIDsAfterRetention(t *testing.T) {
 			if mode == "new" {
 				upgrade()
 			} else {
-				exec(strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1))
-				exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1))
+				legacySchema := strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1)
+				for _, table := range []string{"User", "Network"} {
+					legacySchema = strings.ReplaceAll(legacySchema, " history_id TEXT NOT NULL DEFAULT "+`''`+",\n", "")
+					legacySchema = strings.ReplaceAll(legacySchema, "CREATE UNIQUE INDEX "+table+"_history_id ON "+table+"(history_id) WHERE history_id <> "+`''`+";", "")
+				}
+				exec(legacySchema)
+				exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-2))
 			}
 
 			now := time.Now().UTC()

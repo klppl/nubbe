@@ -254,6 +254,12 @@ func (s *Server) Start() error {
 		return err
 	}
 
+	if cfg := s.Config().MsgStore; cfg.Driver == msgstore.DriverFS {
+		if err := msgstore.MigrateFSHistory(context.TODO(), cfg.Source, s.db, users, s.Logger); err != nil {
+			return fmt.Errorf("migrate filesystem history: %w", err)
+		}
+	}
+
 	s.warnInsecureNetworks(context.TODO(), users)
 
 	if err := s.loadDebugTargets(context.TODO()); err != nil {
@@ -958,7 +964,7 @@ func (s *Server) deleteExpiredMessages(ctx context.Context) error {
 			return fmt.Errorf("failed to delete expired messages from db: %w", err)
 		}
 	case msgstore.DriverFS:
-		if err := msgstore.DeleteMessagesBefore(s.Config().MsgStore.Source, before); err != nil {
+		if err := msgstore.DeleteMessagesBefore(msgstore.FSHistoryRoot(s.Config().MsgStore.Source), before); err != nil {
 			if errors.Is(err, msgstore.ErrCleanup) {
 				s.Logger.Error("failed to cleanup empty message store directories", "err", err)
 				break

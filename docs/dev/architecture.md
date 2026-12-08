@@ -53,3 +53,15 @@ the retained rows and any higher persisted database replay cursors.
 
 The database and external stores have separate write paths. Stop the daemon
 and all other writers before taking a [coordinated snapshot](../backup).
+
+## Filesystem history identity
+
+SQLite and PostgreSQL persist independent history IDs for user and network
+rows. The filesystem store uses these IDs while replay cursors still use
+the database network ID, date and file offset. Startup moves each
+unambiguous legacy directory by rename, preserving file offsets, then
+records completion under the active root.
+
+The offline `contrib/migrate-logs` importer recognizes both layouts. For the
+ID-keyed layout, it needs the account and network IDs from the database used
+with that history directory.

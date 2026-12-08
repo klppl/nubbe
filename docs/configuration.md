@@ -80,13 +80,22 @@ in the man page.
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs. The rotation size limit is 8,796,093,022,207 MiB. |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
 
-Use a dedicated, case-sensitive directory for `message-store fs`. User and
-network directory names can collide on case-insensitive volumes. On disk,
-use names that remain distinct after filesystem normalization and after
-Nubbe replaces slashes with hyphens. Retention matches regular files in the `user/network/target/YYYY-MM-DD.log` layout.
-Deleting a user through Nubbe moves the account's history into a private
-`.nubbe-deleted@*` directory under the history root. These archives are kept
-outside automatic retention and can be removed by the operator.
+Use a dedicated directory for `message-store fs`. New history is stored under
+`.nubbe-history@v2/<account-id>/<network-id>/`. Renaming a network keeps its
+history, and recreating an account or network starts with no history. Deleting
+a user moves their history into a private `.nubbe-deleted@*` directory outside
+automatic retention. Deleted network history stays under its old ID and
+remains subject to retention.
+
+### Upgrading filesystem history
+
+Back up the database and history directory together before upgrading. At first
+startup, Nubbe uses the current database names to move legacy histories into
+the new layout and writes a migration marker. Case or escaped-name collisions,
+unmatched directories and conflicting destinations are left in the legacy
+layout with a startup warning. An interrupted migration resumes on restart.
+Review warnings before moving any leftover data manually. Legacy directories
+left behind are outside automatic retention.
 
 The per-IP limits count an IPv6 client by its /64. They apply to IRC and
 WebSocket clients, not to Unix sockets. Behind a reverse proxy, set

@@ -443,7 +443,7 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 		}
 	}
 
-	if err := s.srv.deleteUserRecord(ctx, record.ID, record.Username); err != nil {
+	if err := s.srv.deleteUserRecord(ctx, record.ID, record.HistoryID); err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
 	s.srv.forgetDebugTargets(username)
@@ -467,7 +467,7 @@ func (s *adminService) deleteSelf(id int64, release func()) {
 			logger.Error("failed to stop user", "user", u.Username, "err", err)
 			return
 		}
-		if err := s.srv.deleteUserRecord(ctx, id, u.Username); err != nil {
+		if err := s.srv.deleteUserRecord(ctx, id, u.HistoryID); err != nil {
 			logger.Error("failed to delete user", "user", u.Username, "err", err)
 			return
 		}

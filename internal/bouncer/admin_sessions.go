@@ -61,14 +61,14 @@ func (s *Server) persistUserUpdate(ctx context.Context, id int64, update databas
 	return nil
 }
 
-func (s *Server) deleteUserRecord(ctx context.Context, id int64, username string) error {
+func (s *Server) deleteUserRecord(ctx context.Context, id int64, historyID string) error {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
 	config := s.Config().MsgStore
 	restore := func() error { return nil }
 	if config.Driver == msgstore.DriverFS {
 		var err error
-		restore, err = msgstore.QuarantineUserHistory(config.Source, username)
+		restore, err = msgstore.QuarantineUserHistory(config.Source, historyID)
 		if err != nil {
 			return fmt.Errorf("failed to quarantine filesystem history: %w", err)
 		}

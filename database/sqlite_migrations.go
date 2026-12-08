@@ -245,6 +245,14 @@ CREATE TABLE server_setting (
 );
 	`,
 	sqliteMessageIDMigration,
+	`
+ ALTER TABLE User ADD COLUMN history_id TEXT NOT NULL DEFAULT '';
+ UPDATE User SET history_id = lower(hex(randomblob(16)));
+ CREATE UNIQUE INDEX User_history_id ON User(history_id) WHERE history_id <> '';
+ ALTER TABLE Network ADD COLUMN history_id TEXT NOT NULL DEFAULT '';
+ UPDATE Network SET history_id = lower(hex(randomblob(16)));
+ CREATE UNIQUE INDEX Network_history_id ON Network(history_id) WHERE history_id <> '';
+ `,
 }
 
 const sqliteMessageIDMigration = `
