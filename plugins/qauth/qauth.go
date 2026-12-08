@@ -14,6 +14,7 @@ package qauth
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"strings"
@@ -41,6 +42,8 @@ const (
 	defaultHideTimeout = 3 * time.Second
 	// reauthInterval rate-limits re-authentication requested by Q.
 	reauthInterval = time.Minute
+	echoTTL        = 30 * time.Second
+	maxEchoes      = 32
 )
 
 var bouncerPrefix = &irc.Prefix{Name: "BouncerServ", User: "BouncerServ", Host: "BouncerServ"}
@@ -68,6 +71,11 @@ const (
 	phaseFailed
 )
 
+type echoEntry struct {
+	hash    [32]byte
+	expires time.Time
+}
+
 type session struct {
 	host         plugin.Host
 	nick         string
@@ -79,8 +87,8 @@ type session struct {
 	lastError    string
 	lastAuth     time.Time
 	lastResultAt time.Time
-	hidden       bool           // +x applied
-	echoes       map[string]int // texts we sent to Q, to drop echo-message copies
+	hidden       bool        // +x applied
+	echoes       []echoEntry // hashed texts we sent to Q, to drop echo-message copies
 }
 
 // Plugin is the qauth plugin. A single instance serves every user.
@@ -168,7 +176,7 @@ func credentials(h plugin.Host, user, network string) (username, password string
 // holding channel joins until it completes. A session resumed by
 // nubbe-engine is only tracked.
 func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	s := &session{host: ev.Host, nick: ev.Nick, echoes: make(map[string]int)}
+	s := &session{host: ev.Host, nick: ev.Nick}
 	p.mu.Lock()
 	if old := p.sessions[sessionKey(ev.User, ev.Network)]; old != nil {
 		old.stop()
@@ -206,6 +214,7 @@ func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 // stop cancels the timer and releases joins.
 func (s *session) stop() {
 	s.gen++
+	s.echoes = nil
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -214,6 +223,42 @@ func (s *session) stop() {
 		s.release()
 		s.release = nil
 	}
+}
+
+func (s *session) pruneEchoes(now time.Time) {
+	if len(s.echoes) == 0 {
+		return
+	}
+	kept := s.echoes[:0]
+	for _, e := range s.echoes {
+		if now.Before(e.expires) {
+			kept = append(kept, e)
+		}
+	}
+	s.echoes = kept
+}
+
+func (s *session) recordEcho(text string, now time.Time) {
+	s.pruneEchoes(now)
+	if len(s.echoes) >= maxEchoes {
+		s.echoes = s.echoes[1:]
+	}
+	s.echoes = append(s.echoes, echoEntry{
+		hash:    sha256.Sum256([]byte(text)),
+		expires: now.Add(echoTTL),
+	})
+}
+
+func (s *session) consumeEcho(text string, now time.Time) bool {
+	s.pruneEchoes(now)
+	sum := sha256.Sum256([]byte(text))
+	for i, e := range s.echoes {
+		if e.hash == sum {
+			s.echoes = append(s.echoes[:i], s.echoes[i+1:]...)
+			return true
+		}
+	}
+	return false
 }
 
 // setPhase moves to a new phase and (re)arms the timeout, if any.
@@ -273,7 +318,7 @@ func (p *Plugin) startLocked(user, network string, s *session, release func()) {
 }
 
 func (p *Plugin) toQ(user, network string, s *session, text string) {
-	s.echoes[text]++
+	s.recordEcho(text, p.now())
 	msg := &irc.Message{Command: "PRIVMSG", Params: []string{qTarget, text}}
 	if err := s.host.SendToUpstream(user, network, msg); err != nil {
 		s.host.Logger().Warn("qauth: failed to message Q", "user", user, "network", network, "err", err)
@@ -358,9 +403,28 @@ func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) 
 			return nil
 		}
 	}
-	s := &session{host: h, nick: nick, echoes: make(map[string]int)}
+	s := &session{host: h, nick: nick}
 	p.sessions[key] = s
 	return s
+}
+
+// parseUserModeX parses an IRC user MODE string (such as "-i+x" or "+ix-x")
+// and reports whether user mode x was toggled and its resulting state.
+func parseUserModeX(modes string) (changed, set bool) {
+	sign := byte(0)
+	for i := 0; i < len(modes); i++ {
+		switch modes[i] {
+		case '+', '-':
+			sign = modes[i]
+		case 'x':
+			if sign == '+' {
+				changed, set = true, true
+			} else if sign == '-' {
+				changed, set = true, false
+			}
+		}
+	}
+	return changed, set
 }
 
 // OnUpstreamMessage drives the login and hides it from clients and history.
@@ -386,10 +450,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 		return plugin.Continue
 	case "MODE":
-		if s.phase == phaseHide && len(msg.Params) >= 2 && strings.EqualFold(msg.Params[0], s.nick) &&
-			strings.HasPrefix(msg.Params[1], "+") && strings.Contains(msg.Params[1], "x") {
-			s.hidden = true
-			p.finishLocked(ev.User, ev.Network, s)
+		if len(msg.Params) >= 2 && strings.EqualFold(msg.Params[0], s.nick) {
+			if changed, set := parseUserModeX(msg.Params[1]); changed {
+				s.hidden = set
+				if set && s.phase == phaseHide {
+					p.finishLocked(ev.User, ev.Network, s)
+				}
+			}
 		}
 		return plugin.Continue
 	case "PRIVMSG", "NOTICE":
@@ -403,10 +470,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	// echo-message copy of something we sent to Q: never let it reach
 	// clients or history (it may contain the password).
-	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, s.nick) && s.echoes[text] > 0 {
-		if s.echoes[text]--; s.echoes[text] == 0 {
-			delete(s.echoes, text)
-		}
+	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, s.nick) && s.consumeEcho(text, p.now()) {
 		return plugin.Drop
 	}
 
@@ -460,7 +524,9 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	// Q asks us to authenticate (e.g. after a services restart).
 	asked := strings.Contains(lower, "not authed") ||
-		(strings.Contains(lower, "authenticate") && !(s.phase == phaseDone && s.account != ""))
+		strings.Contains(lower, "must be authed") ||
+		strings.Contains(lower, "need to be authed") ||
+		strings.Contains(lower, "please authenticate")
 	if asked {
 		if s.lastAuth.IsZero() || p.now().Sub(s.lastAuth) >= reauthInterval {
 			if _, _, ok := credentials(s.host, ev.User, ev.Network); ok {
@@ -637,6 +703,11 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 			return err
 		}
 	}
+	p.mu.Lock()
+	if s := p.sessions[sessionKey(cc.User, network)]; s != nil {
+		s.echoes = nil
+	}
+	p.mu.Unlock()
 	cc.Reply("qauth: cleared the Q account for " + network)
 	return nil
 }
