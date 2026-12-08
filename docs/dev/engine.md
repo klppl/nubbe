@@ -33,7 +33,9 @@ sides reject mismatched versions with `CodeVersion`.
 | `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`) for admin inspection |
 
 Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
-`dial_failed`, `not_found`, `internal`) and human-readable `error`.
+`dial_failed`, `not_found`, `internal`) and human-readable `error`. A
+`connect` that loses a race with engine shutdown (dialed, but quit before it
+attached) fails with `internal`, not `dial_failed`.
 
 ## Session lifecycle
 
@@ -57,7 +59,8 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    lines that do not parse (blank, whitespace-only or without a command) are
    dropped, attached or not.
 4. **Replay and overflow.** On resume, `Reply.State` holds the detach-time
-   `SessionState` snapshot, followed on the stream by `State.Buffered` raw
+   `SessionState` snapshot (its `registration` lines keep only the latest
+   `221` and `396`), followed on the stream by `State.Buffered` raw
    IRC lines before live traffic resumes. If the buffer exceeds
    `-buffer-lines` or `-buffer-bytes`, buffered lines are dropped,
    `State.Gap` is set, `State.Buffered` is `0`, and `Reply.State` reflects
