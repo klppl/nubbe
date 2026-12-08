@@ -48,7 +48,9 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 3. **Detach.** If the Unix stream closes without `OpClose` (for instance
    when `nubbed` restarts or crashes), the session detaches. The engine
    keeps the IRC connection open, answers `PING`s, tracks IRC state, and
-   buffers incoming lines (adding an IRCv3 `time` tag when missing).
+   buffers incoming lines (adding an IRCv3 `time` tag when missing). Server
+   lines that do not parse (blank, whitespace-only or without a command) are
+   dropped, attached or not.
 4. **Replay and overflow.** On resume, `Reply.State` holds the detach-time
    `SessionState` snapshot, followed on the stream by `State.Buffered` raw
    IRC lines before live traffic resumes. If the buffer exceeds

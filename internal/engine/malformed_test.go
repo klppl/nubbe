@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/klppl/nubbe/internal/engineproto"
+	"github.com/klppl/nubbe/xirc"
 )
 
 // A tag-only line used to panic the parser on the session's reader goroutine
@@ -98,4 +99,32 @@ func TestPanicDetaching(t *testing.T) {
 	nb.Close()
 	srv.expectClosed()
 	waitSessions(t, client, func(s []engineproto.SessionInfo) bool { return len(s) == 0 })
+}
+
+// Blank and whitespace-only lines received while detached used to be replayed
+// as "@time=… ", a tag-only line that crashed the resuming nubbed.
+func TestBlankLineNotReplayed(t *testing.T) {
+	_, client, _ := testEngine(t, Options{Now: func() time.Time { return epoch }})
+	addr, accept := fakeIRC(t, nil)
+	dial := &engineproto.DialOptions{Addr: addr}
+	nb, _ := connect(t, client, dial)
+	srv := accept()
+	srv.send(":irc 001 foo :Welcome")
+	nb.expect(":irc 001 foo :Welcome")
+	nb.Close()
+	waitDetached(t, client, 0, false)
+
+	srv.send("", "   ", "@a ", ":a!b@c PRIVMSG foo :hi")
+	waitDetached(t, client, 1, false)
+	next, rep := connect(t, client, dial)
+	if !rep.Resumed || rep.State.Buffered != 1 {
+		t.Fatalf("unexpected resume: %+v", rep.State)
+	}
+	line := next.read()
+	if _, err := xirc.ParseMessage(line); err != nil {
+		t.Fatalf("replayed line %q: %v", line, err)
+	}
+	if want := "@time=2026-12-07T21:00:00.123Z :a!b@c PRIVMSG foo :hi"; line != want {
+		t.Fatalf("got %q, want %q", line, want)
+	}
 }

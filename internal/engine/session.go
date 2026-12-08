@@ -21,8 +21,7 @@ type frame struct {
 	raw    string
 	replay string
 	at     time.Time
-	// msg is raw parsed once by readServer, outside the session lock. It is
-	// nil when raw is not a valid IRC message.
+	// msg is raw parsed once by readServer, outside the session lock.
 	msg *irc.Message
 }
 
@@ -360,7 +359,17 @@ func (s *session) readUpstream() (err error) {
 		if err != nil {
 			return err
 		}
-		s.receive(frame{raw: line, at: s.engine.options.Now(), msg: parseMessage(line)})
+		msg := parseMessage(line)
+		if msg == nil {
+			// Blank, whitespace-only and command-less lines carry nothing
+			// to track or deliver. Buffered while detached, they would be
+			// replayed as a tag-only "@time=… " line that nubbed rejects.
+			if strings.TrimSpace(line) != "" {
+				s.engine.options.Logger.Debug("dropping malformed IRC line", "session", s.id, "line", rawMessage(line))
+			}
+			continue
+		}
+		s.receive(frame{raw: line, at: s.engine.options.Now(), msg: msg})
 	}
 }
 
