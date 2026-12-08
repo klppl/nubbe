@@ -49,6 +49,7 @@ type pluginEntry struct {
 
 	description         string
 	optIn               bool
+	serverOnly          bool
 	settings            []Setting
 	settingByKey        map[string]Setting
 	serverSettings      []Setting
@@ -64,6 +65,7 @@ type Info struct {
 	Commands    []string
 	Settings    []Setting
 	OptIn       bool
+	ServerOnly  bool
 	Disabled    bool
 }
 
@@ -157,7 +159,7 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 		var entry *pluginEntry
 		if opts.Reuse != nil && opts.Reuse.registry == reg {
 			old := opts.Reuse.byName[pc.Name]
-			if old != nil && maps.EqualFunc(old.config, pc.Config, slices.Equal[[]string]) {
+			if old != nil && !old.disabled.Load() && maps.EqualFunc(old.config, pc.Config, slices.Equal[[]string]) {
 				entry = old
 				m.reused[pc.Name] = true
 			}
@@ -201,7 +203,7 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 				return nil, fmt.Errorf("plugin: command %q from %q conflicts with %q", cmd.Name, pc.Name, prev)
 			}
 			seenCmds[key] = pc.Name
-			cmd.Handler = m.wrapCommandHandler(entry, cmd.Name, cmd.Handler)
+			cmd.Handler = m.wrapCommandHandler(entry, cmd)
 			m.commands = append(m.commands, cmdEntry{entry: entry, cmd: cmd})
 		}
 	}
@@ -248,23 +250,23 @@ func (m *Manager) recordPanic(entry *pluginEntry, hook string, recovered any) {
 
 func (m *Manager) wrapCommandHandler(
 	entry *pluginEntry,
-	cmdName string,
-	handler func(ctx context.Context, cmdCtx *CommandContext, args []string) error,
+	cmd Command,
 ) func(ctx context.Context, cmdCtx *CommandContext, args []string) error {
+	handler := cmd.Handler
 	return func(ctx context.Context, cmdCtx *CommandContext, args []string) (err error) {
 		if entry.disabled.Load() {
 			return fmt.Errorf("plugin %q is disabled", entry.name)
 		}
 		if cmdCtx != nil {
-			if cmdCtx.User != "" && !entry.enabledFor(cmdCtx.User, cmdCtx.Network) {
+			if !cmd.Admin && cmdCtx.User != "" && !entry.enabledFor(cmdCtx.User, cmdCtx.Network) {
 				return fmt.Errorf("plugin %q is not enabled for you (use \"plugin enable %s\")", entry.name, entry.name)
 			}
 			cmdCtx.Host = entry.hostOr(cmdCtx.Host)
 		}
 		defer func() {
 			if r := recover(); r != nil {
-				m.recordPanic(entry, "Command:"+cmdName, r)
-				err = fmt.Errorf("plugin %q command %q failed unexpectedly", entry.name, cmdName)
+				m.recordPanic(entry, "Command:"+cmd.Name, r)
+				err = fmt.Errorf("plugin %q command %q failed unexpectedly", entry.name, cmd.Name)
 			}
 		}()
 		return handler(ctx, cmdCtx, args)
@@ -311,6 +313,7 @@ func (m *Manager) PluginInfos() []Info {
 			Commands:    slices.Clone(e.commands),
 			Settings:    slices.Clone(e.settings),
 			OptIn:       e.optIn,
+			ServerOnly:  e.serverOnly,
 			Disabled:    e.disabled.Load(),
 		}
 	}
@@ -547,6 +550,25 @@ func (m *Manager) Commands() []Command {
 			continue
 		}
 		out = append(out, c.cmd)
+	}
+	return out
+}
+
+// PluginCommands returns the BouncerServ commands registered by the named
+// plugin, or nil if the plugin is unknown or disabled.
+func (m *Manager) PluginCommands(name string) []Command {
+	if m == nil {
+		return nil
+	}
+	e, ok := m.byName[name]
+	if !ok || e.disabled.Load() || len(e.commandDefs) == 0 {
+		return nil
+	}
+	out := make([]Command, 0, len(e.commandDefs))
+	for i := range m.commands {
+		if m.commands[i].entry == e {
+			out = append(out, m.commands[i].cmd)
+		}
 	}
 	return out
 }

@@ -107,6 +107,9 @@ type MessageEvent struct {
 	// Msg is the IRC message being processed. Follow copy-on-write rules before
 	// mutating it.
 	Msg *irc.Message
+	// Extra holds additional IRC messages to send immediately after Msg in
+	// order (supported by UpstreamSendHook for splitting long lines).
+	Extra []*irc.Message
 	// Host provides safe asynchronous callbacks into the bouncer core.
 	Host Host
 

@@ -396,3 +396,55 @@ func TestService_plugin(t *testing.T) {
 		}
 	}
 }
+
+func TestServerOnlyPluginOmittedAndAdminCommandNotBlocked(t *testing.T) {
+	db := createTempSqliteDB(t)
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{
+		{Name: "fail2ban"},
+		{Name: userPluginsTestName},
+	}, plugin.Options{Logger: srv.Logger})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	srv.SetPlugins(mgr)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	t.Cleanup(srv.Shutdown)
+
+	svc := srv.AdminService()
+	ctx := context.Background()
+	if _, err := svc.CreateUser(ctx, "boss", adminapi.UserParams{Password: ptr(testPassword), Admin: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// fail2ban is server-only and must not appear on per-user plugin lists.
+	plugins, err := svc.ListUserPlugins(ctx, "boss", 0)
+	if err != nil {
+		t.Fatalf("ListUserPlugins: %v", err)
+	}
+	for _, p := range plugins {
+		if p.Name == "fail2ban" {
+			t.Fatalf("server-only plugin fail2ban appeared in ListUserPlugins: %+v", plugins)
+		}
+	}
+	if err := svc.SetUserPluginEnabled(ctx, "boss", 0, "fail2ban", ptr(false)); !errors.Is(err, adminapi.ErrInvalid) {
+		t.Fatalf("SetUserPluginEnabled(fail2ban) = %v, want ErrInvalid", err)
+	}
+
+	// Even if a stale per-user enabled=false row exists in storage, admin
+	// commands on fail2ban must still execute.
+	if err := srv.pluginData.set(ctx, "fail2ban", plugin.KindSetting, "boss", "", plugin.EnabledKey, "false"); err != nil {
+		t.Fatalf("pluginData.set: %v", err)
+	}
+	boss := srv.getUser("boss")
+	out, err := runServiceAs(t, srv, boss, "fail2ban list")
+	if err != nil {
+		t.Fatalf("fail2ban list failed when disabled per-user: %v", err)
+	}
+	if len(out) == 0 {
+		t.Fatal("expected output from fail2ban list")
+	}
+}

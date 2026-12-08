@@ -45,6 +45,12 @@ func handleServiceHelp(ctx *serviceContext, params []string) error {
 		return nil
 	}
 	if len(params) >= 1 && (params[0] == "plugin" || params[0] == "plugins") && len(params) == 2 && ctx.pluginExists(params[1]) {
+		if ctx.pluginServerOnly(params[1]) {
+			if ctx.printPluginCommandsHelp(params[1]) {
+				return nil
+			}
+			return ctx.withSuggestion(fmt.Errorf("unknown command %q", params[1]), params)
+		}
 		return handleServicePluginFirst(ctx, params[1], nil)
 	}
 	cmd, rest, err := serviceCommands.Get(params)
@@ -52,8 +58,13 @@ func handleServiceHelp(ctx *serviceContext, params []string) error {
 		if ctx.srv != nil && ctx.srv.pluginManager() != nil && ctx.srv.handlePluginServiceHelp(ctx, params) {
 			return nil
 		}
-		if ctx.pluginExists(params[0]) {
-			return handleServicePluginFirst(ctx, params[0], nil)
+		if len(params) == 1 && ctx.pluginExists(params[0]) {
+			if ctx.printPluginCommandsHelp(params[0]) {
+				return nil
+			}
+			if !ctx.pluginServerOnly(params[0]) && ctx.user != nil {
+				return handleServicePluginFirst(ctx, params[0], nil)
+			}
 		}
 		return ctx.withSuggestion(err, params)
 	}
@@ -140,6 +151,14 @@ func (ctx *serviceContext) pluginExists(name string) bool {
 	return m != nil && slices.Contains(m.Plugins(), name)
 }
 
+func (ctx *serviceContext) pluginServerOnly(name string) bool {
+	if ctx.srv == nil {
+		return false
+	}
+	meta, ok := ctx.srv.pluginManager().ServerMetadata(name)
+	return ok && meta.ServerOnly
+}
+
 // withSuggestion adds a "did you mean" hint to a command lookup error.
 func (ctx *serviceContext) withSuggestion(err error, words []string) error {
 	if len(words) == 0 || strings.Contains(err.Error(), "ambiguous") {
@@ -163,7 +182,12 @@ func (ctx *serviceContext) withSuggestion(err error, words []string) error {
 		candidates = append(candidates, name)
 	}
 	if i == 0 && ctx.srv != nil && ctx.srv.pluginManager() != nil {
-		candidates = append(candidates, ctx.srv.pluginManager().Plugins()...)
+		for _, info := range ctx.srv.pluginManager().PluginInfos() {
+			if info.ServerOnly && !ctx.admin {
+				continue
+			}
+			candidates = append(candidates, info.Name)
+		}
 		var pluginCmds []string
 		ctx.srv.appendPluginCommandHelp(ctx.admin, &pluginCmds)
 		for _, c := range pluginCmds {
@@ -415,18 +439,53 @@ func (ctx *serviceContext) runOwnPluginCommand(name string, args []string) (bool
 	return false, nil
 }
 
-// pluginCommands lists the BouncerServ commands a plugin provides.
-func (ctx *serviceContext) pluginCommands(name string) []string {
-	plugins, err := ctx.adminService().ListServerPlugins(ctx)
-	if err != nil {
+// pluginCommandDefs lists the BouncerServ commands a plugin provides that the
+// caller is allowed to see.
+func (ctx *serviceContext) pluginCommandDefs(name string) []plugin.Command {
+	if ctx.srv == nil {
 		return nil
 	}
-	for _, p := range plugins {
-		if p.Name == name {
-			return p.Commands
+	var out []plugin.Command
+	for _, cmd := range ctx.srv.pluginManager().PluginCommands(name) {
+		if cmd.Admin && !ctx.admin {
+			continue
 		}
+		out = append(out, cmd)
 	}
-	return nil
+	return out
+}
+
+// pluginCommands lists the BouncerServ command names a plugin provides that the
+// caller is allowed to see.
+func (ctx *serviceContext) pluginCommands(name string) []string {
+	defs := ctx.pluginCommandDefs(name)
+	if len(defs) == 0 {
+		return nil
+	}
+	names := make([]string, len(defs))
+	for i, cmd := range defs {
+		names[i] = cmd.Name
+	}
+	return names
+}
+
+func (ctx *serviceContext) printPluginCommandsHelp(name string) bool {
+	defs := ctx.pluginCommandDefs(name)
+	if len(defs) == 0 {
+		return false
+	}
+	ctx.print(name + " commands:")
+	for _, cmd := range defs {
+		line := "  " + cmd.Name
+		if cmd.Usage != "" {
+			line += " " + cmd.Usage
+		}
+		if cmd.Desc != "" {
+			line += ": " + cmd.Desc
+		}
+		ctx.print(line)
+	}
+	return true
 }
 
 // handleServicePluginDescribe shows everything about one plugin: state,
@@ -459,7 +518,7 @@ func handleServicePluginDescribe(ctx *serviceContext, name string) error {
 		}
 	}
 	if cmds := ctx.pluginCommands(name); len(cmds) > 0 {
-		ctx.print("commands: " + strings.Join(cmds, ", ") + fmt.Sprintf(` (type "help %s" for usage)`, strings.Fields(cmds[0])[0]))
+		ctx.print("commands: " + strings.Join(cmds, ", ") + fmt.Sprintf(` (type "help %s" for usage)`, cmds[0]))
 	}
 	hint := fmt.Sprintf("turn it on or off: plugin %s on|off", name)
 	if len(actions) > 0 {
@@ -656,7 +715,9 @@ func changeServerPluginOption(ctx *serviceContext, name, key string, values []st
 	if !p.Loaded {
 		return fmt.Errorf(`plugin %s isn't loaded: use "server plugin load %s %s=..."`, name, name, key)
 	}
-	isSecret := false
+	if !p.Configurable {
+		return fmt.Errorf("plugin %s has no options", name)
+	}
 	if p.Typed {
 		i := slices.IndexFunc(p.Settings, func(st plugin.Setting) bool { return st.Key == key })
 		if i < 0 {
@@ -669,21 +730,8 @@ func changeServerPluginOption(ctx *serviceContext, name, key string, values []st
 			}
 			return fmt.Errorf("plugin %s has no option %q (options: %s)", name, key, strings.Join(keys, ", "))
 		}
-		isSecret = p.Settings[i].Type == plugin.SettingSecret
 	}
-	cfg := make(map[string][]string, len(p.Values)+1)
-	for k, v := range p.Values {
-		cfg[k] = slices.Clone(v)
-	}
-	switch {
-	case values != nil:
-		cfg[key] = values
-	case isSecret:
-		cfg[key] = []string{""}
-	default:
-		delete(cfg, key)
-	}
-	if err := ctx.adminService().UpdateServerPluginConfig(ctx, name, cfg); err != nil {
+	if err := ctx.adminService().updateServerPluginOption(ctx, name, key, values); err != nil {
 		return serverPluginError(err, name, "configure")
 	}
 	if values == nil {

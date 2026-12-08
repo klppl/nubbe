@@ -305,3 +305,61 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 		t.Fatalf("expected auto-reply via Host.UpstreamNick, got %+v", sent)
 	}
 }
+
+func TestDedupCapEvictsOldestAndStillDeduplicatesNewSenders(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	var inst *Plugin
+	env := plugintest.New(t, func() plugin.Plugin {
+		inst = New().(*Plugin)
+		inst.rateLimit = 100
+		inst.maxReplied = 3
+		inst.nowFn = func() time.Time { return now }
+		return inst
+	}, nil)
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "alice", "libera", "message", "Away")
+	env.Connected("alice", "libera", "alice")
+
+	// Fill cap with s1, s2, s3.
+	for _, s := range []string{"s1", "s2", "s3"} {
+		now = now.Add(time.Second)
+		env.Upstream("alice", "libera", ":"+s+"!u@host PRIVMSG alice :hi")
+	}
+	if sent := env.Backend.Sent(); len(sent) != 3 {
+		t.Fatalf("initial replies = %d, want 3", len(sent))
+	}
+
+	// Fourth distinct sender s4 evicts oldest (s1) and IS inserted into seen,
+	// so a second PM from s4 does NOT trigger another auto-reply.
+	now = now.Add(time.Second)
+	env.Upstream("alice", "libera", ":s4!u@host PRIVMSG alice :first")
+	if sent := env.Backend.Sent(); len(sent) != 1 {
+		t.Fatalf("first PM from s4 got %d replies, want 1", len(sent))
+	}
+	now = now.Add(time.Second)
+	env.Upstream("alice", "libera", ":s4!u@host PRIVMSG alice :second")
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("second PM from s4 was not deduplicated: %+v", sent)
+	}
+
+	inst.mu.Lock()
+	seen := inst.replied[userNet{"alice", "libera"}]
+	_, hasS1 := seen["s1"]
+	_, hasS4 := seen["s4"]
+	size := len(seen)
+	inst.mu.Unlock()
+	if size != 3 || hasS1 || !hasS4 {
+		t.Fatalf("seen map after eviction: size=%d hasS1=%v hasS4=%v", size, hasS1, hasS4)
+	}
+
+	// Disconnecting clears nicks, replied, AND sentAt.
+	env.Manager.UpstreamDisconnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera"})
+	inst.mu.Lock()
+	_, hasSentAt := inst.sentAt[userNet{"alice", "libera"}]
+	_, hasReplied := inst.replied[userNet{"alice", "libera"}]
+	_, hasNick := inst.nicks[userNet{"alice", "libera"}]
+	inst.mu.Unlock()
+	if hasSentAt || hasReplied || hasNick {
+		t.Fatalf("disconnect leaked state: sentAt=%v replied=%v nicks=%v", hasSentAt, hasReplied, hasNick)
+	}
+}

@@ -191,6 +191,9 @@ func (*fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.V
 	if len(msg.Params) != 2 || ev.Host.Setting(ev.User, ev.Network, "encrypt-outgoing") != "true" {
 		return plugin.Continue
 	}
+	if msg.Command == "TOPIC" && msg.Params[1] == "" {
+		return plugin.Continue
+	}
 	text, left, right := action(msg.Params[1])
 	if _, ok := payload(text); ok || (msg.Command == "NOTICE" && exchangeCommand(text) != "") {
 		return plugin.Continue
@@ -232,10 +235,7 @@ func (*fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.V
 		next := first.Copy()
 		delete(next.Tags, "label")
 		next.Params[1] = left + encrypt(block, mode, chunk) + right
-		if err := ev.Host.SendToUpstream(ev.User, ev.Network, next); err != nil {
-			notify(ev.Host, ev.User, ev.Network, "FiSH could not queue all encrypted fragments.")
-			break
-		}
+		ev.Extra = append(ev.Extra, next)
 	}
 	return plugin.Continue
 }
@@ -383,11 +383,7 @@ func maskKey(key string) string {
 	if len(key) == 1 {
 		unit = "byte"
 	}
-	runes := []rune(key)
-	if len(runes) <= 4 {
-		return fmt.Sprintf("… (%d %s)", len(key), unit)
-	}
-	return fmt.Sprintf("%s… (%d %s)", string(runes[:2]), len(key), unit)
+	return fmt.Sprintf("set (%d %s)", len(key), unit)
 }
 
 func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
@@ -435,7 +431,7 @@ func (*fish) Actions() []plugin.Action {
 			Scope: plugin.ScopeNetwork,
 			Fields: []plugin.Setting{
 				{Key: "target", Label: "Target", Help: "Nick or channel name", Type: plugin.SettingText},
-				{Key: "key", Label: "Key", Help: "1–56 IRC-safe bytes (never shown back)", Type: plugin.SettingSecret},
+				{Key: "key", Label: "Key", Help: "1–56 IRC-safe bytes (hidden in the web UI; visible via fish showkey)", Type: plugin.SettingSecret},
 				{Key: "mode", Label: "Mode", Type: plugin.SettingSelect, Options: []string{"cbc", "ecb"}, Default: "cbc"},
 			},
 		},

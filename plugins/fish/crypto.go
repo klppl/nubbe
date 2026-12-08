@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/blowfish"
 )
@@ -101,10 +102,32 @@ func decrypt(block cipher.Block, text string) (string, bool) {
 	if end := bytes.IndexByte(data, 0); end >= 0 {
 		data = data[:end]
 	}
-	if bytes.ContainsAny(data, "\r\n") {
+	if !validPlaintext(data) {
 		return "", false
 	}
 	return string(data), true
+}
+
+// validPlaintext rejects undecryptable wrong-key garbage: invalid UTF-8,
+// CTCP delimiters (\x01), CR/LF, DEL, and C0 control bytes outside standard
+// IRC formatting codes.
+func validPlaintext(data []byte) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	for _, b := range data {
+		if b == 0x7f {
+			return false
+		}
+		if b < 0x20 {
+			switch b {
+			case 0x02, 0x03, 0x04, 0x09, 0x0f, 0x11, 0x16, 0x1d, 0x1e, 0x1f:
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func encryptedLen(n int, mode string) int {

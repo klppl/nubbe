@@ -43,4 +43,4 @@ Network plugin page: status, **Identify now** and **Regain nick**.
 
 ## Good to know
 
-Channel joins wait until NickServ confirms (up to 10 seconds), so channels that need a registered nick work on the first try.
+Channel joins wait until NickServ confirms (up to 10 seconds) and, when `ghost` is enabled on a fallback nick, until your desired nick is regained, so channels that need a registered nick work on the first try. The `service` setting must be a single nick (no spaces, commas, or channel prefixes).

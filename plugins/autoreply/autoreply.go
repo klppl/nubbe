@@ -77,6 +77,7 @@ type Plugin struct {
 	// Tunables (overridable in package tests).
 	rateLimit  int
 	rateWindow time.Duration
+	maxReplied int
 	nowFn      func() time.Time
 
 	mu      sync.Mutex
@@ -100,6 +101,7 @@ func New() plugin.Plugin {
 	return &Plugin{
 		rateLimit:  defaultRateLimit,
 		rateWindow: defaultRateWindow,
+		maxReplied: maxRepliedPerNet,
 		nowFn:      time.Now,
 		nicks:      make(map[userNet]string),
 		replied:    make(map[userNet]map[string]repliedEntry),
@@ -164,6 +166,7 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 	p.mu.Lock()
 	delete(p.nicks, key)
 	delete(p.replied, key)
+	delete(p.sentAt, key)
 	p.mu.Unlock()
 }
 
@@ -287,9 +290,24 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		seen = make(map[string]repliedEntry)
 		p.replied[key] = seen
 	}
-	if len(seen) < maxRepliedPerNet {
-		seen[senderKey] = repliedEntry{nick: sender, at: now.UTC()}
+	capLimit := p.maxReplied
+	if capLimit <= 0 {
+		capLimit = maxRepliedPerNet
 	}
+	if len(seen) >= capLimit {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, e := range seen {
+			if oldestKey == "" || e.at.Before(oldestAt) || (e.at.Equal(oldestAt) && k < oldestKey) {
+				oldestKey = k
+				oldestAt = e.at
+			}
+		}
+		if oldestKey != "" {
+			delete(seen, oldestKey)
+		}
+	}
+	seen[senderKey] = repliedEntry{nick: sender, at: now.UTC()}
 	p.sentAt[key] = append(p.sentAt[key], now)
 	p.mu.Unlock()
 

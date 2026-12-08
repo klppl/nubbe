@@ -3,11 +3,16 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
@@ -92,7 +97,10 @@ func TestAddListDel(t *testing.T) {
 	if s := cmd(t, env, "watch", "list"); !strings.Contains(s, "not watching anyone") {
 		t.Fatalf("list = %q", s)
 	}
-	cmd(t, env, "watch", "add", "Bob", "carol", "bob", "bad,nick")
+	if _, err := env.Command(user, network, false, "watch", "add", "bad,nick"); err == nil || !strings.Contains(err.Error(), "bad,nick") {
+		t.Fatalf("watch add invalid nick: err = %v, want invalid nick error", err)
+	}
+	cmd(t, env, "watch", "add", "Bob", "carol", "bob")
 	if got := env.Host.Setting(user, network, keyNicks); got != "Bob\ncarol" {
 		t.Fatalf("nicks = %q", got)
 	}
@@ -151,11 +159,17 @@ func TestEventsAndNotices(t *testing.T) {
 	}
 
 	clk.Add(90 * time.Minute)
-	if s := cmd(t, env, "seen", "BOB"); !strings.Contains(s, "1h30m ago") || !strings.Contains(s, "changing nick (dave)") {
+	if s := cmd(t, env, "seen", "BOB"); !strings.Contains(s, "1h30m ago") || !strings.Contains(s, "changing nick to dave") {
 		t.Fatalf("seen bob = %q", s)
 	}
 	if s := cmd(t, env, "seen", "dave"); !strings.Contains(s, "quitting (Ping timeout)") {
 		t.Fatalf("seen dave = %q", s)
+	}
+	// Verify nick_from direction when someone changes nick into a watched nick.
+	env.Upstream(user, network, ":stranger!s@host NICK dave")
+	env.Backend.Sent()
+	if s := cmd(t, env, "seen", "dave"); !strings.Contains(s, "changing nick from stranger") {
+		t.Fatalf("seen dave after NICK = %q", s)
 	}
 	if s := cmd(t, env, "seen", "zed"); !strings.Contains(s, "not watched") {
 		t.Fatalf("seen zed = %q", s)
@@ -317,4 +331,169 @@ func TestPanelsAndActions(t *testing.T) {
 			t.Errorf("RunAction(%s, %v) succeeded, want error", tc.action, tc.values)
 		}
 	}
+}
+
+func TestStatusMsgChannelClassification(t *testing.T) {
+	env, _, _ := newEnv(t)
+	cmd(t, env, "watch", "add", "bob")
+
+	ev := &plugin.MessageEvent{
+		User:         user,
+		Network:      network,
+		ChannelTypes: "#&",
+		StatusMsg:    "@+",
+		Msg:          irc.MustParseMessage(":bob!b@host PRIVMSG @#ops :heads up"),
+	}
+	env.Manager.UpstreamMessage(context.Background(), ev)
+	if s := cmd(t, env, "seen", "bob"); !strings.Contains(s, "talking in #ops") {
+		t.Fatalf("STATUSMSG misclassified: seen bob = %q", s)
+	}
+}
+
+type hookWatchBackend struct {
+	*plugintest.Backend
+	onSet func(ctx context.Context, p, kind, u, net, key, val string) error
+}
+
+func (b *hookWatchBackend) SetPluginValue(ctx context.Context, p, kind, u, net, key, val string) error {
+	if b.onSet != nil {
+		return b.onSet(ctx, p, kind, u, net, key, val)
+	}
+	return b.Backend.SetPluginValue(ctx, p, kind, u, net, key, val)
+}
+
+func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
+	base := plugintest.NewBackend()
+	var failNext atomic.Bool
+	failNext.Store(true)
+	enteredSet := make(chan struct{}, 1)
+	unblockSet := make(chan struct{})
+	var blockOnce sync.Once
+	var blockSet atomic.Bool
+
+	b := &hookWatchBackend{
+		Backend: base,
+		onSet: func(ctx context.Context, p, kind, u, net, key, val string) error {
+			if kind == plugin.KindData && strings.HasPrefix(key, seenPrefix) {
+				if failNext.Swap(false) {
+					return errors.New("db busy")
+				}
+				if blockSet.Load() {
+					blockOnce.Do(func() {
+						enteredSet <- struct{}{}
+						<-unblockSet
+					})
+				}
+			}
+			return base.SetPluginValue(ctx, p, kind, u, net, key, val)
+		},
+	}
+
+	var p *Plugin
+	clk := newClock(1_800_000_000)
+	reg := plugin.NewRegistry()
+	reg.Register(func() plugin.Plugin {
+		p = New().(*Plugin)
+		p.writeInterval = time.Hour
+		p.flushInterval = time.Hour
+		p.now = clk.Now
+		return p
+	})
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: pluginName}}, plugin.Options{Registry: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetBackend(b)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := mgr.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host := mgr.HostFor(pluginName)
+	if err := host.SetSetting(ctx, user, network, keyNicks, "bob"); err != nil {
+		t.Fatal(err)
+	}
+
+	// First flush fails -> dirty flag must be preserved and retried.
+	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User: user, Network: network, Msg: irc.MustParseMessage(":bob!b@host JOIN #a"),
+	})
+	p.flush(func(cacheKey) bool { return true }, true, false, "")
+	if _, ok := host.Store().Get(user, network, seenPrefix+"bob"); ok {
+		t.Fatal("unexpected stored value after failed flush")
+	}
+	p.flush(func(cacheKey) bool { return true }, true, false, "")
+	if _, ok := host.Store().Get(user, network, seenPrefix+"bob"); !ok {
+		t.Fatal("dirty flag was lost after failed flush; retry did not persist")
+	}
+
+	// Delete-vs-flush race: start a flush that blocks in Store.Set, concurrently
+	// run removeNicks, and ensure the deleted seen: record is NOT resurrected.
+	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User: user, Network: network, Msg: irc.MustParseMessage(":bob!b@host JOIN #b"),
+	})
+	blockSet.Store(true)
+	flushDone := make(chan struct{})
+	go func() {
+		p.flush(func(cacheKey) bool { return true }, true, false, "")
+		close(flushDone)
+	}()
+	<-enteredSet
+
+	delDone := make(chan error, 1)
+	go func() {
+		_, err := p.removeNicks(ctx, host, user, network, []string{"bob"})
+		delDone <- err
+	}()
+	// Give removeNicks a moment to block on persistMu, then unblock flush.
+	time.Sleep(20 * time.Millisecond)
+	close(unblockSet)
+	<-flushDone
+	if err := <-delDone; err != nil {
+		t.Fatalf("removeNicks: %v", err)
+	}
+	if _, ok := host.Store().Get(user, network, seenPrefix+"bob"); ok {
+		t.Fatal("deleted seen: record was resurrected by concurrent flush")
+	}
+}
+
+func TestConcurrentWatchListEdits(t *testing.T) {
+	env, p, _ := newEnv(t)
+	ctx := context.Background()
+	const n = 12
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			if _, err := p.addNicks(ctx, env.Host, user, network, []string{fmt.Sprintf("nick%d", id)}, true); err != nil {
+				t.Errorf("addNicks(%d): %v", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	got := splitNicks(env.Host.Setting(user, network, keyNicks))
+	if len(got) != n {
+		t.Fatalf("concurrent addNicks lost entries: got %d (%v), want %d", len(got), got, n)
+	}
+}
+
+func TestDisconnectFlushesAndEvictsCache(t *testing.T) {
+	env, p, _ := newEnv(t)
+	cmd(t, env, "watch", "add", "bob")
+	env.Upstream(user, network, ":bob!b@host JOIN #a")
+	waitFor(t, func() bool { _, ok := stored(t, env, "bob"); return ok })
+
+	env.Upstream(user, network, ":bob!b@host PRIVMSG #b :later")
+	env.Manager.UpstreamDisconnected(context.Background(), &plugin.ConnEvent{User: user, Network: network})
+
+	waitFor(t, func() bool {
+		rec, ok := stored(t, env, "bob")
+		if !ok || rec.Where != "#b" {
+			return false
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.cache) == 0 && len(p.lists) == 0
+	})
 }

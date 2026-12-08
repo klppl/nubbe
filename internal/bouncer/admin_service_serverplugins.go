@@ -133,6 +133,73 @@ func (s *adminService) UpdateServerPluginConfig(ctx context.Context, name string
 	return s.changeServerPlugin(ctx, name, cfg, "config")
 }
 
+// updateServerPluginOption merges a single option update (values != nil) or
+// reset (values == nil) into the persisted server plugin config under pluginMu,
+// preserving existing options even for untyped configurable plugins whose
+// values are not returned by ListServerPlugins.
+func (s *adminService) updateServerPluginOption(ctx context.Context, name, key string, values []string) error {
+	srv := s.srv
+	srv.pluginMu.Lock()
+	defer srv.pluginMu.Unlock()
+	if !srv.pluginStarted {
+		return adminapi.InvalidError("the server is still starting")
+	}
+	if slices.ContainsFunc(srv.filePlugins, func(pc plugin.PluginConfig) bool { return pc.Name == name }) {
+		return adminapi.ErrForbidden
+	}
+	rows, err := srv.db.ListServerPlugins(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rows, func(row database.ServerPlugin) bool { return row.Name == name })
+	if i < 0 {
+		return adminapi.ErrNotFound
+	}
+	meta, err := plugin.DefaultRegistry.ServerMetadata(name)
+	if err != nil {
+		return adminapi.ErrNotFound
+	}
+	if !meta.Configurable {
+		return adminapi.InvalidError(fmt.Sprintf("plugin %q has no options", name))
+	}
+	isSecret := false
+	if meta.Typed {
+		si := slices.IndexFunc(meta.ServerSettings, func(st plugin.Setting) bool { return st.Key == key })
+		if si < 0 {
+			return adminapi.InvalidError(fmt.Sprintf("unknown option %q", key))
+		}
+		isSecret = meta.ServerSettings[si].Type == plugin.SettingSecret
+	}
+	previous := rows[i].Config
+	cfg := clonePluginValues(previous)
+	switch {
+	case values != nil:
+		cfg[key] = slices.Clone(values)
+	case isSecret:
+		cfg[key] = []string{""}
+	default:
+		delete(cfg, key)
+	}
+	cfg, err = adminapi.NormalizeServerPluginConfig(meta, cfg, previous)
+	if err != nil {
+		return err
+	}
+	row := database.ServerPlugin{Name: name, Position: rows[i].Position, Config: cfg}
+	rows[i] = row
+	var dbErr error
+	err = srv.replacePlugins(srv.filePlugins, rows, func() error {
+		dbErr = srv.db.StoreServerPlugin(ctx, row)
+		return dbErr
+	})
+	if dbErr != nil {
+		return dbErr
+	}
+	if err != nil {
+		return adminapi.InvalidError(fmt.Sprintf("could not apply configuration for plugin %q", name))
+	}
+	return nil
+}
+
 func (s *adminService) UnloadServerPlugin(ctx context.Context, name string) error {
 	return s.changeServerPlugin(ctx, name, nil, "unload")
 }

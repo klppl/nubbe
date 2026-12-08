@@ -262,13 +262,27 @@ func TestDesiredNickLearning(t *testing.T) {
 		t.Fatalf("learned = %q", got)
 	}
 
-	// A client /nick updates it.
+	// An unaccepted client /nick (e.g. 433 ERR_NICKNAMEINUSE or typo) must NOT
+	// overwrite the learned desired nick.
+	env.Downstream(user, network, "NICK taken")
+	env.Upstream(user, network, ":server 433 alice_ taken :Nickname is already in use")
+	time.Sleep(20 * time.Millisecond)
+	if got := learned(env); got != "alice" {
+		t.Fatalf("unaccepted /nick overwrote learned nick: got %q, want alice", got)
+	}
+
+	// A client /nick confirmed by upstream updates it.
 	env.Downstream(user, network, "NICK alicia")
+	if got := learned(env); got != "alice" {
+		t.Fatalf("learned before upstream confirmation: %q", got)
+	}
+	env.Upstream(user, network, ":alice_!a@host NICK alicia")
 	waitFor(t, func() bool { return learned(env) == "alicia" })
 
 	// The explicit setting wins and stops learning.
 	set(t, env, keyNick, "al")
 	env.Downstream(user, network, "NICK other")
+	env.Upstream(user, network, ":alicia!a@host NICK other")
 	time.Sleep(20 * time.Millisecond)
 	if got := learned(env); got != "alicia" {
 		t.Fatalf("learned = %q", got)
@@ -518,5 +532,105 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 	})
 	if got := lines(env3.Backend.Sent()); !slices.Equal(got, []string{"up NICK alice"}) {
 		t.Fatalf("keepnick sent = %v", got)
+	}
+}
+
+func TestGhostHoldsJoinsUntilNickRegained(t *testing.T) {
+	env, _ := newEnv(t)
+	set(t, env, keyPassword, secret)
+	set(t, env, keyNick, "alice")
+
+	holds, outstanding := env.Connected(user, network, "alice_")
+	if holds != 1 || outstanding() != 1 {
+		t.Fatalf("holds = %d/%d, want 1", holds, outstanding())
+	}
+	env.Backend.Sent()
+
+	// IDENTIFY succeeds before GHOST finishes: joins must remain held.
+	env.Upstream(user, network, ":server 900 alice_ alice_!a@host alice :You are now logged in")
+	if outstanding() != 1 {
+		t.Fatal("joins were released before GHOST and NICK regain completed")
+	}
+
+	// Services confirm GHOST -> NICK alice is sent; joins stay held for NICK confirmation.
+	env.Upstream(user, network, ns+" NOTICE alice_ :alice has been ghosted.")
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up NICK alice"}) {
+		t.Fatalf("sent = %v, want [up NICK alice]", got)
+	}
+	if outstanding() != 1 {
+		t.Fatal("joins released before upstream confirmed NICK alice")
+	}
+
+	// Upstream confirms NICK alice -> joins are now released.
+	env.Upstream(user, network, ":alice_!a@host NICK alice")
+	if outstanding() != 0 {
+		t.Fatal("joins still held after regaining desired nick")
+	}
+}
+
+func TestEchoesExpireCappedAndCleared(t *testing.T) {
+	env, p := newEnv(t)
+	now := time.Unix(2000, 0)
+	p.now = func() time.Time { return now }
+	set(t, env, keyPassword, secret)
+
+	env.Connected(user, network, "alice")
+	env.Backend.Sent()
+
+	// Repeated identify calls without echo-message must stay bounded by maxEchoes.
+	for i := 0; i < maxEchoes+10; i++ {
+		if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
+			t.Fatalf("identify %d: %v", i, err)
+		}
+	}
+	p.mu.Lock()
+	count := len(p.sessions[sessionKey(user, network)].echoes)
+	p.mu.Unlock()
+	if count > maxEchoes {
+		t.Fatalf("echoes count = %d, exceeds cap %d", count, maxEchoes)
+	}
+
+	// Clearing password must wipe s.echoes immediately.
+	if _, err := env.Command(user, network, false, "nickserv", "clear"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	p.mu.Lock()
+	count = len(p.sessions[sessionKey(user, network)].echoes)
+	p.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("echoes not cleared on nickserv clear: %d", count)
+	}
+
+	// Entries expire after echoTTL.
+	set(t, env, keyPassword, secret)
+	if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(echoTTL + time.Second)
+	if m := env.Upstream(user, network, ":alice!a@host PRIVMSG NickServ :IDENTIFY alice "+secret); m == nil {
+		t.Fatal("expired echo was still dropped")
+	}
+}
+
+func TestServiceSettingValidation(t *testing.T) {
+	for _, badService := range []string{"#general", "&local", "+modeless", "!chan", "NickServ,#leaks", "NickServ extra"} {
+		t.Run(badService, func(t *testing.T) {
+			env, _ := newEnv(t)
+			set(t, env, keyPassword, secret)
+			set(t, env, keyService, badService)
+
+			_, outstanding := env.Connected(user, network, "alice")
+			if outstanding() != 0 {
+				t.Fatal("joins stayed held on invalid service nick")
+			}
+			for _, s := range env.Backend.Sent() {
+				if s.Upstream && strings.Contains(s.Msg.String(), secret) {
+					t.Fatalf("password leaked upstream to invalid service %q: %v", badService, s.Msg)
+				}
+			}
+			if _, err := env.Command(user, network, false, "nickserv", "identify"); err == nil {
+				t.Fatalf("nickserv identify accepted invalid service %q", badService)
+			}
+		})
 	}
 }

@@ -110,6 +110,9 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 	scope := settingScope(networkID)
 	out := make([]adminapi.UserPlugin, 0, len(infos))
 	for _, info := range infos {
+		if info.ServerOnly {
+			continue
+		}
 		up := adminapi.UserPlugin{
 			Name:        info.Name,
 			Description: info.Description,
@@ -141,8 +144,12 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 }
 
 func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string, networkID int64, name string, enabled *bool) error {
-	if _, err := userPluginInfo(s.srv.pluginManager(), name); err != nil {
+	info, err := userPluginInfo(s.srv.pluginManager(), name)
+	if err != nil {
 		return err
+	}
+	if info.ServerOnly {
+		return adminapi.InvalidError(fmt.Sprintf("plugin %q is server-wide and has no per-user settings", name))
 	}
 	network, err := s.userPluginScope(ctx, username, networkID)
 	if err != nil {
@@ -159,6 +166,9 @@ func (s *adminService) SetUserPluginSettings(ctx context.Context, username strin
 	info, err := userPluginInfo(manager, name)
 	if err != nil {
 		return err
+	}
+	if info.ServerOnly {
+		return adminapi.InvalidError(fmt.Sprintf("plugin %q is server-wide and has no per-user settings", name))
 	}
 	network, err := s.userPluginScope(ctx, username, networkID)
 	if err != nil {

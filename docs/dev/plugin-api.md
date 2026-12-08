@@ -54,11 +54,19 @@ subset of capability interfaces:
 - **Copy-on-write messages**: hooks must never mutate `ev.Msg` in place, as the
   original `*irc.Message` may be shared with ring buffers or other downstreams.
   Call `ev.Mutable()` (which copies once and caches the copy on the event) or
-  replace `ev.Msg = ev.Msg.Copy()` before editing.
+  replace `ev.Msg = ev.Msg.Copy()` before editing. `UpstreamSendHook` plugins
+  that split one outgoing message into several lines (such as `fish`) can
+  append follow-up messages to `ev.Extra` so all fragments are sent in order.
 - **Panic isolation**: every hook and command invocation recovers panics per
   plugin, logs the panic and stack trace via `slog`, and continues dispatching
   to remaining plugins. After `Options.MaxPanics` panics (default `10`), the
-  offending plugin is automatically disabled and an error is logged.
+  offending plugin is automatically disabled and an error is logged; reloading
+  plugins (`SIGHUP` or server plugin updates) replaces panic-disabled instances
+  with fresh ones.
+- **Server-only plugins**: plugins that only implement `AuthHook` or
+  `ScopeServer` actions (without per-user/network hooks, settings, actions, or
+  non-admin commands) are flagged `Info.ServerOnly`, omitted from per-user
+  plugin lists, and their `Command.Admin` commands bypass per-user enablement.
 - **Zero-cost fast path**: per-hook slices are precomputed in `NewManager`, so
   dispatching a hook with no listeners (or calling methods on a `nil`
   `*Manager`) is an allocation-free no-op.

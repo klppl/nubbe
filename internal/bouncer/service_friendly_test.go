@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"gopkg.in/irc.v4"
+
+	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/plugin"
 )
 
 func TestClosestWord(t *testing.T) {
@@ -225,5 +228,74 @@ func TestServer_pluginSettingShortcut(t *testing.T) {
 	}
 	if out := send("qauth help"); !strings.Contains(out, "qauth set") || strings.Contains(out, "not found") {
 		t.Fatalf("qauth help = %q", out)
+	}
+}
+
+func TestService_helpPluginUsageAndAdminCommandVisibility(t *testing.T) {
+	db := createTempSqliteDB(t)
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{
+		{Name: "qauth"},
+		{Name: "fail2ban"},
+	}, plugin.Options{Logger: srv.Logger})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	srv.SetPlugins(mgr)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(srv.Shutdown)
+
+	svc := srv.AdminService()
+	ctx := t.Context()
+	if _, err := svc.CreateUser(ctx, "alice", adminapi.UserParams{Password: ptr(testPassword)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateUser(ctx, "boss", adminapi.UserParams{Password: ptr(testPassword), Admin: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	alice := srv.getUser("alice")
+	boss := srv.getUser("boss")
+
+	// Describing qauth suggests a full command name, and "help qauth" prints
+	// subcommand usages instead of looping back to the overview card.
+	descLines, err := runServiceAs(t, srv, alice, "qauth")
+	if err != nil {
+		t.Fatalf("qauth: %v", err)
+	}
+	desc := strings.Join(descLines, "\n")
+	if !strings.Contains(desc, `type "help qauth status" for usage`) {
+		t.Fatalf("qauth describe hint = %q", desc)
+	}
+	helpLines, err := runServiceAs(t, srv, alice, "help qauth")
+	if err != nil {
+		t.Fatalf("help qauth: %v", err)
+	}
+	helpOut := strings.Join(helpLines, "\n")
+	if !strings.Contains(helpOut, "qauth set") || !strings.Contains(helpOut, "qauth status") || strings.Contains(helpOut, "turn it on or off:") {
+		t.Fatalf("help qauth looped or missed usage:\n%s", helpOut)
+	}
+
+	// Non-admins must not see admin-only fail2ban commands in help or errors.
+	if out, err := runServiceAs(t, srv, alice, "help fail2ban"); err == nil {
+		t.Fatalf("non-admin help fail2ban succeeded: %v", out)
+	} else if strings.Contains(err.Error(), "commands:") {
+		t.Fatalf("non-admin error leaked admin commands: %v", err)
+	}
+	if _, err := runServiceAs(t, srv, alice, "fail2ban bogus"); err == nil {
+		t.Fatal("non-admin fail2ban bogus succeeded")
+	} else if strings.Contains(err.Error(), "commands:") {
+		t.Fatalf("non-admin unknownPluginWord leaked admin commands: %v", err)
+	}
+
+	// Admins do see fail2ban command usage via "help fail2ban".
+	adminHelp, err := runServiceAs(t, srv, boss, "help fail2ban")
+	if err != nil {
+		t.Fatalf("admin help fail2ban: %v", err)
+	}
+	if got := strings.Join(adminHelp, "\n"); !strings.Contains(got, "fail2ban") || !strings.Contains(got, "unban") {
+		t.Fatalf("admin help fail2ban = %q", got)
 	}
 }

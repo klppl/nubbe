@@ -584,3 +584,108 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 		t.Fatalf("re-auth sent = %v", got)
 	}
 }
+
+func TestModeCombinedStringsAndOutsidePhaseHide(t *testing.T) {
+	env, p := newEnv(t)
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+
+	_, outstanding := env.Connected(user, network, "alice")
+	env.Upstream(user, network, qPrefix+" NOTICE alice :CHALLENGE abc HMAC-SHA-256")
+	env.Upstream(user, network, qPrefix+" NOTICE alice :You are now logged in as fishking.")
+	env.Backend.Sent()
+
+	// +i-x must NOT mark host as hidden or release joins.
+	env.Upstream(user, network, ":alice!a@host MODE alice :+i-x")
+	if outstanding() != 1 {
+		t.Fatal("+i-x unexpectedly released joins")
+	}
+
+	// -i+x MUST mark host as hidden and release joins.
+	env.Upstream(user, network, ":alice!a@host MODE alice :-i+x")
+	if outstanding() != 0 {
+		t.Fatal("-i+x failed to release joins")
+	}
+	p.mu.Lock()
+	hidden := p.sessions[sessionKey(user, network)].hidden
+	p.mu.Unlock()
+	if !hidden {
+		t.Fatal("s.hidden = false after -i+x")
+	}
+
+	// Removing -x outside phaseHide updates s.hidden to false.
+	env.Upstream(user, network, ":alice!a@host MODE alice :-x")
+	p.mu.Lock()
+	hidden = p.sessions[sessionKey(user, network)].hidden
+	p.mu.Unlock()
+	if hidden {
+		t.Fatal("s.hidden remained true after -x outside phaseHide")
+	}
+}
+
+func TestHelpAuthenticateDoesNotTriggerReauth(t *testing.T) {
+	env, _ := newEnv(t)
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+
+	// Connected via resume (phaseIdle, not phaseDone).
+	env.Resumed(user, network, "alice")
+	env.Backend.Sent()
+
+	// Q HELP AUTH mentions "authenticate" — must NOT trigger re-auth.
+	env.Upstream(user, network, qPrefix+" NOTICE alice :AUTH allows you to authenticate with Q.")
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("spurious re-auth on help text: %v", lines(sent))
+	}
+
+	// Specific Q re-auth prompt MUST trigger re-auth.
+	env.Upstream(user, network, qPrefix+" NOTICE alice :You must be authed to use that command.")
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG Q@CServe.quakenet.org CHALLENGE"}) {
+		t.Fatalf("expected re-auth on 'must be authed', got %v", got)
+	}
+}
+
+func TestEchoesExpireCappedAndCleared(t *testing.T) {
+	env, p := newEnv(t)
+	now := time.Unix(2000, 0)
+	p.now = func() time.Time { return now }
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+	set(t, env, keyMethod, "plain")
+
+	env.Connected(user, network, "alice")
+	env.Backend.Sent()
+
+	for i := 0; i < maxEchoes+10; i++ {
+		if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
+			t.Fatalf("auth %d: %v", i, err)
+		}
+	}
+	p.mu.Lock()
+	count := len(p.sessions[sessionKey(user, network)].echoes)
+	p.mu.Unlock()
+	if count > maxEchoes {
+		t.Fatalf("echoes count = %d, exceeds cap %d", count, maxEchoes)
+	}
+
+	if _, err := env.Command(user, network, false, "qauth", "clear"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	p.mu.Lock()
+	count = len(p.sessions[sessionKey(user, network)].echoes)
+	p.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("echoes not cleared on qauth clear: %d", count)
+	}
+
+	// Entries expire after echoTTL.
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+	if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(echoTTL + time.Second)
+	if m := env.Upstream(user, network, ":alice!a@host PRIVMSG Q@CServe.quakenet.org :AUTH "+account+" "+secret); m == nil {
+		t.Fatal("expired echo was still dropped")
+	}
+}

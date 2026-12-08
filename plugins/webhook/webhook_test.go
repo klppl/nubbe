@@ -945,3 +945,182 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 		t.Fatalf("host pm payload = %+v, want kind=private network=oftc", gp)
 	}
 }
+
+func TestRateLimitSummaryDeliveredWhenEnabledPerNetwork(t *testing.T) {
+	summaryCh := make(chan genericPayload, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var gp genericPayload
+		_ = json.Unmarshal(body, &gp)
+		if gp.Kind == "summary" {
+			select {
+			case summaryCh <- gp:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.rateLimit = 2
+		p.rateWindow = 60 * time.Millisecond
+		return p
+	}
+	env := plugintest.New(t, factory, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+
+	// Disable globally, enable only on "work".
+	if err := env.Host.SetSetting(ctx, "alice", "", plugin.EnabledKey, "false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Host.SetSetting(ctx, "alice", "work", plugin.EnabledKey, "true"); err != nil {
+		t.Fatal(err)
+	}
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL)
+	env.Connected("alice", "work", "alice")
+
+	for i := 0; i < 4; i++ {
+		env.Upstream("alice", "work", ":bob!b@host PRIVMSG alice :hello")
+	}
+
+	select {
+	case gp := <-summaryCh:
+		if gp.Text != "2 more messages" || gp.Network != "work" {
+			t.Fatalf("summary = %+v, want text='2 more messages' network='work'", gp)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for per-network coalesced summary")
+	}
+}
+
+func TestSlowUserDoesNotStarveOtherUsers(t *testing.T) {
+	slowEntered := make(chan struct{}, 1)
+	slowUnblock := make(chan struct{})
+	fastGot := make(chan genericPayload, 1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			select {
+			case slowEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-slowUnblock:
+			case <-r.Context().Done():
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var gp genericPayload
+		_ = json.Unmarshal(body, &gp)
+		select {
+		case fastGot <- gp:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer func() {
+		close(slowUnblock)
+		srv.Close()
+	}()
+
+	factory := func() plugin.Plugin {
+		p := New().(*Plugin)
+		p.maxConcurrent = 4
+		p.maxPerUserConcurrent = 1
+		p.httpTimeout = 5 * time.Second
+		p.maxRetries = 0
+		return p
+	}
+	env := plugintest.New(t, factory, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "slow", "", "url", srv.URL+"/slow")
+	_ = env.Host.SetSetting(ctx, "fast", "", "url", srv.URL+"/fast")
+	env.Connected("slow", "libera", "slow")
+	env.Connected("fast", "libera", "fast")
+
+	// Send 6 messages for slow (> maxConcurrent=4). Previously this filled all 4
+	// global slots and stalled the worker for every other user.
+	for i := 0; i < 6; i++ {
+		env.Upstream("slow", "libera", ":bob!b@host PRIVMSG slow :hang")
+	}
+	select {
+	case <-slowEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow webhook never started")
+	}
+
+	// Fast user must still be delivered immediately.
+	env.Upstream("fast", "libera", ":bob!b@host PRIVMSG fast :urgent")
+	select {
+	case gp := <-fastGot:
+		if gp.Text != "urgent" {
+			t.Fatalf("fast got %+v", gp)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fast user was starved by slow user's unresponsive webhook")
+	}
+}
+
+func TestPruneDeletedUserStats(t *testing.T) {
+	delivered := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delivered <- r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	var inst *Plugin
+	b := plugintest.NewBackend()
+	b.NetworkNames["kept"] = []string{"libera"}
+	reg := plugin.NewRegistry()
+	reg.Register(func() plugin.Plugin {
+		inst = New().(*Plugin)
+		inst.rateWindow = 10 * time.Millisecond
+		inst.pruneInterval = 15 * time.Millisecond
+		return inst
+	})
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{
+		{Name: pluginName, Config: map[string][]string{"allow-private-targets": {"true"}}},
+	}, plugin.Options{Registry: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetBackend(b)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := mgr.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host := mgr.HostFor(pluginName)
+	_ = host.SetSetting(ctx, "kept", "", "url", srv.URL+"/kept")
+	_ = host.SetSetting(ctx, "gone", "", "url", srv.URL+"/gone")
+	mgr.UpstreamConnected(ctx, &plugin.ConnEvent{User: "kept", Network: "libera", Nick: "kept"})
+	mgr.UpstreamConnected(ctx, &plugin.ConnEvent{User: "gone", Network: "libera", Nick: "gone"})
+
+	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{User: "kept", Network: "libera", Nick: "kept", Msg: irc.MustParseMessage(":bob!b@host PRIVMSG kept :hi")})
+	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{User: "gone", Network: "libera", Nick: "gone", Msg: irc.MustParseMessage(":bob!b@host PRIVMSG gone :hi")})
+	for range 2 {
+		select {
+		case <-delivered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for deliveries")
+		}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		inst.statsMu.Lock()
+		_, goneStillThere := inst.stats["gone"]
+		_, keptStillThere := inst.stats["kept"]
+		inst.statsMu.Unlock()
+		if !goneStillThere && keptStillThere {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("deleted user stats were not pruned")
+}

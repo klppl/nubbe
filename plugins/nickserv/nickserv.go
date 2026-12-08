@@ -16,6 +16,7 @@ package nickserv
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ const (
 	defaultGhostDelay      = 2 * time.Second
 	reclaimInterval        = 5 * time.Second
 	storeTimeout           = 10 * time.Second
+	echoTTL                = 30 * time.Second
+	maxEchoes              = 32
 )
 
 // Setting keys.
@@ -63,19 +66,27 @@ const (
 	phaseFailed
 )
 
+type echoEntry struct {
+	hash    [32]byte
+	expires time.Time
+}
+
 type session struct {
 	host         plugin.Host
 	nick         string // current nick
 	desired      string
+	pendingNick  string // client-requested /nick awaiting upstream confirmation
 	phase        phase
 	gen          uint64
+	ghostGen     uint64
+	ghostPending bool
 	release      func()
 	timer        *time.Timer
 	ghostTimer   *time.Timer
 	lastError    string
 	lastResultAt time.Time
 	lastReclaim  time.Time
-	echoes       map[string]int
+	echoes       []echoEntry
 }
 
 // Plugin is the nickserv plugin. A single instance serves every user.
@@ -172,6 +183,55 @@ func ircLower(s string) string {
 
 func nickEqual(a, b string) bool { return ircLower(a) == ircLower(b) }
 
+// validServiceNick ensures the NickServ target is a single IRC nick and cannot
+// send credentials to a channel or multiple comma-separated targets.
+func validServiceNick(service string) bool {
+	if service == "" || strings.ContainsAny(service, " ,\t\r\n\x00:") {
+		return false
+	}
+	switch service[0] {
+	case '#', '&', '+', '!':
+		return false
+	}
+	return true
+}
+
+func (s *session) pruneEchoes(now time.Time) {
+	if len(s.echoes) == 0 {
+		return
+	}
+	kept := s.echoes[:0]
+	for _, e := range s.echoes {
+		if now.Before(e.expires) {
+			kept = append(kept, e)
+		}
+	}
+	s.echoes = kept
+}
+
+func (s *session) recordEcho(text string, now time.Time) {
+	s.pruneEchoes(now)
+	if len(s.echoes) >= maxEchoes {
+		s.echoes = s.echoes[1:]
+	}
+	s.echoes = append(s.echoes, echoEntry{
+		hash:    sha256.Sum256([]byte(text)),
+		expires: now.Add(echoTTL),
+	})
+}
+
+func (s *session) consumeEcho(text string, now time.Time) bool {
+	s.pruneEchoes(now)
+	sum := sha256.Sum256([]byte(text))
+	for i, e := range s.echoes {
+		if e.hash == sum {
+			s.echoes = append(s.echoes[:i], s.echoes[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 func storeAsync(h plugin.Host, user, network, key, value string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
@@ -211,7 +271,6 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 		host:    ev.Host,
 		nick:    ev.Nick,
 		desired: desiredNick(ev.Host, ev.User, ev.Network, ev.Nick),
-		echoes:  make(map[string]int),
 	}
 	// A session resumed by nubbe-engine is still identified: only track it
 	hasPassword := !ev.Resumed && ev.Host.Setting(ev.User, ev.Network, keyPassword) != ""
@@ -232,7 +291,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	}
 	s.release = release
 	p.identifyLocked(ev.User, ev.Network, s)
-	if s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.Setting(ev.User, ev.Network, keyGhost) == "true" {
+	if s.phase != phaseFailed && s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.Setting(ev.User, ev.Network, keyGhost) == "true" {
 		p.ghostLocked(ev.User, ev.Network, s)
 	}
 }
@@ -253,6 +312,9 @@ func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 func (s *session) stop() {
 	s.gen++
+	s.ghostGen++
+	s.ghostPending = false
+	s.echoes = nil
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -267,13 +329,18 @@ func (s *session) stop() {
 	}
 }
 
-func (p *Plugin) toService(user, network string, s *session, text string) {
-	s.echoes[text]++
+func (p *Plugin) toService(user, network string, s *session, text string) bool {
 	service := s.host.Setting(user, network, keyService)
+	if !validServiceNick(service) {
+		s.host.Logger().Warn("nickserv: refusing to send credentials to invalid service nick", "user", user, "network", network, "service", service)
+		return false
+	}
+	s.recordEcho(text, p.now())
 	msg := &irc.Message{Command: "PRIVMSG", Params: []string{service, text}}
 	if err := s.host.SendToUpstream(user, network, msg); err != nil {
 		s.host.Logger().Warn("nickserv: failed to message services", "user", user, "network", network, "err", err)
 	}
+	return true
 }
 
 func (p *Plugin) identifyLocked(user, network string, s *session) {
@@ -281,11 +348,19 @@ func (p *Plugin) identifyLocked(user, network string, s *session) {
 	if password == "" {
 		return
 	}
+	service := s.host.Setting(user, network, keyService)
+	if !validServiceNick(service) {
+		p.failLocked(user, network, s, fmt.Sprintf("invalid service nick %q", service))
+		return
+	}
 	text := "IDENTIFY " + password
 	if account := s.account(user, network); account != "" {
 		text = "IDENTIFY " + account + " " + password
 	}
-	p.toService(user, network, s, text)
+	if !p.toService(user, network, s, text) {
+		p.failLocked(user, network, s, fmt.Sprintf("invalid service nick %q", service))
+		return
+	}
 	s.phase = phaseIdentifying
 	s.lastError = ""
 	s.gen++
@@ -302,6 +377,17 @@ func (p *Plugin) identifyLocked(user, network string, s *session) {
 	})
 }
 
+func (p *Plugin) releaseIfReadyLocked(s *session) {
+	if s.release == nil {
+		return
+	}
+	if s.phase == phaseIdentifying || s.ghostPending {
+		return
+	}
+	s.release()
+	s.release = nil
+}
+
 func (p *Plugin) endIdentifyLocked(s *session, ph phase) {
 	s.phase = ph
 	s.lastResultAt = p.now()
@@ -310,10 +396,15 @@ func (p *Plugin) endIdentifyLocked(s *session, ph phase) {
 		s.timer.Stop()
 		s.timer = nil
 	}
-	if s.release != nil {
-		s.release()
-		s.release = nil
+	if ph == phaseFailed {
+		if s.ghostTimer != nil {
+			s.ghostTimer.Stop()
+			s.ghostTimer = nil
+		}
+		s.ghostPending = false
+		s.ghostGen++
 	}
+	p.releaseIfReadyLocked(s)
 }
 
 func (p *Plugin) failLocked(user, network string, s *session, reason string) {
@@ -333,19 +424,26 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 // then switches to it once services confirm or after ghostDelay.
 func (p *Plugin) ghostLocked(user, network string, s *session) {
 	password := s.host.Setting(user, network, keyPassword)
-	p.toService(user, network, s, "GHOST "+s.desired+" "+password)
+	if !p.toService(user, network, s, "GHOST "+s.desired+" "+password) {
+		return
+	}
 	if s.ghostTimer != nil {
 		s.ghostTimer.Stop()
 	}
+	s.ghostPending = true
+	s.ghostGen++
+	ghostGen := s.ghostGen
 	desired := s.desired
 	s.ghostTimer = time.AfterFunc(p.ghostDelay, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.sessions[sessionKey(user, network)] == s && s.ghostTimer != nil {
+		if p.sessions[sessionKey(user, network)] == s && s.ghostGen == ghostGen {
 			s.ghostTimer = nil
 			if s.desired == desired {
 				p.reclaimLocked(user, network, s, true)
 			}
+			s.ghostPending = false
+			p.releaseIfReadyLocked(s)
 		}
 	})
 }
@@ -419,7 +517,6 @@ func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) 
 		host:    h,
 		nick:    nick,
 		desired: desiredNick(h, user, network, nick),
-		echoes:  make(map[string]int),
 	}
 	p.sessions[key] = s
 	return s
@@ -443,12 +540,31 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 		if nickEqual(msg.Prefix.Name, s.nick) {
 			s.nick = msg.Params[0]
-			if nickEqual(s.nick, s.desired) && s.ghostTimer != nil {
-				s.ghostTimer.Stop()
-				s.ghostTimer = nil
+			if s.pendingNick != "" && nickEqual(s.nick, s.pendingNick) {
+				s.pendingNick = ""
+				if s.host.Setting(ev.User, ev.Network, keyNick) == "" {
+					s.desired = s.nick
+					if cur, _ := s.host.Store().Get(ev.User, ev.Network, storeNick); cur != s.nick {
+						storeAsync(s.host, ev.User, ev.Network, storeNick, s.nick)
+					}
+				}
+			}
+			if nickEqual(s.nick, s.desired) && s.ghostPending {
+				if s.ghostTimer != nil {
+					s.ghostTimer.Stop()
+					s.ghostTimer = nil
+				}
+				s.ghostPending = false
+				s.ghostGen++
+				p.releaseIfReadyLocked(s)
 			}
 		} else if nickEqual(msg.Prefix.Name, s.desired) && keepnick() {
 			p.reclaimLocked(ev.User, ev.Network, s, false)
+		}
+		return plugin.Continue
+	case "432", "433", "436", "437", "438": // nick error numerics
+		if s.pendingNick != "" && len(msg.Params) >= 2 && nickEqual(msg.Params[1], s.pendingNick) {
+			s.pendingNick = ""
 		}
 		return plugin.Continue
 	case "QUIT":
@@ -474,10 +590,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	text := msg.Params[1]
 
 	// echo-message copy of something we sent: it contains the password.
-	if nickEqual(msg.Prefix.Name, s.nick) && s.echoes[text] > 0 {
-		if s.echoes[text]--; s.echoes[text] == 0 {
-			delete(s.echoes, text)
-		}
+	if nickEqual(msg.Prefix.Name, s.nick) && s.consumeEcho(text, p.now()) {
 		return plugin.Drop
 	}
 
@@ -495,15 +608,28 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	case s.phase == phaseIdentifying && containsAny(lower, failureMarkers):
 		p.failLocked(ev.User, ev.Network, s, strings.TrimSpace(text))
-	case s.ghostTimer != nil && containsAny(lower, ghostMarkers) && strings.Contains(ircLower(text), ircLower(s.desired)):
-		s.ghostTimer.Stop()
-		s.ghostTimer = nil
+	case s.ghostPending && containsAny(lower, ghostMarkers) && strings.Contains(ircLower(text), ircLower(s.desired)):
+		if s.ghostTimer != nil {
+			s.ghostTimer.Stop()
+		}
 		p.reclaimLocked(ev.User, ev.Network, s, true)
+		s.ghostGen++
+		ghostGen := s.ghostGen
+		s.ghostTimer = time.AfterFunc(p.ghostDelay, func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.sessions[sessionKey(ev.User, ev.Network)] == s && s.ghostGen == ghostGen {
+				s.ghostTimer = nil
+				s.ghostPending = false
+				p.releaseIfReadyLocked(s)
+			}
+		})
 	}
 	return plugin.Continue
 }
 
-// OnDownstreamMessage learns the desired nick when a client changes nick.
+// OnDownstreamMessage records a client-requested /nick so it is learned once
+// the upstream server accepts it.
 func (p *Plugin) OnDownstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	if msg.Command != "NICK" || len(msg.Params) == 0 || ev.Network == "" || msg.Params[0] == "" {
@@ -513,12 +639,9 @@ func (p *Plugin) OnDownstreamMessage(_ context.Context, ev *plugin.MessageEvent)
 		return plugin.Continue
 	}
 	nick := msg.Params[0]
-	if cur, _ := ev.Host.Store().Get(ev.User, ev.Network, storeNick); cur != nick {
-		storeAsync(ev.Host, ev.User, ev.Network, storeNick, nick)
-	}
 	p.mu.Lock()
-	if s := p.sessions[sessionKey(ev.User, ev.Network)]; s != nil {
-		s.desired = nick
+	if s := p.ensureSessionLocked(ev.Host, ev.User, ev.Network, ""); s != nil {
+		s.pendingNick = nick
 	}
 	p.mu.Unlock()
 	return plugin.Continue
@@ -632,6 +755,9 @@ func (p *Plugin) identifyNow(h plugin.Host, user, network string) (string, error
 	if h.Setting(user, network, keyPassword) == "" {
 		return "", fmt.Errorf("no password saved for %s: set the password first", network)
 	}
+	if service := h.Setting(user, network, keyService); !validServiceNick(service) {
+		return "", fmt.Errorf("invalid service nick %q: must be a single nick without spaces, commas, or channel prefixes", service)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.ensureSessionLocked(h, user, network, "")
@@ -663,6 +789,9 @@ func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error)
 		return "Already using desired nick " + s.nick, nil
 	}
 	if h.Setting(user, network, keyGhost) == "true" && h.Setting(user, network, keyPassword) != "" {
+		if service := h.Setting(user, network, keyService); !validServiceNick(service) {
+			return "", fmt.Errorf("invalid service nick %q: must be a single nick without spaces, commas, or channel prefixes", service)
+		}
 		p.ghostLocked(user, network, s)
 		return "Requested GHOST and nick regain for " + s.desired, nil
 	}
@@ -712,6 +841,11 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 	if err := cc.Host.SetSetting(ctx, cc.User, network, keyPassword, ""); err != nil {
 		return err
 	}
+	p.mu.Lock()
+	if s := p.sessions[sessionKey(cc.User, network)]; s != nil {
+		s.echoes = nil
+	}
+	p.mu.Unlock()
 	cc.Reply("nickserv: cleared the password for " + network)
 	return nil
 }

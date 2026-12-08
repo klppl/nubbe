@@ -42,12 +42,21 @@ type knownIP struct {
 	LastSeen time.Time `json:"last_seen"`
 }
 
+type userIPState struct {
+	ips   []knownIP
+	dirty bool
+	gen   uint64
+}
+
 // Plugin tracks recently seen client IPs per user in Host.Store and sends
 // BouncerServ NOTICEs to other connected clients on new connections.
 type Plugin struct {
-	nowFn func() time.Time
-	mu    sync.Mutex
-	host  plugin.Host
+	nowFn     func() time.Time
+	mu        sync.Mutex
+	persistMu sync.Mutex
+	host      plugin.Host
+	cache     map[string]*userIPState
+	dirty     chan struct{}
 }
 
 var (
@@ -65,6 +74,8 @@ var (
 func New() plugin.Plugin {
 	return &Plugin{
 		nowFn: time.Now,
+		cache: make(map[string]*userIPState),
+		dirty: make(chan struct{}, 1),
 	}
 }
 
@@ -72,11 +83,110 @@ func New() plugin.Plugin {
 func (p *Plugin) Name() string { return pluginName }
 
 // Init implements plugin.Initializer.
-func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
+func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
 	p.host = host
+	if p.cache == nil {
+		p.cache = make(map[string]*userIPState)
+	}
+	if p.dirty == nil {
+		p.dirty = make(chan struct{}, 1)
+	}
+	dirtyCh := p.dirty
 	p.mu.Unlock()
+
+	go p.writer(ctx, host, dirtyCh)
 	return nil
+}
+
+func (p *Plugin) writer(ctx context.Context, host plugin.Host, dirtyCh <-chan struct{}) {
+	for {
+		select {
+		case <-dirtyCh:
+			p.flushDirty(ctx, host)
+		case <-ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			p.flushDirty(flushCtx, host)
+			cancel()
+			return
+		}
+	}
+}
+
+func (p *Plugin) flushDirty(ctx context.Context, host plugin.Host) {
+	if host == nil {
+		return
+	}
+	store := host.Store()
+	for {
+		p.persistMu.Lock()
+		p.mu.Lock()
+		var targetUser string
+		var snap []knownIP
+		var snapGen uint64
+		for user, st := range p.cache {
+			if st.dirty {
+				targetUser = user
+				snap = slices.Clone(st.ips)
+				snapGen = st.gen
+				st.dirty = false
+				break
+			}
+		}
+		p.mu.Unlock()
+
+		if targetUser == "" {
+			p.persistMu.Unlock()
+			return
+		}
+
+		err := persistKnownIPs(ctx, store, targetUser, snap)
+		p.persistMu.Unlock()
+
+		if err != nil {
+			if host.Logger() != nil {
+				host.Logger().Warn("clientnotify: failed to store known IPs",
+					"user", targetUser,
+					"err", err,
+				)
+			}
+			p.mu.Lock()
+			if st := p.cache[targetUser]; st != nil && st.gen == snapGen {
+				st.dirty = true
+			}
+			p.mu.Unlock()
+			return
+		}
+	}
+}
+
+func persistKnownIPs(ctx context.Context, store plugin.Store, user string, ips []knownIP) error {
+	if len(ips) == 0 {
+		return store.Delete(ctx, user, "", storeKeyIPs)
+	}
+	raw, err := json.Marshal(ips)
+	if err != nil {
+		return err
+	}
+	return store.Set(ctx, user, "", storeKeyIPs, string(raw))
+}
+
+func (p *Plugin) ensureLoaded(store plugin.Store, user string) {
+	p.mu.Lock()
+	_, ok := p.cache[user]
+	p.mu.Unlock()
+	if ok {
+		return
+	}
+	ips := loadKnownIPs(store, user)
+	p.mu.Lock()
+	if _, ok := p.cache[user]; !ok {
+		if p.cache == nil {
+			p.cache = make(map[string]*userIPState)
+		}
+		p.cache[user] = &userIPState{ips: ips}
+	}
+	p.mu.Unlock()
 }
 
 func (p *Plugin) getHost() plugin.Host {
@@ -162,16 +272,36 @@ func (p *Plugin) handleCommand(ctx context.Context, cmdCtx *plugin.CommandContex
 }
 
 func (p *Plugin) listKnownIPs(store plugin.Store, user string) []knownIP {
+	p.ensureLoaded(store, user)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return loadKnownIPs(store, user)
+	st := p.cache[user]
+	if st == nil {
+		return nil
+	}
+	return slices.Clone(st.ips)
 }
 
 func (p *Plugin) clearKnownIPs(ctx context.Context, store plugin.Store, user string) error {
+	p.ensureLoaded(store, user)
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
+
 	p.mu.Lock()
-	err := store.Delete(ctx, user, "", storeKeyIPs)
+	st := p.cache[user]
+	prev := slices.Clone(st.ips)
+	st.ips = nil
+	st.dirty = false
+	st.gen++
+	gen := st.gen
 	p.mu.Unlock()
-	if err != nil {
+
+	if err := store.Delete(ctx, user, "", storeKeyIPs); err != nil {
+		p.mu.Lock()
+		if cur := p.cache[user]; cur != nil && cur.gen == gen {
+			cur.ips = prev
+		}
+		p.mu.Unlock()
 		return fmt.Errorf("clientnotify: failed to clear known IPs: %w", err)
 	}
 	return nil
@@ -182,26 +312,31 @@ func (p *Plugin) forgetIP(ctx context.Context, store plugin.Store, user, rawIP s
 	if ip == "" {
 		return "", errors.New("IP address is required")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.ensureLoaded(store, user)
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
 
-	ips := loadKnownIPs(store, user)
-	idx := slices.IndexFunc(ips, func(e knownIP) bool { return e.IP == ip })
+	p.mu.Lock()
+	st := p.cache[user]
+	idx := slices.IndexFunc(st.ips, func(e knownIP) bool { return e.IP == ip })
 	if idx < 0 {
+		p.mu.Unlock()
 		return "", fmt.Errorf("IP %s is not in the known list", ip)
 	}
-	ips = slices.Delete(ips, idx, idx+1)
-	if len(ips) == 0 {
-		if err := store.Delete(ctx, user, "", storeKeyIPs); err != nil {
-			return "", fmt.Errorf("clientnotify: failed to update known IPs: %w", err)
+	prev := slices.Clone(st.ips)
+	st.ips = slices.Delete(slices.Clone(st.ips), idx, idx+1)
+	next := slices.Clone(st.ips)
+	st.dirty = false
+	st.gen++
+	gen := st.gen
+	p.mu.Unlock()
+
+	if err := persistKnownIPs(ctx, store, user, next); err != nil {
+		p.mu.Lock()
+		if cur := p.cache[user]; cur != nil && cur.gen == gen {
+			cur.ips = prev
 		}
-		return "Forgot client IP " + ip, nil
-	}
-	raw, err := json.Marshal(ips)
-	if err != nil {
-		return "", err
-	}
-	if err := store.Set(ctx, user, "", storeKeyIPs, string(raw)); err != nil {
+		p.mu.Unlock()
 		return "", fmt.Errorf("clientnotify: failed to update known IPs: %w", err)
 	}
 	return "Forgot client IP " + ip, nil
@@ -296,14 +431,7 @@ func (p *Plugin) OnDownstreamConnected(ctx context.Context, ev *plugin.ConnEvent
 	ip := normalizeIP(ev.RemoteIP)
 	isNew := false
 	if ip != "" {
-		var err error
-		isNew, err = p.recordIP(ctx, ev.Host.Store(), ev.User, ip)
-		if err != nil && ev.Host.Logger() != nil {
-			ev.Host.Logger().Warn("clientnotify: failed to store known IPs",
-				"user", ev.User,
-				"err", err,
-			)
-		}
+		isNew = p.recordIP(ev.Host.Store(), ev.User, ip)
 	}
 
 	newIPOnly := ev.Host.Setting(ev.User, ev.Network, "new-ip-only") != "false"
@@ -336,13 +464,13 @@ func (p *Plugin) OnDownstreamDisconnected(_ context.Context, ev *plugin.ConnEven
 	p.notifyOtherClients(ev.Host, ev.User, ev.Network, false, text)
 }
 
-func (p *Plugin) recordIP(ctx context.Context, store plugin.Store, user, ip string) (bool, error) {
+func (p *Plugin) recordIP(store plugin.Store, user, ip string) bool {
 	now := p.now().UTC()
+	p.ensureLoaded(store, user)
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	ips := loadKnownIPs(store, user)
+	st := p.cache[user]
+	ips := slices.Clone(st.ips)
 	isNew := true
 	for i := range ips {
 		if ips[i].IP == ip {
@@ -362,14 +490,19 @@ func (p *Plugin) recordIP(ctx context.Context, store plugin.Store, user, ip stri
 		ips = ips[:maxKnownIPs]
 	}
 
-	raw, err := json.Marshal(ips)
-	if err != nil {
-		return isNew, err
+	st.ips = ips
+	st.dirty = true
+	st.gen++
+	dirtyCh := p.dirty
+	p.mu.Unlock()
+
+	if dirtyCh != nil {
+		select {
+		case dirtyCh <- struct{}{}:
+		default:
+		}
 	}
-	if err := store.Set(ctx, user, "", storeKeyIPs, string(raw)); err != nil {
-		return isNew, err
-	}
-	return isNew, nil
+	return isNew
 }
 
 func loadKnownIPs(store plugin.Store, user string) []knownIP {

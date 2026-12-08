@@ -162,9 +162,11 @@ func TestDisconnectNotification(t *testing.T) {
 
 func TestKnownIPsLimit50AndCommands(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	var inst *Plugin
 	factory := func() plugin.Plugin {
 		p := New().(*Plugin)
 		p.nowFn = func() time.Time { return now }
+		inst = p
 		return p
 	}
 	env := plugintest.New(t, factory, nil)
@@ -198,7 +200,8 @@ func TestKnownIPsLimit50AndCommands(t *testing.T) {
 		})
 	}
 
-	// Verify only 50 most recent IPs are kept (6..55).
+	// Verify only 50 most recent IPs are kept (6..55), including in storage.
+	inst.flushDirty(ctx, env.Host)
 	ips := loadKnownIPs(env.Host.Store(), "alice")
 	if len(ips) != 50 {
 		t.Fatalf("len(knownIPs) = %d, want 50", len(ips))
@@ -308,5 +311,102 @@ func TestPanelsAndActions(t *testing.T) {
 	panels, _, err = env.Manager.PluginUI(ctx, pluginName, userReq)
 	if err != nil || len(panels[0].Rows) != 0 {
 		t.Fatalf("after forget-all = %+v, %v", panels, err)
+	}
+}
+
+type blockingSetBackend struct {
+	*plugintest.Backend
+	entered chan struct{}
+	unblock chan struct{}
+}
+
+func (b *blockingSetBackend) SetPluginValue(ctx context.Context, pluginName, kind, user, network, key, value string) error {
+	if kind == plugin.KindData && key == storeKeyIPs && user == "alice" {
+		select {
+		case b.entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-b.unblock:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return b.Backend.SetPluginValue(ctx, pluginName, kind, user, network, key, value)
+}
+
+func TestConnectDoesNotBlockOnSlowStore(t *testing.T) {
+	base := plugintest.NewBackend()
+	backend := &blockingSetBackend{
+		Backend: base,
+		entered: make(chan struct{}, 1),
+		unblock: make(chan struct{}),
+	}
+	reg := plugin.NewRegistry()
+	var inst *Plugin
+	reg.Register(func() plugin.Plugin {
+		inst = New().(*Plugin)
+		return inst
+	})
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: pluginName}}, plugin.Options{Registry: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetBackend(backend)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := mgr.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// OnDownstreamConnected for alice must return immediately even though
+	// SetPluginValue blocks indefinitely.
+	done := make(chan struct{})
+	go func() {
+		mgr.DownstreamConnected(ctx, &plugin.ConnEvent{
+			User:     "alice",
+			Network:  "libera",
+			RemoteIP: "203.0.113.10",
+		})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("OnDownstreamConnected blocked on slow Store.Set")
+	}
+
+	// Wait until the background writer is actually blocked inside Store.Set.
+	select {
+	case <-backend.entered:
+	case <-time.After(time.Second):
+		t.Fatal("background writer did not attempt Store.Set")
+	}
+
+	// While alice's Store.Set is stalled, another user's connect and Panels
+	// must NOT block on a global mutex.
+	otherDone := make(chan struct{})
+	go func() {
+		mgr.DownstreamConnected(ctx, &plugin.ConnEvent{
+			User:     "bob",
+			Network:  "libera",
+			RemoteIP: "198.51.100.20",
+		})
+		panels, _, err := mgr.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeUser, User: "bob"})
+		if err != nil || len(panels) != 1 || len(panels[0].Rows) != 1 {
+			t.Errorf("bob Panels during alice slow store = %+v, %v", panels, err)
+		}
+		close(otherDone)
+	}()
+	select {
+	case <-otherDone:
+	case <-time.After(time.Second):
+		t.Fatal("bob was blocked by alice's slow Store.Set")
+	}
+
+	close(backend.unblock)
+	inst.flushDirty(ctx, mgr.HostFor(pluginName))
+	if ips := loadKnownIPs(mgr.HostFor(pluginName).Store(), "alice"); len(ips) != 1 || ips[0].IP != "203.0.113.10" {
+		t.Fatalf("alice persisted IPs = %+v, want [203.0.113.10]", ips)
 	}
 }

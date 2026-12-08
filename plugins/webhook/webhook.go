@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,13 +39,16 @@ var bouncerPrefix = &irc.Prefix{
 const (
 	pluginName = "webhook"
 
-	defaultQueueSize     = 256
-	defaultRateLimit     = 20
-	defaultRateWindow    = time.Minute
-	defaultHTTPTimeout   = 10 * time.Second
-	defaultMaxRetries    = 2
-	defaultMaxConcurrent = 4
-	discordMaxLen        = 2000
+	defaultQueueSize            = 256
+	defaultRateLimit            = 20
+	defaultRateWindow           = time.Minute
+	defaultHTTPTimeout          = 10 * time.Second
+	defaultMaxRetries           = 2
+	defaultMaxConcurrent        = 4
+	defaultMaxPerUserConcurrent = 1
+	defaultPerUserQueueSize     = 32
+	defaultLimiterPruneInterval = 5 * time.Minute
+	discordMaxLen               = 2000
 )
 
 var defaultRetryBackoffs = []time.Duration{
@@ -107,6 +111,8 @@ type userRateState struct {
 	lastNetwork string
 	lastFormat  string
 	lastURL     string
+	inFlight    int
+	pending     []deliveryJob
 }
 
 type userStats struct {
@@ -124,14 +130,18 @@ type Plugin struct {
 	allowPrivate bool
 
 	// Tunables (overridable in package tests).
-	queueSize     int
-	rateLimit     int
-	rateWindow    time.Duration
-	httpTimeout   time.Duration
-	maxRetries    int
-	retryBackoffs []time.Duration
-	nowFn         func() time.Time
-	resolver      ipResolver
+	queueSize            int
+	rateLimit            int
+	rateWindow           time.Duration
+	httpTimeout          time.Duration
+	maxRetries           int
+	maxConcurrent        int
+	maxPerUserConcurrent int
+	perUserQueueSize     int
+	pruneInterval        time.Duration
+	retryBackoffs        []time.Duration
+	nowFn                func() time.Time
+	resolver             ipResolver
 
 	mu      sync.RWMutex
 	ctx     context.Context
@@ -161,16 +171,20 @@ var (
 // New returns a new webhook plugin instance with default settings.
 func New() plugin.Plugin {
 	return &Plugin{
-		queueSize:     defaultQueueSize,
-		rateLimit:     defaultRateLimit,
-		rateWindow:    defaultRateWindow,
-		httpTimeout:   defaultHTTPTimeout,
-		maxRetries:    defaultMaxRetries,
-		retryBackoffs: defaultRetryBackoffs,
-		nowFn:         time.Now,
-		nicks:         make(map[userNet]string),
-		queue:         make(chan deliveryJob, defaultQueueSize),
-		stats:         make(map[string]*userStats),
+		queueSize:            defaultQueueSize,
+		rateLimit:            defaultRateLimit,
+		rateWindow:           defaultRateWindow,
+		httpTimeout:          defaultHTTPTimeout,
+		maxRetries:           defaultMaxRetries,
+		maxConcurrent:        defaultMaxConcurrent,
+		maxPerUserConcurrent: defaultMaxPerUserConcurrent,
+		perUserQueueSize:     defaultPerUserQueueSize,
+		pruneInterval:        defaultLimiterPruneInterval,
+		retryBackoffs:        defaultRetryBackoffs,
+		nowFn:                time.Now,
+		nicks:                make(map[userNet]string),
+		queue:                make(chan deliveryJob, defaultQueueSize),
+		stats:                make(map[string]*userStats),
 	}
 }
 
@@ -735,10 +749,38 @@ func (p *Plugin) httpClient() *http.Client {
 
 func (p *Plugin) runWorker(ctx context.Context) {
 	limiters := make(map[string]*userRateState)
-	sem := make(chan struct{}, defaultMaxConcurrent)
+	maxConcurrent := p.maxConcurrent
+	if maxConcurrent <= 0 {
+		maxConcurrent = defaultMaxConcurrent
+	}
+	maxPerUser := p.maxPerUserConcurrent
+	if maxPerUser <= 0 {
+		maxPerUser = defaultMaxPerUserConcurrent
+	}
+	perUserQueue := p.perUserQueueSize
+	if perUserQueue <= 0 {
+		perUserQueue = defaultPerUserQueueSize
+	}
+	pruneInterval := p.pruneInterval
+	if pruneInterval <= 0 {
+		pruneInterval = defaultLimiterPruneInterval
+	}
+
+	doneCh := make(chan string, maxConcurrent)
+	globalInFlight := 0
+	var rrOrder []string
+	rrCursor := 0
 
 	var flushTimer *time.Timer
 	var flushCh <-chan time.Time
+	pruneTicker := time.NewTicker(pruneInterval)
+	defer pruneTicker.Stop()
+
+	ensureUserOrder := func(user string) {
+		if !slices.Contains(rrOrder, user) {
+			rrOrder = append(rrOrder, user)
+		}
+	}
 
 	armTimer := func() {
 		now := p.now()
@@ -782,16 +824,51 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		flushCh = flushTimer.C
 	}
 
-	dispatch := func(job deliveryJob) {
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
+	schedule := func() {
+		for globalInFlight < maxConcurrent && len(rrOrder) > 0 {
+			dispatched := false
+			n := len(rrOrder)
+			for i := 0; i < n; i++ {
+				idx := (rrCursor + i) % n
+				user := rrOrder[idx]
+				st := limiters[user]
+				if st == nil || len(st.pending) == 0 || st.inFlight >= maxPerUser {
+					continue
+				}
+				job := st.pending[0]
+				st.pending = st.pending[1:]
+				st.inFlight++
+				globalInFlight++
+				rrCursor = (idx + 1) % n
+				dispatched = true
+				go func(job deliveryJob) {
+					defer func() { doneCh <- job.user }()
+					p.deliverWithRetry(ctx, job)
+				}(job)
+				break
+			}
+			if !dispatched {
+				break
+			}
+		}
+	}
+
+	dispatch := func(st *userRateState, job deliveryJob) {
+		if len(st.pending) >= perUserQueue {
+			n := p.dropped.Add(1)
+			p.recordDropped(job.user)
+			if (n == 1 || n%50 == 0) && p.host != nil && p.host.Logger() != nil {
+				p.host.Logger().Warn("webhook per-user queue full, dropping notification",
+					"user", job.user,
+					"network", job.network,
+					"dropped_total", n,
+				)
+			}
 			return
 		}
-		go func() {
-			defer func() { <-sem }()
-			p.deliverWithRetry(ctx, job)
-		}()
+		st.pending = append(st.pending, job)
+		ensureUserOrder(job.user)
+		schedule()
 	}
 
 	prune := func(st *userRateState, now time.Time) {
@@ -803,6 +880,30 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		if i > 0 {
 			st.sent = st.sent[i:]
 		}
+	}
+
+	pruneIdle := func(now time.Time) {
+		for user, st := range limiters {
+			prune(st, now)
+			if len(st.sent) == 0 && st.suppressed == 0 && st.inFlight == 0 && len(st.pending) == 0 {
+				delete(limiters, user)
+			}
+		}
+		if len(rrOrder) > 0 {
+			kept := rrOrder[:0]
+			for _, u := range rrOrder {
+				if _, ok := limiters[u]; ok {
+					kept = append(kept, u)
+				}
+			}
+			rrOrder = kept
+			if len(rrOrder) == 0 {
+				rrCursor = 0
+			} else {
+				rrCursor %= len(rrOrder)
+			}
+		}
+		p.pruneDeletedUserStats(limiters)
 	}
 
 	flushUser := func(user string, st *userRateState, now time.Time) {
@@ -819,7 +920,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		targetURL := st.lastURL
 		format := st.lastFormat
 		if p.host != nil {
-			if !p.host.Enabled(user, "") {
+			if !p.host.Enabled(user, st.lastNetwork) {
 				return
 			}
 			targetURL = strings.TrimSpace(p.host.Setting(user, "", "url"))
@@ -850,7 +951,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 			format:  format,
 		}
 		st.sent = append(st.sent, now)
-		dispatch(summaryJob)
+		dispatch(st, summaryJob)
 	}
 
 	p.mu.RLock()
@@ -867,6 +968,12 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case user := <-doneCh:
+			globalInFlight--
+			if st := limiters[user]; st != nil && st.inFlight > 0 {
+				st.inFlight--
+			}
+			schedule()
 		case job := <-q:
 			now := p.now()
 			st := limiters[job.user]
@@ -880,7 +987,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 			}
 			if len(st.sent) < p.rateLimit {
 				st.sent = append(st.sent, now)
-				dispatch(job)
+				dispatch(st, job)
 			} else {
 				st.suppressed++
 				p.recordRateLimited(job.user)
@@ -897,8 +1004,35 @@ func (p *Plugin) runWorker(ctx context.Context) {
 				}
 			}
 			armTimer()
+		case <-pruneTicker.C:
+			pruneIdle(p.now())
 		}
 	}
+}
+
+func (p *Plugin) pruneDeletedUserStats(active map[string]*userRateState) {
+	if p.host == nil {
+		return
+	}
+	users := p.host.Users()
+	if len(users) == 0 {
+		return
+	}
+	present := make(map[string]struct{}, len(users))
+	for _, u := range users {
+		present[u] = struct{}{}
+	}
+	p.statsMu.Lock()
+	for u := range p.stats {
+		if _, ok := present[u]; ok {
+			continue
+		}
+		if _, busy := active[u]; busy {
+			continue
+		}
+		delete(p.stats, u)
+	}
+	p.statsMu.Unlock()
 }
 
 func (p *Plugin) deliverWithRetry(ctx context.Context, job deliveryJob) {

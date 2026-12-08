@@ -177,3 +177,37 @@ func TestAdminServiceServerPluginLiveIRC(t *testing.T) {
 		t.Fatalf("unloaded plugin lost its data: %+v, %v", saved, err)
 	}
 }
+
+func TestServiceServerPluginSetPreservesUntypedOptions(t *testing.T) {
+	srv, svc := startAdminTestServer(t)
+	ctx := t.Context()
+	if _, err := svc.CreateUser(ctx, "boss", adminapi.UserParams{Password: ptr(testPassword), Admin: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	boss := srv.getUser("boss")
+
+	if err := svc.LoadServerPlugin(ctx, lifecyclePluginName, map[string][]string{"alpha": {"one"}}); err != nil {
+		t.Fatalf("LoadServerPlugin: %v", err)
+	}
+	if _, err := runServiceAs(t, srv, boss, "server plugin set "+lifecyclePluginName+" beta two"); err != nil {
+		t.Fatalf("server plugin set beta: %v", err)
+	}
+	rows, err := srv.db.ListServerPlugins(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListServerPlugins = %+v, %v", rows, err)
+	}
+	if !slices.Equal(rows[0].Config["alpha"], []string{"one"}) || !slices.Equal(rows[0].Config["beta"], []string{"two"}) {
+		t.Fatalf("untyped plugin config = %+v, want alpha=[one] and beta=[two]", rows[0].Config)
+	}
+
+	if _, err := runServiceAs(t, srv, boss, "server plugin reset "+lifecyclePluginName+" alpha"); err != nil {
+		t.Fatalf("server plugin reset alpha: %v", err)
+	}
+	rows, err = srv.db.ListServerPlugins(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ListServerPlugins after reset = %+v, %v", rows, err)
+	}
+	if _, exists := rows[0].Config["alpha"]; exists || !slices.Equal(rows[0].Config["beta"], []string{"two"}) {
+		t.Fatalf("untyped plugin config after reset = %+v, want only beta=[two]", rows[0].Config)
+	}
+}

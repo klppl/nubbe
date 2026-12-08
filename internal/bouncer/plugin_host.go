@@ -140,12 +140,12 @@ func (uc *upstreamConn) dispatchUpstreamMessage(ctx context.Context, msg *irc.Me
 	return ev.Msg
 }
 
-func (uc *upstreamConn) dispatchUpstreamSend(ctx context.Context, msg *irc.Message) *irc.Message {
+func (uc *upstreamConn) dispatchUpstreamSend(ctx context.Context, msg *irc.Message) (*irc.Message, []*irc.Message) {
 	ev := uc.pluginMessageEvent(msg)
 	if uc.srv.pluginManager().UpstreamSend(ctx, &ev) == plugin.Drop {
-		return nil
+		return nil, nil
 	}
-	return ev.Msg
+	return ev.Msg, ev.Extra
 }
 
 func (s *Server) dispatchDownstreamSend(ctx context.Context, username, networkName string, msg *irc.Message) *irc.Message {

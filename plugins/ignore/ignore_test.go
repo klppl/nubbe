@@ -2,8 +2,10 @@ package ignore
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klppl/nubbe/plugin"
@@ -362,5 +364,32 @@ func TestPanelsAndActions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestConcurrentIgnoreListEdits(t *testing.T) {
+	var p *Plugin
+	env := plugintest.New(t, func() plugin.Plugin {
+		p = New().(*Plugin)
+		return p
+	}, nil)
+	ctx := context.Background()
+	tgt := target{network: "libera"}
+
+	const n = 12
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			if _, _, err := p.addMasks(ctx, env.Host, "alice", tgt, []string{fmt.Sprintf("troll%d", id)}); err != nil {
+				t.Errorf("addMasks(%d): %v", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	got := splitList(env.Host.Setting("alice", "libera", KeyMasks))
+	if len(got) != n {
+		t.Fatalf("concurrent addMasks lost entries: got %d (%v), want %d", len(got), got, n)
 	}
 }
