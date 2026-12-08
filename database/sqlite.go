@@ -638,6 +638,11 @@ func (db *SqliteDB) DeleteNetwork(ctx context.Context, id int64) error {
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.ExecContext(ctx, `DELETE FROM DebugTarget WHERE (user, network) IN
+		(SELECT user, coalesce(nullif(name, ''), addr) FROM Network WHERE id = ?)`, id); err != nil {
+		return err
+	}
+
 	_, err = tx.ExecContext(ctx, "DELETE FROM Message WHERE target IN (SELECT id FROM MessageTarget WHERE network = ?)", id)
 	if err != nil {
 		return err

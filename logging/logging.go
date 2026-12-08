@@ -27,8 +27,9 @@ const (
 )
 
 const (
-	DefaultMaxSizeMiB = 100
-	DefaultMaxBackups = 5
+	DefaultMaxSizeMiB  = 100
+	MaxRotationSizeMiB = (1<<63 - 1) >> 20
+	DefaultMaxBackups  = 5
 )
 
 // ParseLevel parses one of "debug", "info", "warn" or "error".
@@ -84,7 +85,7 @@ func (opts *Options) maxBytes() int64 {
 	case opts.MaxSizeMiB < 0:
 		return 0
 	default:
-		return int64(opts.MaxSizeMiB) << 20
+		return min(int64(opts.MaxSizeMiB), MaxRotationSizeMiB) << 20
 	}
 }
 

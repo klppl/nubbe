@@ -111,6 +111,12 @@ func testDebugTargets(t *testing.T, db Database) {
 			t.Fatalf("StoreUser() failed: %v", err)
 		}
 	}
+	network := NewNetwork("ircs://irc.example.invalid")
+	network.Name = "libera"
+	if err := db.StoreNetwork(ctx, bob.ID, network); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		id      int64
 		network string
@@ -142,4 +148,12 @@ func testDebugTargets(t *testing.T, db Database) {
 	if want := []DebugTarget{{"bob", "libera"}}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("after delete: ListDebugTargets() = %v, want %v", got, want)
 	}
+	if err := db.DeleteNetwork(ctx, network.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = db.ListDebugTargets(ctx)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("network target survived deletion: %v, %v", got, err)
+	}
+
 }

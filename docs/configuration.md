@@ -76,9 +76,17 @@ in the man page.
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
 | `upstream-insecure allow\|admin-only\|deny` | Who may use plain-text upstream connections or skip TLS verification |
 | `upstream-engine <path>` | Unix socket of a [`nubbe-engine`](engine) daemon to hold IRC connections across restarts |
-| `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
-| `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
+| `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked. OAuth 2.0 requires HTTPS for discovery and introspection. |
+| `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs. The rotation size limit is 8,796,093,022,207 MiB. |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
+
+Use a dedicated, case-sensitive directory for `message-store fs`. User and
+network directory names can collide on case-insensitive volumes. On disk,
+use names that remain distinct after filesystem normalization and after
+Nubbe replaces slashes with hyphens. Retention matches regular files in the `user/network/target/YYYY-MM-DD.log` layout.
+Deleting a user through Nubbe moves the account's history into a private
+`.nubbe-deleted@*` directory under the history root. These archives are kept
+outside automatic retention and can be removed by the operator.
 
 The per-IP limits count an IPv6 client by its /64. They apply to IRC and
 WebSocket clients, not to Unix sockets. Behind a reverse proxy, set

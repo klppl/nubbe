@@ -49,11 +49,12 @@ type server struct {
 	cookiePath    string // "/" or "/admin"
 	sessionTTL    time.Duration
 
-	sessions *sessionStore
-	ipRL     *rateLimiter
-	userRL   *rateLimiter
-	tmpls    *templateSet
-	mux      *http.ServeMux
+	sessions  *sessionStore
+	ipRL      *rateLimiter
+	authSlots chan struct{}
+	userRL    *rateLimiter
+	tmpls     *templateSet
+	mux       *http.ServeMux
 
 	flashes flashStore // one-shot messages after redirects, see pluginui.go
 }
@@ -97,6 +98,7 @@ func New(svc adminapi.Service, opts Options) (http.Handler, error) {
 		cookiePath:    cookiePath,
 		sessionTTL:    ttl,
 		sessions:      newSessionStore(ttl, time.Now),
+		authSlots:     make(chan struct{}, maxConcurrentLogins),
 		ipRL:          newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
 		userRL:        newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
 		tmpls:         tmpls,

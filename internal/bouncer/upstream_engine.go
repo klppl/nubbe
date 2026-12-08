@@ -26,7 +26,7 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 	for _, raw := range st.Registration {
 		msg, err := xirc.ParseMessage(raw)
 		if err != nil {
-			uc.logger.Warn("failed to parse resumed registration line", "line", raw, "err", err)
+			uc.logger.Warn("failed to parse resumed registration line", "err", err)
 			continue
 		}
 		if msg.Prefix == nil {
@@ -39,7 +39,7 @@ func (uc *upstreamConn) applyResumeState(ctx context.Context) {
 			uc.serverPrefix = msg.Prefix
 		case irc.RPL_MYINFO, irc.RPL_ISUPPORT:
 			if err := uc.handleMessage(ctx, msg); err != nil {
-				uc.logger.Warn("failed to handle resumed registration line", "line", raw, "err", err)
+				uc.logger.Warn("failed to handle resumed registration line", "line", redactIRCLine(msg), "err", err)
 			}
 		case xirc.RPL_VISIBLEHOST:
 			// Set directly: the handler notifies clients, which happens

@@ -8,6 +8,8 @@ import (
 	"mime"
 	"net/http"
 	"time"
+
+	"github.com/klppl/nubbe/database"
 )
 
 type fileuploadHTTP struct {
@@ -21,7 +23,7 @@ func (fs *fileuploadHTTP) load(ctx context.Context, filename string) (basename s
 	return "", time.Time{}, nil, errors.New("fetching files is not supported for the file-upload http backend")
 }
 
-func (fs *fileuploadHTTP) store(ctx context.Context, r io.Reader, username, mimeType, origBasename string) (out string, err error) {
+func (fs *fileuploadHTTP) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string) (out string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fs.url, r)
 	if err != nil {
 		return "", err
@@ -33,7 +35,7 @@ func (fs *fileuploadHTTP) store(ctx context.Context, r io.Reader, username, mime
 	if mimeType != "" {
 		req.Header.Set("Content-Type", mimeType)
 	}
-	req.Header.Set("Nubbe-Username", username)
+	req.Header.Set("Nubbe-Username", user.Username)
 
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {

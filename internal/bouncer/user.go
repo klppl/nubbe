@@ -71,7 +71,8 @@ type eventDownstreamMessage struct {
 }
 
 type eventDownstreamConnected struct {
-	dc *downstreamConn
+	dc       *downstreamConn
+	admitted chan bool
 }
 
 type eventDownstreamDisconnected struct {
@@ -895,11 +896,11 @@ func (u *user) run() {
 		case eventUpstreamMessage:
 			msg, uc := e.msg, e.uc
 			if uc.isClosed() {
-				uc.logger.Debug("ignoring message on closed connection", "line", msg.String())
+				uc.logger.Debug("ignoring message on closed connection", "line", redactIRCLine(msg))
 				break
 			}
 			if err := uc.handleMessage(ctx, msg); err != nil {
-				uc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
+				uc.logger.Warn("failed to handle message", "line", redactIRCLine(msg), "err", err)
 			}
 			uc.handledResumeLine(ctx)
 		case eventChannelDetach:
@@ -932,7 +933,7 @@ func (u *user) run() {
 					Command: "ERROR",
 					Params:  []string{"This bouncer account is disabled"},
 				})
-				// TODO: close dc after the error message is sent
+				e.admitted <- false
 				break
 			}
 
@@ -948,7 +949,7 @@ func (u *user) run() {
 					})
 				}
 				dc.logger.Warn("failed to handle new registered connection", "err", err)
-				// TODO: close dc after the error message is sent
+				e.admitted <- false
 				break
 			}
 
@@ -975,6 +976,7 @@ func (u *user) run() {
 			if u.srv.pluginManager() != nil {
 				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
 			}
+			e.admitted <- true
 		case eventDownstreamDisconnected:
 			dc := e.dc
 
@@ -1008,11 +1010,11 @@ func (u *user) run() {
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc
 			if dc.isClosed() {
-				dc.logger.Debug("ignoring message on closed connection", "line", msg.String())
+				dc.logger.Debug("ignoring message on closed connection", "line", redactIRCLine(msg))
 				break
 			}
 			if err := dc.handleMessage(ctx, msg); err != nil {
-				dc.logger.Warn("failed to handle message", "line", msg.String(), "err", err)
+				dc.logger.Warn("failed to handle message", "line", redactIRCLine(msg), "err", err)
 				dc.Close()
 			}
 		case eventBroadcast:
@@ -1308,7 +1310,19 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 		return nil, err
 	}
 
+	renaming := network.GetName() != record.GetName()
+	renameStore, moveHistory := u.msgStore.(msgstore.RenameNetworkStore)
+	if renaming && moveHistory {
+		if err := renameStore.RenameNetwork(&network.Network, record); err != nil {
+			return nil, fmt.Errorf("failed to move network history: %w", err)
+		}
+	}
 	if err := u.srv.db.StoreNetwork(ctx, u.ID, record); err != nil {
+		if renaming && moveHistory {
+			if restoreErr := renameStore.RenameNetwork(record, &network.Network); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("failed to restore network history: %w", restoreErr))
+			}
+		}
 		return nil, err
 	}
 
@@ -1358,15 +1372,6 @@ func (u *user) replaceNetwork(ctx context.Context, network *network, record *dat
 	}
 	updatedNetwork.updateCasemapping(network.casemap)
 
-	// The filesystem message store needs to be notified whenever the network
-	// is renamed
-	renameNetMsgStore, ok := u.msgStore.(msgstore.RenameNetworkStore)
-	if ok && updatedNetwork.GetName() != network.GetName() {
-		if err := renameNetMsgStore.RenameNetwork(&network.Network, &updatedNetwork.Network); err != nil {
-			network.logger.Error("failed to update message store network name", "new_name", updatedNetwork.GetName(), "err", err)
-		}
-	}
-
 	// This will re-connect to the upstream server
 	u.addNetwork(updatedNetwork)
 
@@ -1383,7 +1388,7 @@ func (u *user) deleteNetwork(ctx context.Context, id int64) error {
 		panic("tried deleting a non-existing network")
 	}
 
-	if err := u.srv.db.DeleteNetwork(ctx, network.ID); err != nil {
+	if err := u.srv.deleteNetworkWithDebugTarget(ctx, u, network); err != nil {
 		return err
 	}
 

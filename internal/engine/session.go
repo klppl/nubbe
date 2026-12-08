@@ -377,7 +377,7 @@ func (s *session) readUpstream() (err error) {
 			// to track or deliver. Buffered while detached, they would be
 			// replayed as a tag-only "@time=… " line that nubbed rejects.
 			if strings.TrimSpace(line) != "" {
-				s.engine.options.Logger.Debug("dropping malformed IRC line", "session", s.id, "line", rawMessage(line))
+				s.engine.options.Logger.Debug("dropping malformed IRC line", "session", s.id)
 			}
 			continue
 		}

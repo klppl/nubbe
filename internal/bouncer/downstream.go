@@ -981,7 +981,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 			Params:  []string{"METADATA", "INVALID_PARAMS", subcommand, "Unknown command"},
 		}}
 	default:
-		dc.logger.Debug("unhandled message", "line", msg.String())
+		dc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
 		return newUnknownCommandError(msg.Command)
 	}
 	return nil
@@ -1982,7 +1982,7 @@ func (dc *downstreamConn) runUntilRegistered() error {
 		}
 
 		if err := dc.handleMessage(ctx, msg); err != nil {
-			return fmt.Errorf("failed to handle IRC command %q: %w", msg, err)
+			return fmt.Errorf("failed to handle IRC command %q: %w", redactIRCLine(msg), err)
 		}
 
 		if dc.registration.nick == "" || dc.registration.username == "" || dc.registration.negotiatingCaps {
@@ -3870,7 +3870,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}}
 		}
 	default:
-		dc.logger.Debug("unhandled message", "line", msg.String())
+		dc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
 
 		if dc.network == nil {
 			return newUnknownCommandError(msg.Command)

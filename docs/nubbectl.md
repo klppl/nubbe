@@ -42,7 +42,9 @@ nubbectl -o json api server traffic
 ```
 
 `-stdin KEY` and `-password-stdin` read secrets from standard input so they
-don't end up in your shell history. Run `nubbectl api help` for every command.
+don't end up in your shell history. Password and SASL secret input via
+`-password-stdin` is limited to 4,096 bytes on the first line, including
+its line ending. Run `nubbectl api help` for every command.
 
 In Docker, prefix commands with `docker exec -it nubbe`.
 

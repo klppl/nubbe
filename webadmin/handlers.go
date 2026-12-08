@@ -52,6 +52,19 @@ func (s *server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, http.StatusOK, "login", d)
 }
 
+func (s *server) reserveLogin(ip, username string) bool {
+	select {
+	case s.authSlots <- struct{}{}:
+	default:
+		return false
+	}
+	if !s.ipRL.reserve(ip) || !s.userRL.reserve(username) {
+		<-s.authSlots
+		return false
+	}
+	return true
+}
+
 func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBodyBytes)
 	if err := r.ParseForm(); err != nil {
@@ -74,8 +87,12 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	password := r.PostForm.Get("password")
 	ip := remoteIP(r)
 	userKey := strings.ToLower(username)
+	if len(username) > maxLoginUsernameBytes || len(userKey) > maxLoginUsernameBytes {
+		s.renderError(w, r, http.StatusBadRequest, "Username exceeds 256 bytes.")
+		return
+	}
 
-	if !s.ipRL.allowed(ip) || (userKey != "" && !s.userRL.allowed(userKey)) {
+	if !s.reserveLogin(ip, userKey) {
 		d := loginPageData{
 			basePageData: basePageData{
 				Title:     "Sign in — Nubbe admin",
@@ -89,12 +106,9 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, err := s.svc.Authenticate(r.Context(), username, password)
+	<-s.authSlots
 	if err != nil {
 		if errors.Is(err, adminapi.ErrUnauthorized) {
-			s.ipRL.record(ip)
-			if userKey != "" {
-				s.userRL.record(userKey)
-			}
 			d := loginPageData{
 				basePageData: basePageData{
 					Title:     "Sign in — Nubbe admin",

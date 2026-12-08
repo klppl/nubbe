@@ -76,7 +76,7 @@ func (w *RotatingWriter) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if w.maxBytes > 0 && w.size > 0 && w.size+int64(len(p)) > w.maxBytes {
+	if w.maxBytes > 0 && w.size > 0 && int64(len(p)) > w.maxBytes-w.size {
 		if err := w.rotate(); err != nil {
 			return 0, err
 		}

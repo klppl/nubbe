@@ -832,10 +832,14 @@ func runAPILogs(ctx context.Context, opts *apiOptions, args []string) error {
 
 func readUserPassword(opts *apiOptions, fromStdin bool) (string, error) {
 	if fromStdin {
-		br := bufio.NewReader(io.LimitReader(opts.stdin, 4096))
+		const maxPasswordLine = 4096
+		br := bufio.NewReader(io.LimitReader(opts.stdin, maxPasswordLine+1))
 		line, err := br.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", fmt.Errorf("read password from stdin: %w", err)
+		}
+		if len(line) > maxPasswordLine {
+			return "", fmt.Errorf("password input exceeds %d bytes", maxPasswordLine)
 		}
 		pw := strings.TrimRight(line, "\r\n")
 		if pw == "" {

@@ -680,7 +680,7 @@ func (uc *upstreamConn) enqueueCommand(ctx context.Context, dc *downstreamConn, 
 		if pendingCmd.sentAt.IsZero() || time.Since(pendingCmd.sentAt) <= 30*time.Second {
 			break
 		}
-		uc.logger.Warn("timed out waiting for reply to pending command", "command", pendingCmd.msg.String())
+		uc.logger.Warn("timed out waiting for reply to pending command", "command", redactIRCLine(pendingCmd.msg))
 		timedOut++
 	}
 	if timedOut > 0 {
@@ -856,11 +856,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		target = strings.TrimLeft(target, uc.availableStatusMsg)
 
 		if uc.network.equalCasemap(msg.Prefix.Name, serviceNick) {
-			uc.logger.Warn("skipping message from nubbe's service", "command", msg.Command, "line", msg.String())
+			uc.logger.Warn("skipping message from nubbe's service", "command", msg.Command, "line", redactIRCLine(msg))
 			break
 		}
 		if uc.network.equalCasemap(target, serviceNick) {
-			uc.logger.Warn("skipping message to nubbe's service", "command", msg.Command, "line", msg.String())
+			uc.logger.Warn("skipping message to nubbe's service", "command", msg.Command, "line", redactIRCLine(msg))
 			break
 		}
 
@@ -1020,7 +1020,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				})
 			}
 		default:
-			uc.logger.Debug("unhandled message", "line", msg.String())
+			uc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
 		}
 	case "AUTHENTICATE":
 		if uc.saslClient == nil {
@@ -2120,7 +2120,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 		uc.forwardMsgByID(ctx, downstreamID, msg)
 	default:
-		uc.logger.Debug("unhandled message", "line", msg.String())
+		uc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
 		uc.forwardMsgByID(ctx, downstreamID, msg)
 	}
 	return nil
@@ -2347,7 +2347,7 @@ func (uc *upstreamConn) runUntilRegistered(ctx context.Context) error {
 				return err
 			} else {
 				msg.Tags = nil // prevent message tags from cluttering logs
-				return fmt.Errorf("failed to handle message %q: %v", msg, err)
+				return fmt.Errorf("failed to handle message %q: %v", redactIRCLine(msg), err)
 			}
 		}
 	}

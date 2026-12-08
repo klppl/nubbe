@@ -122,7 +122,9 @@ The following directives are supported:
 	- _ws+unix://<path>_ listens for plain-text WebSocket connections on a Unix
 	  domain socket
 	- _ident://[host][:port]_ listens for plain-text ident connections (default
-	  port: 113)
+	  port: 113). When NAT preserves the source port but the ident request
+	  arrives on a different local address, Nubbe answers only if there is
+	  exactly one matching upstream connection.
 	- _http+prometheus://<loopback>:<port>_ listens for plain-text HTTP
 	  connections and serves Prometheus metrics (host must be loopback)
 	- _http+insecure+prometheus://[host]:<port>_ listens for plain-text HTTP
@@ -217,7 +219,11 @@ The following directives are supported:
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
-	  are discarded.
+	  are discarded. Use a dedicated, case-sensitive directory. Retention
+	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
+	  User deletion quarantines history outside automatic retention in a
+	  private directory whose name starts with _.nubbe-deleted@_. A network
+	  rename fails if the destination already contains history.
 	- _memory_ stores messages in memory. For each channel/user, only the
 	  latest 4K messages are kept in memory, older messages are discarded. This
 	  driver is very basic and doesn't support features such as the
@@ -244,7 +250,8 @@ The following directives are supported:
 	When the file grows larger than _max-size-mib_ MiB (default: 100), it is
 	renamed to _path.1_, existing backups are shifted (_path.1_ to _path.2_,
 	and so on) and a new file is started. At most _max-backups_ (default: 5)
-	rotated files are kept; 0 keeps none.
+	rotated files are kept; 0 keeps none. The maximum size is
+	8,796,093,022,207 MiB.
 
 	The size limits can be changed by reloading the configuration, the path
 	requires a restart.
@@ -252,14 +259,16 @@ The following directives are supported:
 *file-upload* <driver> [source]
 	Set the database location for uploaded files.
 
-	File upload requires setting up an HTTP listener (see _https://_ and
-	_http+insecure://_ URIs in the _listen_ directive).
+	Uploads require an existing, enabled Nubbe account, including with
+	external authentication. File upload requires an HTTP listener (see
+	_https://_ and _http+insecure://_ URIs in the _listen_ directive).
 
 	Supported drivers:
 
 	- _fs_ stores uploaded files under _source_, in a directory per account.
-	  Account names must be single directory names. Reads and writes are
-	  confined to _source_.
+	  New uploads are keyed by database ID and account creation time.
+	  Existing download URLs remain valid. Reads and writes are confined
+	  to _source_.
 	- _http_ stores uploaded files through an external HTTP service. _source_ is
 	  required and must be an HTTP URL. When receiving a file, nubbed will send an
 	  HTTP POST request to that URL, sending the file as is in the HTTP request
@@ -378,7 +387,10 @@ The following directives are supported:
 		be provided. The client ID and client secret can be provided as username
 		and password in the URL. The authorization server must support OAuth 2.0
 		Authorization Server Metadata (RFC 8414) and OAuth 2.0 Token
-		Introspection (RFC 7662).
+		Introspection (RFC 7662). The issuer in discovery must exactly match
+		the configured URL with client credentials removed. Discovery and
+		introspection require HTTPS. Redirects must stay on the original
+		HTTPS host and port. JSON responses are limited to 1 MiB.
 	*auth pam*
 		Use PAM authentication.
 

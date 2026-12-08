@@ -3,10 +3,12 @@ package bouncer
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/msgstore"
 )
 
 func (s *adminService) readSessionIdentity(ctx context.Context, username string, begin bool) (*database.User, adminapi.SessionIdentity, error) {
@@ -59,10 +61,22 @@ func (s *Server) persistUserUpdate(ctx context.Context, id int64, update databas
 	return nil
 }
 
-func (s *Server) deleteUserRecord(ctx context.Context, id int64) error {
+func (s *Server) deleteUserRecord(ctx context.Context, id int64, username string) error {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
+	config := s.Config().MsgStore
+	restore := func() error { return nil }
+	if config.Driver == msgstore.DriverFS {
+		var err error
+		restore, err = msgstore.QuarantineUserHistory(config.Source, username)
+		if err != nil {
+			return fmt.Errorf("failed to quarantine filesystem history: %w", err)
+		}
+	}
 	if err := s.db.DeleteUser(ctx, id); err != nil {
+		if restoreErr := restore(); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("failed to restore filesystem history: %w", restoreErr))
+		}
 		return err
 	}
 	delete(s.sessionAccounts, id)

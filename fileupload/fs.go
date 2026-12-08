@@ -2,6 +2,7 @@ package fileupload
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"mime"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/klppl/nubbe/database"
 )
 
 type fileuploadFS struct {
@@ -50,7 +53,12 @@ func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename str
 	return basename, fi.ModTime(), f, nil
 }
 
-func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeType, origBasename string) (out string, err error) {
+func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string) (string, error) {
+	key := sha256.Sum256(fmt.Appendf(nil, "%d:%d", user.ID, user.CreatedAt.UnixNano()))
+	return fs.storeFile(r, fmt.Sprintf("accounts/%x", key), mimeType, origBasename)
+}
+
+func (fs *fileuploadFS) storeFile(r io.Reader, accountDir, mimeType, origBasename string) (out string, err error) {
 	var suffix string
 	if filepath.Ext(origBasename) == "" && mimeType != "" {
 		if ext, ok := primaryExts[mimeType]; ok {
@@ -60,7 +68,7 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		}
 	}
 
-	if !filepath.IsLocal(username) || username == "." || strings.ContainsAny(username, "/\\\x00") {
+	if !filepath.IsLocal(accountDir) || accountDir == "." || strings.ContainsAny(accountDir, "\\\x00") {
 		return "", &httpError{
 			Code: http.StatusForbidden,
 			Body: strings.NewReader("invalid upload account name"),
@@ -81,7 +89,7 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		return "", fmt.Errorf("failed to open upload directory: %w", err)
 	}
 	defer root.Close()
-	if err := root.MkdirAll(username, 0700); err != nil {
+	if err := root.MkdirAll(accountDir, 0700); err != nil {
 		return "", fmt.Errorf("failed to create user upload directory: %w", err)
 	}
 
@@ -103,7 +111,7 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		}
 		basename += suffix
 
-		filename = username + string(filepath.Separator) + basename
+		filename = accountDir + string(filepath.Separator) + basename
 		f, err = root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			break
@@ -125,5 +133,6 @@ func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, username, mimeTy
 		return "", fmt.Errorf("failed to close file: %w", err)
 	}
 
-	return url.PathEscape(username) + "/" + url.PathEscape(filepath.Base(filename)), nil
+	link := url.URL{Path: filepath.ToSlash(filename)}
+	return link.EscapedPath(), nil
 }

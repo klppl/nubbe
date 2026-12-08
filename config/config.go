@@ -503,8 +503,8 @@ func Load(filename string) (*Server, error) {
 		srv.Log.File = raw.LogFile[0]
 		if len(raw.LogFile) >= 2 {
 			n, err := strconv.Atoi(raw.LogFile[1])
-			if err != nil || n <= 0 {
-				return nil, fmt.Errorf("directive log-file: max size must be a positive integer (MiB), got %q", raw.LogFile[1])
+			if err != nil || n <= 0 || int64(n) > logging.MaxRotationSizeMiB {
+				return nil, fmt.Errorf("directive log-file: max size must be between 1 and %d MiB, got %q", logging.MaxRotationSizeMiB, raw.LogFile[1])
 			}
 			srv.Log.MaxSizeMiB = n
 		}

@@ -15,10 +15,15 @@ import (
 
 var identdTimeout = 10 * time.Second
 
-type identKey struct {
+type identPorts struct {
 	remoteHost string
 	remotePort int
 	localPort  int
+}
+
+type identKey struct {
+	identPorts
+	localHost string
 }
 
 func newIdentKey(remoteAddr, localAddr string) (*identKey, error) {
@@ -26,14 +31,13 @@ func newIdentKey(remoteAddr, localAddr string) (*identKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, localPort, err := splitHostPort(localAddr)
+	localHost, localPort, err := splitHostPort(localAddr)
 	if err != nil {
 		return nil, err
 	}
 	return &identKey{
-		remoteHost: remoteHost,
-		remotePort: remotePort,
-		localPort:  localPort,
+		identPorts: identPorts{remoteHost, remotePort, localPort},
+		localHost:  localHost,
 	}, nil
 }
 
@@ -48,12 +52,12 @@ func splitHostPort(addr string) (host string, port int, err error) {
 
 // Identd implements an ident server, as described in RFC 1413.
 type Identd struct {
-	entries map[identKey]string
+	entries map[identPorts]map[string]string
 	lock    sync.RWMutex
 }
 
 func New() *Identd {
-	return &Identd{entries: make(map[identKey]string)}
+	return &Identd{entries: make(map[identPorts]map[string]string)}
 }
 
 func (s *Identd) Store(remoteAddr, localAddr, ident string) {
@@ -62,7 +66,12 @@ func (s *Identd) Store(remoteAddr, localAddr, ident string) {
 		return
 	}
 	s.lock.Lock()
-	s.entries[*k] = ident
+	byLocal := s.entries[k.identPorts]
+	if byLocal == nil {
+		byLocal = make(map[string]string)
+		s.entries[k.identPorts] = byLocal
+	}
+	byLocal[k.localHost] = ident
 	s.lock.Unlock()
 }
 
@@ -72,7 +81,11 @@ func (s *Identd) Delete(remoteAddr, localAddr string) {
 		return
 	}
 	s.lock.Lock()
-	delete(s.entries, *k)
+	byLocal := s.entries[k.identPorts]
+	delete(byLocal, k.localHost)
+	if len(byLocal) == 0 {
+		delete(s.entries, k.identPorts)
+	}
 	s.lock.Unlock()
 }
 
@@ -91,6 +104,11 @@ func (s *Identd) handle(c net.Conn) {
 	defer c.Close()
 
 	remoteHost, _, err := net.SplitHostPort(c.RemoteAddr().String())
+	if err != nil {
+		return
+	}
+
+	localHost, _, err := net.SplitHostPort(c.LocalAddr().String())
 	if err != nil {
 		return
 	}
@@ -115,14 +133,11 @@ func (s *Identd) handle(c net.Conn) {
 		}
 
 		k := identKey{
-			remoteHost: remoteHost,
-			remotePort: remotePort,
-			localPort:  localPort,
+			identPorts: identPorts{remoteHost, remotePort, localPort},
+			localHost:  localHost,
 		}
 
-		s.lock.RLock()
-		ident := s.entries[k]
-		s.lock.RUnlock()
+		ident := s.lookup(k)
 
 		if ident == "" {
 			fmt.Fprintf(c, "%s : ERROR : NO-USER\r\n", l)
@@ -134,6 +149,24 @@ func (s *Identd) handle(c net.Conn) {
 		// from RFC 1340 instead.
 		fmt.Fprintf(c, "%s : USERID : UNKNOWN : %s\r\n", l, ident)
 	}
+}
+
+func (s *Identd) lookup(k identKey) string {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	byLocal := s.entries[k.identPorts]
+	if ident, ok := byLocal[k.localHost]; ok {
+		return ident
+	}
+
+	// A NAT that preserves the source port may forward ident to a different
+	// local address. Only answer when the port pair identifies one connection.
+	if len(byLocal) == 1 {
+		for _, ident := range byLocal {
+			return ident
+		}
+	}
+	return ""
 }
 
 func parseIdentQuery(l string) (localPort, remotePort int, err error) {
