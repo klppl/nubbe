@@ -134,7 +134,7 @@ CREATE INDEX WebPushSubscription_user_index ON WebPushSubscription(user);
 CREATE INDEX WebPushSubscription_network_index ON WebPushSubscription(network);
 
 CREATE TABLE Message (
-	id INTEGER PRIMARY KEY,
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	target INTEGER NOT NULL,
 	raw TEXT NOT NULL,
 	time TEXT NOT NULL,

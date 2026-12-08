@@ -5,7 +5,11 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/irc.v4"
 )
@@ -65,6 +69,82 @@ func TestSqliteMigrations(t *testing.T) {
 	// The migrated schema must support the latest columns.
 	testServerOptionsRoundTrip(t, db)
 	testNetworkTLSInsecureSkipVerifyRoundTrip(t, db)
+}
+
+func TestSqliteMessageIDsAfterRetention(t *testing.T) {
+	for _, mode := range []string{"new", "delivery receipt", "detached channel"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			sqlDB, err := sql.Open(sqliteDriver, ":memory:?"+sqliteOptions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			db := &SqliteDB{db: sqlDB}
+			defer db.Close()
+			exec := func(query string, args ...any) {
+				t.Helper()
+				if _, err := sqlDB.Exec(query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			upgrade := func() {
+				t.Helper()
+				if err := db.upgrade(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "new" {
+				upgrade()
+			} else {
+				exec(strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1))
+				exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1))
+			}
+
+			now := time.Now().UTC()
+			exec("INSERT INTO User(id, username, created_at) VALUES (1, 'alice', ?)", sqliteTime{now})
+			exec("INSERT INTO Network(id, user, addr) VALUES (1, 1, 'ircs://example.org')")
+			exec("INSERT INTO MessageTarget(id, network, target) VALUES (1, 1, '#test')")
+			exec(`INSERT INTO Message(id, target, raw, time, sender, text)
+				VALUES (25, 1, ':nick PRIVMSG #test :needle', ?, 'nick', 'needle')`, sqliteTime{now})
+			minimumID := int64(25)
+			if mode != "new" {
+				// Version 0, network 1, target #test, DB store, old message ID 90.
+				cursor := base64.RawURLEncoding.EncodeToString([]byte{0, 2, 5, '#', 't', 'e', 's', 't', 3, 90})
+				if mode == "delivery receipt" {
+					exec("INSERT INTO DeliveryReceipt(network, target, internal_msgid) VALUES (1, '#test', ?)", cursor)
+				} else {
+					exec("INSERT INTO Channel(network, name, detached_internal_msgid) VALUES (1, '#test', ?)", cursor)
+				}
+				minimumID = 90
+				upgrade()
+			}
+
+			last, err := db.GetMessageLastID(ctx, 1, "#test")
+			if err != nil || last != 25 {
+				t.Fatalf("retained ID = %d, err = %v", last, err)
+			}
+			msgs, err := db.ListMessages(ctx, 1, "#test", &MessageOptions{Text: "needle", Limit: 5})
+			if err != nil || len(msgs) != 1 {
+				t.Fatalf("search after upgrade: %v, %v", msgs, err)
+			}
+			if err := db.DeleteMessagesBefore(ctx, now.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			ids, err := db.StoreMessages(ctx, 1, "#test", []*irc.Message{{
+				Prefix:  &irc.Prefix{Name: "nick"},
+				Command: "PRIVMSG",
+				Params:  []string{"#test", "fresh needle"},
+			}})
+			if err != nil || len(ids) != 1 || ids[0] <= minimumID {
+				t.Fatalf("new IDs = %v, must exceed %d, err = %v", ids, minimumID, err)
+			}
+			msgs, err = db.ListMessages(ctx, 1, "#test", &MessageOptions{AfterID: minimumID, Text: "needle", Limit: 5})
+			if err != nil || len(msgs) != 1 || msgs[0].Params[1] != "fresh needle" {
+				t.Fatalf("replay and search after retention: %v, %v", msgs, err)
+			}
+		})
+	}
 }
 
 func TestSqliteNetworkTLSInsecureSkipVerify(t *testing.T) {

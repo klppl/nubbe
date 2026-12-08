@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	_ "embed"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strings"
@@ -126,6 +128,11 @@ func (db *SqliteDB) upgrade() error {
 			if _, err := tx.Exec(sqliteMigrations[i]); err != nil {
 				return fmt.Errorf("failed to execute migration #%v: %v", i, err)
 			}
+			if sqliteMigrations[i] == sqliteMessageIDMigration {
+				if err := seedSqliteMessageSequence(tx); err != nil {
+					return fmt.Errorf("failed to seed SQLite message sequence: %w", err)
+				}
+			}
 		}
 	}
 
@@ -136,6 +143,75 @@ func (db *SqliteDB) upgrade() error {
 	}
 
 	return tx.Commit()
+}
+
+// seedSqliteMessageSequence accounts for messages that retention removed before
+// the migration. Copying Message already recorded the highest surviving ID.
+func seedSqliteMessageSequence(tx *sql.Tx) error {
+	rows, err := tx.Query(`
+		SELECT internal_msgid FROM DeliveryReceipt
+		UNION ALL
+		SELECT detached_internal_msgid FROM Channel WHERE detached_internal_msgid IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var highWater int64
+	for rows.Next() {
+		var cursor string
+		if err := rows.Scan(&cursor); err != nil {
+			return err
+		}
+		highWater = max(highWater, legacySqliteMessageID(cursor))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if highWater == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO sqlite_sequence(name, seq)
+		SELECT 'Message', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'Message')`); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'Message'`, highWater)
+	return err
+}
+
+// legacySqliteMessageID reads the v0 BARE cursor from msgstore. Its fields
+// are version, zigzag-encoded network ID, target string, store type, and ID.
+func legacySqliteMessageID(cursor string) int64 {
+	data, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return 0
+	}
+	version, n := binary.Uvarint(data)
+	if n <= 0 || version != 0 {
+		return 0
+	}
+	data = data[n:]
+	_, n = binary.Uvarint(data)
+	if n <= 0 {
+		return 0
+	}
+	data = data[n:]
+	length, n := binary.Uvarint(data)
+	if n <= 0 || length > uint64(len(data)-n) {
+		return 0
+	}
+	data = data[n+int(length):]
+	store, n := binary.Uvarint(data)
+	if n <= 0 || store != 3 { // SQLite and PostgreSQL use store type 3.
+		return 0
+	}
+	data = data[n:]
+	id, n := binary.Uvarint(data)
+	if n <= 0 || n != len(data) || id > math.MaxInt64 {
+		return 0
+	}
+	return int64(id)
 }
 
 func (db *SqliteDB) RegisterMetrics(r prometheus.Registerer) error {
