@@ -39,7 +39,7 @@ optional: `fish on` is `plugin fish on`.
 | `plugin fish on` / `off` / `default` | Turn it on or off (all networks, or `-network`) |
 | `plugin fish set <key> <value>` | Change a setting |
 | `qauth username alx` | Short form: the plugin name, then the setting and its value |
-| `qauth help` | The plugin's own commands |
+| `help qauth auth` | Usage of one of the plugin's own commands (`qauth` alone lists them) |
 | `plugin fish reset <key>` | Back to the default |
 | `plugin fish run <action> key=value…` | Run an action, for example `set-key` |
 | `plugin watch seen bob` | Run one of the plugin's own commands |

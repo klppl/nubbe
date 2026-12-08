@@ -10,7 +10,8 @@ nav_order: 9
 connections over a local Unix socket. When you restart or upgrade `nubbed`,
 the engine stays connected, answers server `PING`s, and buffers incoming
 lines. The new `nubbed` resumes every session, so IRC networks never see a
-quit/rejoin and nothing is missed.
+quit/rejoin and the buffered lines are replayed, within the
+[limits](#limits) on buffer size and detach time.
 
 Without `upstream-engine`, Nubbe connects to IRC directly, just as before.
 Use `nubbe-engine` when you want zero-downtime `nubbed` upgrades or restarts.

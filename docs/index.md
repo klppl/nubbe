@@ -54,7 +54,11 @@ docker exec -it nubbe nubbectl api user create alex -admin   # asks for a passwo
 - **IRC:** connect your client to `localhost:6667` (no TLS) with username
   `alex/irc.libera.chat` and your password. Nubbe adds Libera Chat and
   connects.
-- **Web admin:** open <http://localhost:8080> and sign in.
+- **Web admin:** open <http://localhost:8080> and sign in. The login cookie
+  is marked `Secure`, which Chrome and Firefox accept on `localhost` over
+  plain HTTP. Safari, and any browser reaching it by a LAN IP or hostname,
+  may drop the cookie and fail to sign in: use Chrome or Firefox on the same
+  machine, or put the web admin behind HTTPS.
 
 This setup is for trying Nubbe locally. For a real server with TLS, see
 [Getting started](getting-started).

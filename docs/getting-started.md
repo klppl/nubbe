@@ -44,7 +44,7 @@ without dropping your IRC connections.
 
 Download a static build for Linux, macOS or FreeBSD from the
 [releases page](https://github.com/klppl/nubbe/releases). Each archive holds
-`nubbed` (the daemon), `nubbectl` and `nubbedb`, the man pages, an example
+`nubbed` (the daemon), `nubbectl`, `nubbedb` and [`nubbe-engine`](engine), the man pages, an example
 config and a systemd unit. Check it against `SHA256SUMS`.
 
 ### From source

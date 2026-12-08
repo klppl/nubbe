@@ -32,7 +32,11 @@ ignore del troll
 
 ## In the web admin
 
-Plugins page: the ignore lists, one mask per line.
+Plugins page, per network (network masks) and for all networks (global masks):
+
+- **Ignored masks**: the masks in force, each with a **Remove** button.
+- **Ignore**: add nicks or masks, one per line.
+- The `masks` and `global-masks` settings hold the same lists, one mask per line.
 
 ## Good to know
 
