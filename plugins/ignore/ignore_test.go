@@ -72,6 +72,32 @@ func TestDropsIgnoredSenders(t *testing.T) {
 	}
 }
 
+func TestDropsIgnoredTAGMSG(t *testing.T) {
+	env := newEnv(t)
+	env.Connected("alice", "libera", "alice")
+	setMasks(t, env, "libera", KeyMasks, "troll", "*!*@*.spam.example")
+
+	dropped := []string{
+		"@+typing=active :troll!t@host TAGMSG #chan",
+		"@+draft/react=:+1:;+draft/reply=abc :troll!t@host TAGMSG #chan",
+		"@+typing=active :someone!x@a.spam.example TAGMSG alice",
+	}
+	for _, line := range dropped {
+		if env.Upstream("alice", "libera", line) != nil {
+			t.Errorf("TAGMSG not dropped: %q", line)
+		}
+	}
+	kept := []string{
+		"@+typing=active :friend!f@host TAGMSG #chan",
+		"@+typing=active :alice!a@host TAGMSG #chan",
+	}
+	for _, line := range kept {
+		if env.Upstream("alice", "libera", line) == nil {
+			t.Errorf("TAGMSG unexpectedly dropped: %q", line)
+		}
+	}
+}
+
 func TestGlobalMasks(t *testing.T) {
 	env := newEnv(t)
 	setMasks(t, env, "", KeyGlobalMasks, "*!*@bad.example")

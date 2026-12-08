@@ -6,7 +6,7 @@ nav_order: 6
 
 # ignore
 
-A bouncer-side ignore list. Messages, notices, CTCPs and invites from ignored people are dropped before they reach your clients, history or notifications, even while you're offline.
+A bouncer-side ignore list. Messages, notices, CTCPs, invites and `TAGMSG` events (typing indicators, reactions) from ignored people are dropped before they reach your clients, history or notifications, even while you're offline.
 
 ## Turn it on
 

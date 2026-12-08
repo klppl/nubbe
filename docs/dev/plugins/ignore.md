@@ -12,11 +12,11 @@ from the upstream server, before the bouncer core handles them: they never
 reach your clients, chat history, highlights or detached-channel relaying,
 whether or not a client is attached.
 
-Dropped: `PRIVMSG`, `NOTICE`, CTCP requests and replies (including `ACTION`)
-and `INVITE` from a matching sender. Everything else (joins, parts, nick
-changes, modes) is kept, so channel member lists stay correct. Messages from
-servers (no `nick!user@host` prefix) and your own messages (echo-message) are
-never dropped.
+Dropped: `PRIVMSG`, `NOTICE`, CTCP requests and replies (including `ACTION`),
+`INVITE` and `TAGMSG` (typing indicators, reactions) from a matching sender.
+Everything else (joins, parts, nick changes, modes) is kept, so channel member
+lists stay correct. Messages from servers (no `nick!user@host` prefix) and your
+own messages (echo-message) are never dropped.
 
 ## Enabling
 
