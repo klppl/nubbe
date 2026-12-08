@@ -30,6 +30,8 @@ func (s *Server) loadDebugTargets(ctx context.Context) error {
 // optionally one of its networks) and persists the change. It reports whether
 // the in-memory state changed.
 func (s *Server) setDebugTarget(ctx context.Context, username, network string, enabled bool) (bool, error) {
+	s.debugTargetMu.Lock()
+	defer s.debugTargetMu.Unlock()
 	record, err := s.db.GetUser(ctx, username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("unknown user %q", username)
@@ -53,6 +55,8 @@ func (s *Server) setDebugTarget(ctx context.Context, username, network string, e
 // name changes, since targets match on the network name in log records.
 // Failures are logged, not returned: the rename itself already succeeded.
 func (s *Server) renameDebugTarget(ctx context.Context, u *user, oldName, newName string) {
+	s.debugTargetMu.Lock()
+	defer s.debugTargetMu.Unlock()
 	if s.Logging == nil || !s.Logging.DisableDebug(u.Username, oldName) {
 		return
 	}
@@ -77,4 +81,16 @@ func (s *Server) forgetDebugTargets(username string) {
 			s.Logging.DisableDebug(t.User, t.Network)
 		}
 	}
+}
+
+func (s *Server) deleteNetworkWithDebugTarget(ctx context.Context, u *user, network *network) error {
+	s.debugTargetMu.Lock()
+	defer s.debugTargetMu.Unlock()
+	if err := s.db.DeleteNetwork(ctx, network.ID); err != nil {
+		return err
+	}
+	if s.Logging != nil {
+		s.Logging.DisableDebug(u.Username, network.GetName())
+	}
+	return nil
 }

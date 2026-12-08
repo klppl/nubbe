@@ -447,6 +447,11 @@ func (db *PostgresDB) DeleteNetwork(ctx context.Context, id int64) error {
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE ("user", network) IN
+		(SELECT "user", coalesce(nullif(name, ''), addr) FROM "Network" WHERE id = $1)`, id); err != nil {
+		return err
+	}
+
 	if _, err := tx.ExecContext(ctx, `DELETE FROM "PluginData" WHERE network = $1`, id); err != nil {
 		return err
 	}

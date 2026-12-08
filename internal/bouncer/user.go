@@ -1388,7 +1388,7 @@ func (u *user) deleteNetwork(ctx context.Context, id int64) error {
 		panic("tried deleting a non-existing network")
 	}
 
-	if err := u.srv.db.DeleteNetwork(ctx, network.ID); err != nil {
+	if err := u.srv.deleteNetworkWithDebugTarget(ctx, u, network); err != nil {
 		return err
 	}
 

@@ -169,6 +169,7 @@ type Server struct {
 	webPush           *database.WebPushConfig
 	plugins           atomic.Pointer[plugin.Manager]
 	pluginMu          sync.Mutex
+	debugTargetMu     sync.Mutex
 	pluginStarted     bool
 	filePlugins       []plugin.PluginConfig
 	settingsMu        sync.Mutex
