@@ -12,6 +12,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-sasl"
@@ -262,6 +263,12 @@ type upstreamConn struct {
 	awayUnknown bool
 	// awayGraceUntil delays auto-away after a resume, see startAwayGrace.
 	awayGraceUntil time.Time
+
+	// lastRead is the time (Unix nanoseconds) a line was last read from the
+	// server, for the liveness check. pingTimedOut is set when the check
+	// closed the connection.
+	lastRead     atomic.Int64
+	pingTimedOut atomic.Bool
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
@@ -414,7 +421,70 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			}
 		}
 	}
+	uc.lastRead.Store(time.Now().UnixNano())
+	go uc.watchLiveness(uc.srv.upstreamPingInterval, uc.srv.upstreamPingTimeout)
 	return uc, nil
+}
+
+// livenessToken is the PING token of the upstream liveness check. The
+// matching PONG is not relayed to clients.
+const livenessToken = "nubbe-liveness"
+
+// errPingTimeout is returned when the server stopped answering.
+var errPingTimeout = errors.New("ping timeout: the server stopped responding")
+
+// watchLiveness detects a server that keeps the connection open but stopped
+// sending: after interval without a line from the server it sends a PING,
+// and if nothing arrives within timeout after that it closes the
+// connection. A zero interval disables the check.
+func (uc *upstreamConn) watchLiveness(interval, timeout time.Duration) {
+	if interval <= 0 || timeout <= 0 {
+		return
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	var pingedAt int64 // lastRead value when the PING was sent
+	for {
+		select {
+		case <-uc.closedCh:
+			return
+		case <-timer.C:
+		}
+		last := uc.lastRead.Load()
+		idle := time.Since(time.Unix(0, last))
+		switch {
+		case idle < interval:
+			pingedAt = 0
+			timer.Reset(interval - idle)
+		case idle >= interval+timeout && pingedAt == last:
+			uc.logger.Warn("upstream ping timeout, closing connection", "idle", idle.Truncate(time.Second))
+			uc.pingTimedOut.Store(true)
+			uc.Close()
+			return
+		default:
+			if pingedAt != last {
+				pingedAt = last
+				// Write directly: plugins don't see liveness PINGs, and the
+				// user goroutine may be blocked.
+				uc.conn.SendMessage(context.Background(), &irc.Message{
+					Command: "PING",
+					Params:  []string{livenessToken},
+				})
+				timer.Reset(timeout)
+			} else {
+				timer.Reset(interval + timeout - idle)
+			}
+		}
+	}
+}
+
+// livenessError returns errPingTimeout if the liveness check closed the
+// connection, err otherwise.
+func (uc *upstreamConn) livenessError(err error) error {
+	if uc.pingTimedOut.Load() {
+		return errPingTimeout
+	}
+	return err
 }
 
 // dialEngine asks nubbe-engine to connect to addr, or to resume the
@@ -838,6 +908,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			Params:  msg.Params,
 		})
 		return nil
+	case "PONG":
+		if len(msg.Params) > 0 && msg.Params[len(msg.Params)-1] == livenessToken {
+			return nil
+		}
+		uc.forwardMsgByID(ctx, downstreamID, msg)
 	case "NOTICE", "PRIVMSG", "TAGMSG", "REDACT":
 		isText := msg.Command == "NOTICE" || msg.Command == "PRIVMSG"
 
@@ -2329,8 +2404,9 @@ func (uc *upstreamConn) register(ctx context.Context) {
 func (uc *upstreamConn) ReadMessage() (*irc.Message, error) {
 	msg, err := uc.conn.ReadMessage()
 	if err != nil {
-		return nil, err
+		return nil, uc.livenessError(err)
 	}
+	uc.lastRead.Store(time.Now().UnixNano())
 	uc.srv.metrics.upstreamInMessagesTotal.Inc()
 	return msg, nil
 }
@@ -2360,6 +2436,8 @@ func (uc *upstreamConn) readMessages(u *user) error {
 		msg, err := uc.ReadMessage()
 		if errors.Is(err, io.EOF) {
 			break
+		} else if errors.Is(err, errPingTimeout) {
+			return err
 		} else if err != nil {
 			return fmt.Errorf("failed to read IRC command: %v", err)
 		}

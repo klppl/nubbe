@@ -102,6 +102,8 @@ Pass flags as the container `command:` or on the command line when running
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
 | `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
+| `-ping-interval <duration>` | `2m` | Send a `PING` after this long without a line from the server (`0` disables the liveness check) |
+| `-ping-timeout <duration>` | `1m` | Close the server connection if nothing arrives this long after that `PING` |
 | `-debug` | `false` | Enable debug logging |
 | `-version` | — | Print version and exit |
 
@@ -122,6 +124,10 @@ connected IRC network.
   minutes to reconnect before marking you away, so a restart doesn't show up
   as away and back. If you were auto-away when `nubbed` restarted, the first
   client to connect marks you back.
+- **Hung servers.** The engine pings a silent server, attached or detached,
+  and closes the connection if it doesn't answer (`-ping-interval`,
+  `-ping-timeout`). `nubbed` runs the same check on its side and closes the
+  engine session when it fires, so the reconnect dials the server again.
 - **Detach timeout.** If `nubbed` does not reconnect within `-max-detach`,
   the engine closes the session.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP

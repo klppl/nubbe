@@ -71,7 +71,12 @@ attached) fails with `internal`, not `dial_failed`.
    before monitoring its current targets again.
 5. **Teardown.** `OpClose` sends `QUIT` and removes the session. An EOF
    from the IRC server closes the attached stream (so `nubbed` reconnects
-   normally) or drops a detached session. Detached sessions older than
+   normally) or drops a detached session. A per-session liveness goroutine
+   sends `PING :nubbe-engine-liveness` after `-ping-interval` without a
+   server line and aborts the connection after `-ping-timeout` more; the
+   matching `PONG` is dropped (neither relayed nor buffered). `nubbed`'s own
+   check (`upstreamConn.watchLiveness`, token `nubbe-liveness`) sends
+   `OpClose` on timeout so it doesn't resume the dead session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
 6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
    on the session's reader goroutine, outside the session lock. Locked

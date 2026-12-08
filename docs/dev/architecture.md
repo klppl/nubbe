@@ -15,6 +15,16 @@ Nubbe manages two types of connections:
 On startup, Nubbe will iterate over the list of networks stored in the database
 and try to open an upstream connection for each network.
 
+## Upstream liveness
+
+Each upstream connection has a watchdog goroutine
+(`upstreamConn.watchLiveness`). It tracks when a line was last read; after
+two minutes of silence it writes `PING nubbe-liveness` straight to the
+connection's writer (bypassing plugins and the user goroutine), and if no
+line arrives within one more minute it closes the connection. The reader then
+returns `errPingTimeout`, which becomes the network error. The matching
+`PONG` is not relayed to clients. See the engine docs for the engine side.
+
 ## Ring buffer
 
 In order to correctly send history to each downstream client, Nubbe maintains

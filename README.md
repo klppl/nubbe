@@ -6,6 +6,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 **Documentation: <https://klppl.github.io/nubbe/>**
 
 - Multiple users and networks, SQLite or PostgreSQL
+- Detects hung IRC servers (PING timeout) and reconnects
 - Chat history for clients (IRCv3 `chathistory`), detached channels, push
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …

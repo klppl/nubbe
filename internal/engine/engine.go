@@ -25,6 +25,11 @@ const (
 	DefaultBufferLines = 20000
 	DefaultBufferBytes = 8 << 20
 	DefaultMaxDetach   = 24 * time.Hour
+	// DefaultPingInterval and DefaultPingTimeout configure the liveness
+	// check: a PING after this long without a line from the server, and
+	// the connection is closed if nothing arrives within the timeout.
+	DefaultPingInterval = 2 * time.Minute
+	DefaultPingTimeout  = time.Minute
 	// dialTimeout is shorter than engineproto.Client's default 30s reply
 	// timeout, so a slow dial fails here before nubbed gives up on the
 	// request and leaves a fresh session to be detached unregistered.
@@ -38,8 +43,12 @@ type Options struct {
 	BufferLines int
 	BufferBytes int
 	MaxDetach   time.Duration
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// PingInterval and PingTimeout configure the upstream liveness check.
+	// Zero means the defaults; a negative PingInterval disables it.
+	PingInterval time.Duration
+	PingTimeout  time.Duration
+	Logger       *slog.Logger
+	Now          func() time.Time
 }
 
 // Listen creates a private Unix socket, replacing a stale socket if present.
@@ -101,6 +110,12 @@ func New(options Options) *Engine {
 	}
 	if options.BufferBytes <= 0 {
 		options.BufferBytes = DefaultBufferBytes
+	}
+	if options.PingInterval == 0 {
+		options.PingInterval = DefaultPingInterval
+	}
+	if options.PingTimeout <= 0 {
+		options.PingTimeout = DefaultPingTimeout
 	}
 	return &Engine{
 		options:    options,
@@ -310,8 +325,10 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 	if testHookSessionAdded != nil {
 		testHookSessionAdded(s)
 	}
+	s.lastRead.Store(time.Now().UnixNano())
 	st := s.attach(conn)
 	go s.readServer()
+	go s.watchLiveness(e.options.PingInterval, e.options.PingTimeout)
 	if st == nil {
 		// Shutdown quit the session between dialing and attaching.
 		return nil, nil, errShuttingDown

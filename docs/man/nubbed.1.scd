@@ -40,6 +40,13 @@ valid hostname, the network will be automatically added.
 When all clients are disconnected from the bouncer, the user is automatically
 marked as away by default.
 
+nubbed checks that each upstream server is still alive: after two minutes
+without a line from the server, it sends a PING, and if nothing arrives
+within one more minute it closes the connection and reconnects (the network
+error reads "ping timeout"). Through *nubbe-engine*(1), the engine session is
+closed too, so the reconnect dials the server again instead of resuming the
+dead session.
+
 nubbed will reload the configuration file, the TLS certificate/key and the MOTD
 file when it receives the HUP signal. The configuration options _listen_, _db_,
 _message-store_ and the path of _log-file_ cannot be reloaded. On HUP,

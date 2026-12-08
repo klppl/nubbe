@@ -52,6 +52,14 @@ var (
 	backlogLimit                   = 4000
 )
 
+// Defaults of the upstream liveness check: a PING after two minutes without
+// a line from the server, and a reconnect if nothing arrives for one more
+// minute.
+const (
+	upstreamPingInterval = 2 * time.Minute
+	upstreamPingTimeout  = time.Minute
+)
+
 // engineQuitMessage is the QUIT message nubbe-engine sends when nubbed ends
 // a session (network stopped, deleted or reconnected).
 const engineQuitMessage = "Connection closed"
@@ -132,8 +140,13 @@ type Server struct {
 
 	config atomic.Value // *Config
 	db     database.Database
-	stopWG sync.WaitGroup
-	stopCh chan struct{}
+
+	// upstreamPingInterval and upstreamPingTimeout configure the upstream
+	// liveness check, see upstreamConn.watchLiveness. Tests shorten them
+	// before Start.
+	upstreamPingInterval, upstreamPingTimeout time.Duration
+	stopWG                                    sync.WaitGroup
+	stopCh                                    chan struct{}
 
 	lock          sync.Mutex
 	listeners     map[net.Listener]struct{}
@@ -198,6 +211,9 @@ func NewServer(db database.Database) *Server {
 		users:     make(map[string]*user),
 		stopCh:    make(chan struct{}),
 		startedAt: time.Now(),
+
+		upstreamPingInterval: upstreamPingInterval,
+		upstreamPingTimeout:  upstreamPingTimeout,
 	}
 	srv.pluginData = newPluginDataCache(db)
 	srv.connLimiter = newConnLimiter()

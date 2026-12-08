@@ -30,13 +30,18 @@ func run() error {
 	flag.IntVar(&options.BufferLines, "buffer-lines", engine.DefaultBufferLines, "maximum buffered lines per detached session")
 	flag.IntVar(&options.BufferBytes, "buffer-bytes", engine.DefaultBufferBytes, "maximum buffered bytes per detached session")
 	flag.DurationVar(&options.MaxDetach, "max-detach", engine.DefaultMaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
+	flag.DurationVar(&options.PingInterval, "ping-interval", engine.DefaultPingInterval, "send a PING after this long without a line from the server (0 disables the liveness check)")
+	flag.DurationVar(&options.PingTimeout, "ping-timeout", engine.DefaultPingTimeout, "close the server connection if nothing arrives this long after a PING")
 	flag.Parse()
 	if *version {
 		fmt.Println(Version)
 		return nil
 	}
-	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 {
-		return errors.New("buffer limits and maximum detach duration must be non-negative")
+	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 {
+		return errors.New("buffer limits, maximum detach duration and ping durations must be non-negative")
+	}
+	if options.PingInterval == 0 {
+		options.PingInterval = -1 // disabled
 	}
 	level := slog.LevelInfo
 	if *debug {

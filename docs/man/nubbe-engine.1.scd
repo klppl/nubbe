@@ -45,6 +45,16 @@ not go through nubbe-engine.
 	duration syntax, e.g. _24h_, _30m_). Set to _0_ to keep detached
 	sessions indefinitely. Defaults to _24h_.
 
+*-ping-interval* <duration>
+	Send a PING to an IRC server after this long without a line from it,
+	whether *nubbed* is attached or not. Set to _0_ to disable the liveness
+	check. Defaults to _2m_.
+
+*-ping-timeout* <duration>
+	Close the IRC connection if nothing arrives this long after the liveness
+	PING. An attached *nubbed* then sees the stream end and reconnects; a
+	detached session is forgotten. Defaults to _1m_.
+
 *-debug*
 	Enable debug logging.
 
