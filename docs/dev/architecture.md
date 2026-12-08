@@ -72,6 +72,33 @@ a msgid includes the referenced message. An unknown msgid is
   those resolve.
 - `memory`: no chat history.
 
+## Multiline messages
+
+`internal/bouncer/multiline.go`. `draft/multiline` is requested upstream and
+offered to clients with the upstream's cap value (before registration,
+`max-bytes=4096`, corrected by `CAP NEW`/`DEL` once the network is known).
+
+- Upstream to clients: lines of an upstream `draft/multiline` batch run the
+  normal PRIVMSG path (plugins, highlights, detach; one push per message) up to
+  `produce`, where `collectMultiline` buffers them. `BATCH -` calls
+  `endMultiline`, which tags the lines and calls `produceMultiline`: one
+  `appendLog` per line, then `sendMultiline` per client (a batch, or the
+  fallback lines). Labels: the multiline batch's label is answered on the
+  client's opening `BATCH`, or inside the forwarded `labeled-response` batch.
+- Clients to upstream: `handleMultilineInput` (before plugin dispatch) buffers
+  the client's batch and checks command, target, blank/concat rules and the
+  limits (`FAIL BATCH MULTILINE_*`). `flushMultilineInput` runs outgoing
+  plugins per line, then sends one upstream batch, or separate lines when the
+  upstream lacks the cap or the target is BouncerServ, `*playback` or
+  NickServ. Without upstream `echo-message`, Nubbe produces the echo.
+- Storage: one row per line. Every line carries the internal tag
+  `nubbe.im/multiline=<index>/<count>/<group id>` (group id: the batch msgid,
+  or random); only line 0 keeps the msgid. `sendHistory` (CHATHISTORY,
+  backlog, `*playback`) regroups complete, consecutive groups; anything else,
+  such as a group cut by the query limit, goes out as fallback lines. The tag
+  never reaches clients (search strips it). The fs store keeps no tags and
+  skips blank lines.
+
 ## ZNC playback
 
 `internal/bouncer/playback.go`. `znc.in/playback` is advertised with

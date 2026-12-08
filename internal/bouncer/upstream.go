@@ -46,6 +46,7 @@ var permanentUpstreamCaps = map[string]bool{
 	"draft/account-registration": true,
 	"draft/extended-monitor":     true,
 	"draft/message-redaction":    true,
+	"draft/multiline":            true,
 }
 
 // storableMessageTags is the static list of message tags that will cause
@@ -122,6 +123,8 @@ func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
 }
 
 type upstreamBatch struct {
+	Name   string
+	Tags   irc.Tags
 	Type   string
 	Params []string
 	Outer  *upstreamBatch // if not-nil, this batch is nested in Outer
@@ -224,6 +227,7 @@ type upstreamConn struct {
 	users       xirc.CaseMappingMap[*upstreamUser]
 	caps        xirc.CapRegistry
 	batches     map[string]upstreamBatch
+	multiline   map[string]*upstreamMultiline // draft/multiline batches being received
 	away        bool
 	account     string
 	nextLabelID uint64
@@ -902,7 +906,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			}
 		}
 
-		sendWebPush := !self && !detached && isText && (highlight || directMessage)
+		sendWebPush := !self && !detached && isText && (highlight || directMessage) && !uc.isMultilineContinuation(batchName, msgBatch)
 
 		sourceCM := uc.network.casemap(msg.Prefix.Name)
 		mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
@@ -944,6 +948,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			})
 		}
 
+		if uc.collectMultiline(batchName, msgBatch, bufferName, msg, downstreamID) {
+			break // produced at the end of the batch
+		}
 		uc.produce(ctx, bufferName, msg, downstreamID)
 	case "CAP":
 		var subCmd string
@@ -1295,12 +1302,21 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				label = msgBatch.Label
 			}
 			uc.batches[tag] = upstreamBatch{
+				Name:   tag,
+				Tags:   msg.Tags.Copy(),
 				Type:   batchType,
 				Params: msg.Params[2:],
 				Outer:  msgBatch,
 				Label:  label,
 			}
-			if downstreamID != 0 && downstreamLabel != "" {
+			if batchType == multilineBatchType {
+				// Answered when the batch ends (endMultiline).
+				uc.forEachDownstreamByID(downstreamID, func(dc *downstreamConn) {
+					if labelCtx := downstreamLabelContextFrom(ctx, dc.id); labelCtx != nil {
+						labelCtx.label = ""
+					}
+				})
+			} else if downstreamID != 0 && downstreamLabel != "" {
 				uc.forEachDownstreamByID(downstreamID, func(dc *downstreamConn) {
 					if labelCtx := downstreamLabelContextFrom(ctx, dc.id); labelCtx != nil {
 						labelCtx.label = ""
@@ -1320,8 +1336,13 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if _, ok := uc.batches[tag]; !ok {
 				return fmt.Errorf("unknown BATCH reference tag: %q", tag)
 			}
-			label := uc.batches[tag].Label
+			batch := uc.batches[tag]
+			label := batch.Label
 			delete(uc.batches, tag)
+			if batch.Type == multilineBatchType {
+				uc.endMultiline(ctx, tag, batch)
+				break
+			}
 
 			// BATCH - does not have @label/@batch attached to it, so downstreamID is empty.
 			// extract it back from the batch struct.

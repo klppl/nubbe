@@ -92,7 +92,8 @@ Clients can page history by timestamp or by message ID (`msgid=` in IRCv3
 `chathistory`). With `db`, history keeps the message IDs the IRC server sent.
 `fs` logs drop message tags, so its history lines get IDs that only the
 history store knows: a client can page from those, but not from the ID of a
-live message.
+live message. They also replay [multiline messages](clients#multiline-messages)
+as separate lines.
 
 The per-IP limits count an IPv6 client by its /64. They apply to IRC and
 WebSocket clients, not to Unix sockets. Behind a reverse proxy, set

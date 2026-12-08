@@ -7,6 +7,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 
 - Multiple users and networks, SQLite or PostgreSQL
 - Chat history for clients (IRCv3 `chathistory`, by time or message ID; ZNC `*playback`), detached channels, push
+- Multiline messages (IRCv3 `draft/multiline`) when the IRC server supports them
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP)
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …

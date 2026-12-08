@@ -174,10 +174,7 @@ func (dc *downstreamConn) playback(ctx context.Context, masks []string, from, to
 			continue
 		}
 		dc.SendBatch(ctx, "chathistory", []string{name}, nil, func(batchRef string) {
-			for _, msg := range history {
-				msg.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, msg)
-			}
+			dc.sendHistory(ctx, batchRef, history)
 		})
 	}
 	return nil

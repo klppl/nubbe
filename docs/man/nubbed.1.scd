@@ -28,6 +28,12 @@ For per-client history to work on clients which don't support the IRCv3
 _chathistory_ extension, clients need to indicate their name. This can be done
 by adding a "@<client>" suffix to the username.
 
+When the upstream server supports the _draft/multiline_ extension, it is
+offered to clients with the server's limits and multiline messages are passed
+through both ways; clients without it receive the separate lines, without
+blank lines. History stores one row per line and replays a complete multiline
+message as a _draft/multiline_ batch.
+
 Clients that enable the _znc.in/playback_ capability get no backlog on
 connection and request it from the *\*playback* service instead, as with ZNC's
 playback module: "PLAY <buffers> [from] [to]" replays the messages and notices
@@ -230,7 +236,8 @@ The following directives are supported:
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
 	  are discarded. History lines get message IDs local to the store, so
 	  _chathistory_ requests can use _msgid=_ references to them, but not to
-	  the IDs of live messages. Use a dedicated, case-sensitive directory. Retention
+	  the IDs of live messages, and multiline messages are replayed as separate
+	  lines. Use a dedicated, case-sensitive directory. Retention
 	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
 	  User deletion quarantines history outside automatic retention in a
 	  private directory whose name starts with _.nubbe-deleted@_. A network

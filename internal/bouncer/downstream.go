@@ -382,6 +382,8 @@ type downstreamConn struct {
 	clientName    string
 	impersonating bool
 
+	multilineIn *downstreamMultiline // draft/multiline batch being received
+
 	nick     string
 	nickCM   string
 	realname string
@@ -1010,6 +1012,8 @@ func (dc *downstreamConn) handleCap(ctx context.Context, msg *irc.Message) error
 			for k, v := range passthroughDownstreamCaps {
 				dc.caps.Available[k] = v
 			}
+			// The server's limits replace these after registration.
+			dc.caps.Available[multilineCap] = fmt.Sprintf("max-bytes=%d", multilineDefaultMaxBytes)
 		}
 
 		caps := make([]string, 0, len(dc.caps.Available))
@@ -1305,6 +1309,8 @@ func (dc *downstreamConn) updateSupportedCaps(ctx context.Context) {
 			dc.unsetSupportedCap(ctx, cap)
 		}
 	}
+
+	dc.updateMultilineCap(ctx)
 
 	if uc := dc.upstream(); uc != nil && uc.supportsSASL("PLAIN") {
 		dc.setSupportedCap(ctx, "sasl", "PLAIN,ANONYMOUS")
@@ -1928,14 +1934,13 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 	}
 
 	dc.SendBatch(ctx, "chathistory", []string{target}, nil, func(batchRef string) {
-		for _, msg := range history {
-			if ch != nil && ch.Detached {
-				if net.detachedMessageNeedsRelay(ch, msg) {
-					dc.relayDetachedMessage(ctx, net, msg)
-				}
-			} else {
-				msg.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, msg)
+		if ch == nil || !ch.Detached {
+			dc.sendHistory(ctx, batchRef, history)
+			return
+		}
+		for _, msg := range stripMultilineTags(history) {
+			if net.detachedMessageNeedsRelay(ch, msg) {
+				dc.relayDetachedMessage(ctx, net, msg)
 			}
 		}
 	})
@@ -2010,6 +2015,9 @@ func (dc *downstreamConn) runUntilRegistered() error {
 }
 
 func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.Message) error {
+	if handled, err := dc.handleMultilineInput(ctx, msg); handled {
+		return err
+	}
 	if dc.user != nil && dc.srv.pluginManager() != nil {
 		if msg = dc.srv.dispatchDownstreamMessage(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
 			return nil
@@ -3318,10 +3326,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		dc.SendBatch(ctx, "chathistory", []string{target}, nil, func(batchRef string) {
-			for _, msg := range history {
-				msg.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, msg)
-			}
+			dc.sendHistory(ctx, batchRef, history)
 		})
 	case "READ", "MARKREAD":
 		var target, criteria string
@@ -3513,7 +3518,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		dc.SendBatch(ctx, "soju.im/search", nil, nil, func(batchRef string) {
-			for _, msg := range messages {
+			for _, msg := range stripMultilineTags(messages) {
 				msg.Tags["batch"] = batchRef
 				dc.SendMessage(ctx, msg)
 			}
