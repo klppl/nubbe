@@ -294,7 +294,18 @@ func handleServicePluginFirst(ctx *serviceContext, name string, args []string) e
 		if handled, err := ctx.runOwnPluginCommand(name, args); handled {
 			return err
 		}
-		return fmt.Errorf(`plugin %s has no command %q (type "plugin %s" to see what it can do)`, name, args[0], name)
+		if strings.EqualFold(args[0], "help") {
+			return handleServiceHelp(ctx, []string{name})
+		}
+		// "qauth username alx" sets a setting, like "plugin qauth set
+		// username alx".
+		if _, err := pluginSettingDecl(ctx.srv, name, args[0]); err == nil {
+			if len(rest) == 0 {
+				return fmt.Errorf(`give a value: "plugin %s set %s <value>" (or "plugin %s reset %s" for the default)`, name, args[0], name, args[0])
+			}
+			return handleServicePluginSet(ctx, append([]string{name, args[0]}, rest...))
+		}
+		return ctx.unknownPluginWord(name, args[0])
 	}
 	switch verb {
 	case "enable":
@@ -318,6 +329,42 @@ func handleServicePluginFirst(ctx *serviceContext, name string, args []string) e
 		return ctx.runPluginActionHere(name, rest)
 	}
 	return nil
+}
+
+// unknownPluginWord explains what can follow a plugin's name.
+func (ctx *serviceContext) unknownPluginWord(name, word string) error {
+	var parts []string
+	for _, info := range ctx.srv.pluginManager().PluginInfos() {
+		if info.Name != name {
+			continue
+		}
+		var keys []string
+		for _, st := range info.Settings {
+			keys = append(keys, st.Key)
+		}
+		if len(keys) > 0 {
+			parts = append(parts, "settings: "+strings.Join(keys, ", "))
+		}
+	}
+	if cmds := ctx.pluginCommands(name); len(cmds) > 0 {
+		parts = append(parts, "commands: "+strings.Join(cmds, ", "))
+	}
+	parts = append(parts, "or on, off, help")
+	return fmt.Errorf(`%s has no setting or command %q. %s (type "%s" to see everything)`, name, word, strings.Join(parts, "; "), name)
+}
+
+// isPluginShortcut reports whether "<plugin> <word> ..." should be read as
+// "plugin <plugin> <word> ...": a verb (on, off, set...), "help" or one of
+// the plugin's settings.
+func (ctx *serviceContext) isPluginShortcut(name, word string) bool {
+	if _, ok := pluginVerbs[strings.ToLower(word)]; ok {
+		return true
+	}
+	if strings.EqualFold(word, "help") {
+		return true
+	}
+	_, err := pluginSettingDecl(ctx.srv, name, word)
+	return err == nil
 }
 
 // withCurrentNetwork adds "-network <current>" when the client is bound to a
@@ -414,14 +461,14 @@ func handleServicePluginDescribe(ctx *serviceContext, name string) error {
 	if cmds := ctx.pluginCommands(name); len(cmds) > 0 {
 		ctx.print("commands: " + strings.Join(cmds, ", ") + fmt.Sprintf(` (type "help %s" for usage)`, strings.Fields(cmds[0])[0]))
 	}
-	hint := fmt.Sprintf("plugin %s on|off, plugin %s set <key> <value>", name, name)
+	hint := fmt.Sprintf("turn it on or off: plugin %s on|off", name)
 	if len(actions) > 0 {
-		hint += fmt.Sprintf(", plugin %s run <action> key=value...", name)
+		hint += fmt.Sprintf(". Run an action: plugin %s run <action> key=value...", name)
 	}
+	ctx.print(hint)
 	if ctx.network != nil {
-		hint += " (per-network settings and actions apply to " + ctx.network.GetName() + "; add -network <name> for another)"
+		ctx.print("per-network settings and actions apply to " + ctx.network.GetName() + "; add -network <name> for another network")
 	}
-	ctx.print("try: " + hint)
 	return nil
 }
 

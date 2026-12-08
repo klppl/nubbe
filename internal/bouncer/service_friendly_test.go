@@ -69,7 +69,8 @@ func TestServer_friendlyService(t *testing.T) {
 	if out := send("*nubbe", "plugins"); !strings.Contains(out, "watch [enabled]") {
 		t.Fatalf("plugins = %q", out)
 	}
-	if out := send("*nubbe", "watch"); !strings.Contains(out, "watch [enabled") || !strings.Contains(out, "try: plugin watch on|off") {
+	if out := send("*nubbe", "watch"); !strings.Contains(out, "watch [enabled") || !strings.Contains(out, "turn it on or off: plugin watch on|off") ||
+		!strings.Contains(out, "to change a setting, type: plugin watch set nicks <value>   (short: watch nicks <value>)") {
 		t.Fatalf("watch = %q", out)
 	}
 	if out := send("*nubbe", "plugin watch seen bob"); !strings.Contains(out, "bob") {
@@ -87,8 +88,32 @@ func TestServer_friendlyService(t *testing.T) {
 	if host.Enabled(testUsername, network.Name) {
 		t.Fatal("watch still enabled")
 	}
-	if out := send("*nubbe", "plugin watch bogus"); !strings.Contains(out, `plugin watch has no command "bogus"`) {
+	if out := send("*nubbe", "plugin watch bogus"); !strings.Contains(out, `watch has no setting or command "bogus"`) || !strings.Contains(out, "settings: nicks, notify") {
 		t.Fatalf("bogus = %q", out)
+	}
+
+	// The plugin name first works for settings, verbs and help, too.
+	if out := send("*nubbe", "watch nicks dave"); !strings.Contains(out, "updated watch nicks on network "+network.Name) {
+		t.Fatalf("watch nicks = %q", out)
+	}
+	if got := host.Setting(testUsername, network.Name, "nicks"); got != "dave" {
+		t.Fatalf("nicks after shortcut = %q", got)
+	}
+	if out := send("*nubbe", "watch nicks"); !strings.Contains(out, `give a value: "plugin watch set nicks <value>"`) {
+		t.Fatalf("watch nicks without value = %q", out)
+	}
+	if out := send("*nubbe", "watch on"); !strings.Contains(out, `enabled plugin "watch"`) {
+		t.Fatalf("watch on = %q", out)
+	}
+	if out := send("*nubbe", "watch help"); !strings.Contains(out, "watch list") {
+		t.Fatalf("watch help = %q", out)
+	}
+	if out := send("*nubbe", "watch bogus"); !strings.Contains(out, `watch has no setting or command "bogus"`) || strings.Contains(out, "did you mean") {
+		t.Fatalf("watch bogus = %q", out)
+	}
+	// The plugin's own multi-word commands still win.
+	if out := send("*nubbe", "watch list"); strings.Contains(out, "error") {
+		t.Fatalf("watch list = %q", out)
 	}
 	if out := send("*nubbe", "server settings"); !strings.Contains(out, "must be an admin") {
 		t.Fatalf("non-admin server settings = %q", out)
@@ -148,5 +173,57 @@ func TestServer_serviceServerSettings(t *testing.T) {
 	}
 	if out := send("server plugin list"); !strings.Contains(out, "loaded:") || !strings.Contains(out, "watch") {
 		t.Fatalf("server plugin list = %q", out)
+	}
+}
+
+// TestServer_pluginSettingShortcut covers "qauth username alx" next to
+// qauth's own "qauth set <username> <password>" command.
+func TestServer_pluginSettingShortcut(t *testing.T) {
+	db := createTempSqliteDB(t)
+	user := createTestUser(t, db)
+	network, upstream := createTestUpstream(t, db, user)
+	defer upstream.Close()
+
+	srv, host := startPluginServer(t, db, "qauth", nil, network.Name)
+	defer srv.Shutdown()
+
+	uc := mustAccept(t, upstream)
+	defer uc.Close()
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	dc := createTestDownstream(t, srv)
+	defer dc.Close()
+	registerDownstreamConn(t, dc, network)
+	roundtrip(t, dc)
+
+	send := func(cmd string) string {
+		t.Helper()
+		dc.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"*nubbe", cmd}})
+		var replies []string
+		for _, m := range roundtrip(t, dc) {
+			if m.Command == "PRIVMSG" && len(m.Params) >= 2 {
+				replies = append(replies, m.Params[1])
+			}
+		}
+		return strings.Join(replies, "\n")
+	}
+
+	if out := send("qauth username alx"); !strings.Contains(out, "updated qauth username on network "+network.Name) {
+		t.Fatalf("qauth username = %q", out)
+	}
+	if got := host.Setting(testUsername, network.Name, "username"); got != "alx" {
+		t.Fatalf("username = %q", got)
+	}
+	// qauth's own command keeps its meaning: username and password.
+	send("qauth set bob hunter2")
+	if got := host.Setting(testUsername, network.Name, "username"); got != "bob" {
+		t.Fatalf("username after qauth set = %q", got)
+	}
+	if out := send("qauth"); !strings.Contains(out, "to change a setting, type: plugin qauth set username <value>   (short: qauth username <value>)") {
+		t.Fatalf("qauth = %q", out)
+	}
+	if out := send("qauth help"); !strings.Contains(out, "qauth set") || strings.Contains(out, "not found") {
+		t.Fatalf("qauth help = %q", out)
 	}
 }

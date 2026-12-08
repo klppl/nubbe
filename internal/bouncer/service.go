@@ -148,6 +148,13 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 	if handled {
 		return err
 	}
+	if len(words) > 1 && ctx.user != nil && ctx.srv != nil && ctx.srv.pluginManager() != nil && ctx.pluginExists(words[0]) {
+		cmd, _, ok := ctx.srv.matchPluginCommand(words)
+		ownCommand := ok && len(strings.Fields(cmd.Name)) > 1
+		if !ownCommand && (!ok || ctx.isPluginShortcut(words[0], words[1])) {
+			return handleServicePluginFirst(ctx, words[0], words[1:])
+		}
+	}
 	cmd, params, err := serviceCommands.Get(words)
 	if err != nil {
 		if ctx.srv != nil && ctx.srv.pluginManager() != nil && len(words) > 0 {

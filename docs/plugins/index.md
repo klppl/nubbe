@@ -44,6 +44,7 @@ again.
 /msg *nubbe fish                          everything about one plugin
 /msg *nubbe plugin fish on|off|default    turn it on or off
 /msg *nubbe plugin fish set <key> <value> change a setting
+/msg *nubbe qauth username alx            short form: plugin name, setting, value
 /msg *nubbe plugin fish run <action> …    run an action
 ```
 

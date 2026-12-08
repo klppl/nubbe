@@ -471,7 +471,13 @@ character.
 	actions and commands. *plugin* <plugin> *on*, *off* and *default* are
 	*plugin enable*, *disable* and *inherit*; *set*, *reset* and *run* are the
 	commands below. Any other word runs one of the plugin's own commands, for
-	instance *plugin watch seen bob*. When the client is connected to a
+	instance *plugin watch seen bob*, or, if it names a setting, sets it:
+	*plugin qauth username alx* is *plugin qauth set username alx*.
+
+	The word *plugin* can be left out: *qauth username alx*, *fish on* and
+	*watch help* work too. A plugin's own command of two or more words
+	takes precedence, so *qauth set* <username> <password> stays qauth's
+	command. When the client is connected to a
 	network, per-network settings, data and actions use that network unless
 	*-network* is given.
 

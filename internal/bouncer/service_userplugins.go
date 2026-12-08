@@ -172,10 +172,19 @@ func handleServicePluginShow(ctx *serviceContext, params []string) error {
 		line += ": " + p.Description
 	}
 	ctx.print(line)
+	example := ""
 	for i := range p.Settings {
 		st := &p.Settings[i]
 		ctx.print(fmt.Sprintf("  %s (%s): %s", st.Key, st.Type, userPluginSettingText(st)))
+		if example == "" {
+			example = st.Key
+		}
 	}
+	defer func() {
+		if example != "" {
+			ctx.print(fmt.Sprintf(`to change a setting, type: plugin %s set %s <value>   (short: %s %s <value>)`, name, example, name, example))
+		}
+	}()
 	if net == nil {
 		return nil
 	}
@@ -191,6 +200,9 @@ func handleServicePluginShow(ctx *serviceContext, params []string) error {
 	for i := range np.Settings {
 		st := &np.Settings[i]
 		ctx.print(fmt.Sprintf("  %s (%s, per network): %s", st.Key, st.Type, userPluginSettingText(st)))
+		if example == "" {
+			example = st.Key
+		}
 	}
 	return nil
 }
