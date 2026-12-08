@@ -1,0 +1,34 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Sessions for {{.Username}}</h1>
+	<a class="btn" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit user</a>
+</div>
+{{if .Flash}}<div class="alert alert-success" role="status">{{.Flash}}</div>{{end}}
+{{$path := printf "/users/%s/sessions" (pathEscape .Username)}}
+{{if .Sessions}}
+<div class="card">
+	<table>
+		<thead><tr><th>Session</th><th>Type</th><th>Client</th><th>IP address</th><th>Connected since</th><th>Action</th></tr></thead>
+		<tbody>
+		{{range .Sessions}}
+		<tr>
+			<td>{{.ID}}</td><td>{{.Kind}}</td><td>{{.ClientName}}</td><td>{{.IP}}</td><td>{{.Since.UTC.Format "2006-01-02 15:04:05 MST"}}</td>
+			<td>
+				<form method="post" action="{{url (printf "%s/%s" $path (pathEscape .ID))}}">
+					<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+					<button class="btn btn-sm" type="submit">Revoke</button>
+				</form>
+			</td>
+		</tr>
+		{{end}}
+		</tbody>
+	</table>
+	<form method="post" action="{{url (printf "%s/all" $path)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<button class="btn" type="submit">Revoke all sessions</button>
+	</form>
+</div>
+{{else}}
+<p>No active sessions.</p>
+{{end}}
+{{end}}

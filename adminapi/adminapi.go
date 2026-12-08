@@ -103,12 +103,13 @@ type UserParams struct {
 	// DisablePassword clears the password, so that the user can only log
 	// in with other mechanisms (e.g. client certificates). It is mutually
 	// exclusive with a non-empty Password.
-	DisablePassword bool
-	Admin           *bool
-	Enabled         *bool
-	Nick            *string
-	Realname        *string
-	MaxNetworks     *int
+	DisablePassword   bool
+	RevokeAllSessions bool
+	Admin             *bool
+	Enabled           *bool
+	Nick              *string
+	Realname          *string
+	MaxNetworks       *int
 }
 
 // NetworkParams holds optional fields for creating or partially updating a
@@ -145,6 +146,8 @@ type Service interface {
 	ServerSettingsService
 	UserPluginService
 	PluginUIService
+	SessionService
+	UploadService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

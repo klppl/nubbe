@@ -316,6 +316,30 @@ func init() {
 		},
 		"user": {
 			children: serviceCommandSet{
+				"sessions": {
+					usage:  "[username]",
+					desc:   "list active IRC and browser sessions",
+					handle: handleUserSessions,
+					global: true,
+				},
+				"uploads": {
+					usage:  "[username]",
+					desc:   "list uploads and storage usage",
+					handle: handleUserUploads,
+					global: true,
+				},
+				"delete-upload": {
+					usage:  "<upload-id> [username]",
+					desc:   "delete an uploaded file",
+					handle: handleUserDeleteUpload,
+					global: true,
+				},
+				"revoke-session": {
+					usage:  "<session-id|all> [username]",
+					desc:   "revoke an active session or all sessions",
+					handle: handleUserRevokeSession,
+					global: true,
+				},
 				"status": {
 					usage:  "[username]",
 					desc:   "show a list of users and their current status",
@@ -331,7 +355,7 @@ func init() {
 					global: true,
 				},
 				"update": {
-					usage:  "[username] [-password <password>] [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-enabled true|false] [-max-networks <max-networks>]",
+					usage:  "[username] [-password <password>] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-nick <nick>] [-realname <realname>] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "update a user",
 					handle: handleUserUpdate,
 					global: true,
@@ -445,6 +469,12 @@ func init() {
 		},
 		"server": {
 			children: serviceCommandSet{
+				"uploads": {
+					desc:   "show global upload storage usage",
+					handle: handleServerUploads,
+					admin:  true,
+					global: true,
+				},
 				"status": {
 					desc:   "show server statistics",
 					handle: handleServiceServerStatus,
@@ -1153,11 +1183,12 @@ func popArg(params []string) (string, []string) {
 func handleUserUpdate(ctx *serviceContext, params []string) error {
 	var password, nick, realname *string
 	var admin, enabled *bool
-	var disablePassword bool
+	var disablePassword, revokeAllSessions bool
 	var maxNetworks *int
 	fs := newFlagSet()
 	fs.Var(stringPtrFlag{&password}, "password", "")
 	fs.BoolVar(&disablePassword, "disable-password", false, "")
+	fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "")
 	fs.Var(stringPtrFlag{&nick}, "nick", "")
 	fs.Var(stringPtrFlag{&realname}, "realname", "")
 	fs.Var(boolPtrFlag{&admin}, "admin", "")
@@ -1197,13 +1228,14 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 	}
 
 	err := ctx.adminService().UpdateUser(ctx, username, adminapi.UserParams{
-		Password:        password,
-		DisablePassword: disablePassword,
-		Admin:           admin,
-		Enabled:         enabled,
-		Nick:            nick,
-		Realname:        realname,
-		MaxNetworks:     maxNetworks,
+		Password:          password,
+		DisablePassword:   disablePassword,
+		RevokeAllSessions: revokeAllSessions,
+		Admin:             admin,
+		Enabled:           enabled,
+		Nick:              nick,
+		Realname:          realname,
+		MaxNetworks:       maxNetworks,
 	})
 	if err != nil {
 		return serviceUserError(err, username)

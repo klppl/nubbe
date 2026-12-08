@@ -69,3 +69,18 @@ Changes take effect right away and are stored in the database.
 {: .tip }
 Everything here is also available from your IRC client with
 [`/msg *nubbe`](commands) and from scripts with [`nubbectl api`](nubbectl).
+
+## Account sessions
+
+Open **Sessions** from the user edit page to view active IRC clients and
+browser sessions with IP addresses and connection times. Revoke a single
+session or all sessions on the account. Users can manage their own sessions
+and administrators can manage any account. Changing the password in web
+admin ends existing browser and IRC sessions for the account.
+
+## Uploads
+
+Open **Uploads** from the user edit page to view and delete that account's
+filesystem uploads. Administrators can manage any account and see total
+storage usage in **Server → Uploads**. Deleting a file invalidates its
+public download URL.

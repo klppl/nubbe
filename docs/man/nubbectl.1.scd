@@ -87,8 +87,25 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	create*, plus *-password-prompt* to prompt interactively for a new
 	password, and *-disable-password* to clear the password so the user can
 	only log in with other mechanisms such as client certificates.
-	Use this command or the web admin for live password resets.
+	Password changes revoke browser and IRC sessions. Use
+	*-revoke-all-sessions* to explicitly request revocation with a password
+	change. Use this command or the web admin for live password resets.
 	Use *nubbedb change-password* while the daemon is stopped.
+
+*api user uploads* <name>
+	List filesystem uploads and storage usage for an account.
+
+*api user delete-upload* <name> <upload-id>
+	Delete a filesystem upload and withdraw its download URL.
+
+*api server uploads*
+	Show total filesystem upload usage and quota.
+
+*api user sessions* <name>
+	List active IRC clients and browser sessions.
+
+*api user revoke-session* <name> <session-id|all>
+	Revoke one session or all sessions for the account and report the count.
 
 *api user delete* <name>
 	Delete a user account.

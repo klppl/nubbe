@@ -103,12 +103,10 @@ func TestSqliteMessageIDsAfterRetention(t *testing.T) {
 				// latest one, without what later migrations added.
 				exec(strings.Replace(sqliteSchema, "INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER PRIMARY KEY", 1))
 				version := slices.Index(sqliteMigrations, sqliteMessageIDMigration)
-				for _, m := range sqliteMigrations[version+1:] {
-					table, column, ok := parseAddColumn(m)
-					if !ok {
-						t.Fatalf("cannot undo migration %q", m)
+				for i := len(sqliteMigrations) - 1; i > version; i-- {
+					for _, stmt := range undoMigration(t, sqliteMigrations[i]) {
+						exec(stmt)
 					}
-					exec(fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column))
 				}
 				exec(fmt.Sprintf("PRAGMA user_version = %d", version))
 			}
@@ -238,12 +236,26 @@ func TestSqliteListMessagesTagOnly(t *testing.T) {
 	}
 }
 
-// parseAddColumn parses an "ALTER TABLE <table> ADD COLUMN <column> ..."
-// migration.
-func parseAddColumn(migration string) (table, column string, ok bool) {
-	f := strings.Fields(migration)
-	if len(f) < 6 || !strings.EqualFold(f[0]+" "+f[1], "ALTER TABLE") || !strings.EqualFold(f[3]+" "+f[4], "ADD COLUMN") {
-		return "", "", false
+// undoMigration returns statements reverting a migration made of ADD
+// COLUMN, CREATE INDEX and UPDATE statements.
+func undoMigration(t *testing.T, migration string) []string {
+	t.Helper()
+	stmts := strings.Split(migration, ";")
+	var undo []string
+	for i := len(stmts) - 1; i >= 0; i-- {
+		f := strings.Fields(stmts[i])
+		switch {
+		case len(f) == 0:
+		case strings.EqualFold(f[0], "UPDATE"):
+		case len(f) >= 6 && strings.EqualFold(f[0]+" "+f[1], "ALTER TABLE") && strings.EqualFold(f[3]+" "+f[4], "ADD COLUMN"):
+			undo = append(undo, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", f[2], f[5]))
+		case len(f) >= 3 && strings.EqualFold(f[0], "CREATE") && strings.EqualFold(f[1], "INDEX"):
+			undo = append(undo, "DROP INDEX "+f[2])
+		case len(f) >= 4 && strings.EqualFold(f[0]+" "+f[1]+" "+f[2], "CREATE UNIQUE INDEX"):
+			undo = append(undo, "DROP INDEX "+f[3])
+		default:
+			t.Fatalf("cannot undo migration statement %q", stmts[i])
+		}
 	}
-	return f[2], f[5], true
+	return undo
 }

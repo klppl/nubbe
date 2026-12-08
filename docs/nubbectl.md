@@ -72,3 +72,23 @@ respectively, to clear them.
 `proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
 a direct connection). Responses redact its password as `xxxxx`; sending the
 redacted value back in an update keeps the stored password.
+
+## Account sessions
+
+Run `nubbectl api user sessions <name>` to list sessions and
+`nubbectl api user revoke-session <name> <session-id|all>` to revoke them.
+The JSON API uses `GET /v1/users/{username}/sessions` and
+`DELETE /v1/users/{username}/sessions/{session}`. Use `all` as the session
+ID for bulk revocation. The DELETE response contains a `revoked` count.
+A password update through the API disconnects existing IRC and browser
+sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
+`revoke_all_sessions` explicitly request this when changing the password.
+
+## Uploads
+
+- `nubbectl api user uploads <name>` lists the account's filesystem uploads,
+  size and quota. The JSON endpoint is `GET /v1/users/{username}/uploads`.
+- `nubbectl api user delete-upload <name> <upload-id>` removes one upload.
+  The JSON endpoint is `DELETE /v1/users/{username}/uploads/{upload}`.
+- `nubbectl api server uploads` shows total filesystem usage and quota.
+  The JSON endpoint is `GET /v1/server/uploads`.

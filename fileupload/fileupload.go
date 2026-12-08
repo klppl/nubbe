@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -85,7 +86,7 @@ func (h *httpError) Write(w http.ResponseWriter) {
 
 type Uploader interface {
 	load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error)
-	store(ctx context.Context, r io.Reader, user *database.User, mimeType, basename string) (out string, err error)
+	store(ctx context.Context, r io.Reader, user *database.User, mimeType, basename string, size int64) (out string, err error)
 }
 
 type Driver string
@@ -96,9 +97,23 @@ const (
 )
 
 func New(driver Driver, source string) (Uploader, error) {
+	return NewWithLimits(driver, source, Limits{})
+}
+
+type Limits struct {
+	UserBytes   int64
+	GlobalBytes int64
+	Expiry      time.Duration
+}
+
+func NewWithLimits(driver Driver, source string, limits Limits) (Uploader, error) {
 	switch driver {
 	case DriverFS:
-		return &fileuploadFS{source}, nil
+		absolute, err := filepath.Abs(source)
+		if err != nil {
+			return nil, err
+		}
+		return &fileuploadFS{dir: absolute, limits: limits}, nil
 	case DriverHTTP:
 		return &fileuploadHTTP{source}, nil
 	default:
@@ -244,8 +259,9 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 	ctx := context.WithValue(req.Context(), auth.ContextDownstreamAddressKey, req.RemoteAddr)
 
 	var (
-		username string
-		err      error
+		username      string
+		accountBefore *database.User
+		err           error
 	)
 	scheme, param, _ := strings.Cut(authz, " ")
 	switch strings.ToLower(scheme) {
@@ -264,6 +280,15 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 		}
 		if i := strings.IndexAny(username, "/@"); i > 0 {
 			username = username[:i]
+		}
+		accountBefore, err = h.DB.GetUser(ctx, username)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && !accountBefore.Enabled) {
+			http.Error(resp, "an enabled Nubbe account is required", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(resp, "failed to look up Nubbe account", http.StatusInternalServerError)
+			return
 		}
 		err = plainAuth.AuthPlain(ctx, h.DB, username, password)
 	case "bearer":
@@ -295,6 +320,10 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 	}
 	if err != nil {
 		http.Error(resp, "failed to look up Nubbe account", http.StatusInternalServerError)
+		return
+	}
+	if accountBefore != nil && accountBefore.HistoryID != user.HistoryID {
+		http.Error(resp, "upload account changed during authentication", http.StatusForbidden)
 		return
 	}
 
@@ -342,7 +371,7 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 		}
 	} else {
 		r := http.MaxBytesReader(resp, req.Body, maxSize)
-		out, err = h.Uploader.store(ctx, r, user, mimeType, basename)
+		out, err = h.Uploader.store(ctx, r, user, mimeType, basename, req.ContentLength)
 	}
 	if err != nil {
 		var httpErr *httpError

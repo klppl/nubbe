@@ -326,3 +326,11 @@ go run ./webadmin/cmd/webadmin-preview -password <admin-password>
 
 By default it listens on `127.0.0.1:8099` with an `admin` account and sample
 users, networks, and log entries.
+
+## Session inventory
+
+Each embedded web listener registers its in-memory session store with the
+admin service. Session IDs shown by the admin interfaces are digests of the
+browser tokens. Inventory filters by the current account and credential
+generation. The bouncer inspects or closes IRC connections on the owning
+user goroutine.

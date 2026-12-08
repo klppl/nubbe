@@ -226,11 +226,13 @@ The following directives are supported:
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
-	  are discarded. Use a dedicated, case-sensitive directory. Retention
-	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
-	  User deletion quarantines history outside automatic retention in a
-	  private directory whose name starts with _.nubbe-deleted@_. A network
-	  rename fails if the destination already contains history.
+	  are discarded. Use a dedicated directory. Retention matches regular
+	  logs under _.nubbe-history@v2/<account-id>/<network-id>/_. Network
+	  renames preserve history independently of the display name. Account
+	  deletion quarantines history in a private directory prefixed _.nubbe-deleted@_
+	  outside retention. Back up the database and history directory together
+	  before upgrading. The first startup moves unambiguous legacy histories
+	  using the current database mapping and logs warnings for leftovers.
 	- _memory_ stores messages in memory. For each channel/user, only the
 	  latest 4K messages are kept in memory, older messages are discarded. This
 	  driver is very basic and doesn't support features such as the
@@ -290,6 +292,19 @@ The following directives are supported:
 
 	By default, only the request host is authorized. Use this directive to
 	enable cross-origin WebSockets.
+
+*file-upload-user-quota* <bytes>
+	Limit stored filesystem upload bytes per account. Default 0 (unlimited).
+
+*file-upload-global-quota* <bytes>
+	Limit total stored filesystem upload bytes, including legacy files.
+	Default 0 (unlimited). Active uploads reserve capacity before writing.
+
+*file-upload-expiry* <days>d
+	Expire filesystem uploads after the given time since modification. The
+	daemon removes expired uploads at startup and every minute. Default 0d
+	(off). Anyone with an upload URL can download the file until deletion or
+	expiry.
 
 *http-ingress* <url>
 	External URL on which HTTPS listeners are exposed.
@@ -928,6 +943,23 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*user uploads* [username]
+	List the account's filesystem uploads and storage usage.
+
+*user delete-upload* <upload-id> [username]
+	Delete a filesystem upload. Only administrators can target other accounts.
+
+*server uploads*
+	Show total filesystem upload usage and quota. Administrators only.
+
+*user sessions* [username]
+	List active IRC clients and browser sessions, with the session ID, client
+	name, IP and start time.
+
+*user revoke-session* <session-id|all> [username]
+	Revoke the specified session, or all sessions for the account.
+	Only administrators can target other accounts.
+
 *user status* [username]
 	Show a list of users on this server. Only admins can query this information.
 
@@ -975,6 +1007,9 @@ character.
 
 	If _username_ is omitted, the current user is updated. Only admins can
 	update other users.
+
+	A password change invalidates browser sessions and disconnects other IRC
+	clients. Pass *-revoke-all-sessions* to also disconnect the issuing client.
 
 	Not all flags are valid in all contexts:
 
@@ -1056,6 +1091,12 @@ character.
 Nubbe is an independent fork of soju, originally written by Simon Ser and the
 soju contributors. For more information about Nubbe development, see
 <https://github.com/klppl/nubbe>.
+
+# BACKUP AND RESTORE
+
+Stop nubbed and other writers before taking a coordinated snapshot of the
+database, filesystem history, uploads and configuration. See
+https://klppl.github.io/nubbe/backup for SQLite and PostgreSQL procedures.
 
 # SEE ALSO
 

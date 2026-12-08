@@ -89,11 +89,23 @@ the proxy.
 
 | Command | Does |
 |---|---|
-| `user update -password <new>` | Change your password |
+| `user sessions [username]` | List active IRC and browser sessions |
+| `user revoke-session <session-id\|all> [username]` | Disconnect one session or all sessions |
+| `user update -password <new> [-revoke-all-sessions]` | Change your password and optionally disconnect the issuing IRC client |
 | `user update -nick <nick> -realname <name>` | Defaults for new networks |
 | `device-certificate status` | Certificates that log you in without a password |
+| `user uploads [username]` | List uploads with IDs, sizes and download URLs |
+| `user delete-upload <upload-id> [username]` | Delete a filesystem upload |
+
+Password changes invalidate browser sessions and disconnect other IRC clients.
+Use `-revoke-all-sessions` to disconnect the client issuing the change too.
+Only administrators can list or revoke another account’s sessions. If you
+revoke your current session, the connection closes immediately.
 
 ## Server *(admins)*
+
+Use `server uploads` to see global filesystem upload usage. Administrators
+can also list and delete uploads for a specified account.
 
 | Command | Does |
 |---|---|

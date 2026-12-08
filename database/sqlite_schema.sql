@@ -1,5 +1,6 @@
 CREATE TABLE User (
 	id INTEGER PRIMARY KEY,
+ history_id TEXT NOT NULL DEFAULT '',
 	username TEXT NOT NULL UNIQUE,
 	password TEXT,
 	admin INTEGER NOT NULL DEFAULT 0,
@@ -13,6 +14,7 @@ CREATE TABLE User (
 
 CREATE TABLE Network (
 	id INTEGER PRIMARY KEY,
+ history_id TEXT NOT NULL DEFAULT '',
 	name TEXT,
 	user INTEGER NOT NULL,
 	addr TEXT NOT NULL,
@@ -185,3 +187,7 @@ CREATE TABLE server_setting (
 	key TEXT PRIMARY KEY NOT NULL,
 	value TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX User_history_id ON User(history_id) WHERE history_id <> '';
+
+CREATE UNIQUE INDEX Network_history_id ON Network(history_id) WHERE history_id <> '';

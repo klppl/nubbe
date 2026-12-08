@@ -14,6 +14,25 @@ import (
 	"github.com/klppl/nubbe/plugin"
 )
 
+func TestFileUploadLimits(t *testing.T) {
+	srv, err := loadString(t, "file-upload fs ./uploads\nfile-upload-user-quota 1024\nfile-upload-global-quota 4096\nfile-upload-expiry 1d\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limits := srv.FileUpload.Limits; limits.UserBytes != 1024 || limits.GlobalBytes != 4096 || limits.Expiry != 24*time.Hour {
+		t.Fatalf("unexpected limits: %+v", limits)
+	}
+	for _, invalid := range []string{
+		"file-upload fs ./uploads\nfile-upload-global-quota -1\n",
+		"file-upload fs ./uploads\nfile-upload-expiry -1d\n",
+		"file-upload http https://uploads.example\nfile-upload-user-quota 42\n",
+	} {
+		if _, err := loadString(t, invalid); err == nil {
+			t.Errorf("accepted invalid upload configuration %q", invalid)
+		}
+	}
+}
+
 func loadString(t *testing.T, s string) (*Server, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config")

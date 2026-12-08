@@ -2,6 +2,7 @@ package webadmin
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
@@ -19,6 +20,8 @@ type session struct {
 	Identity  adminapi.SessionIdentity
 	CSRFToken string
 	ExpiresAt time.Time
+	Since     time.Time
+	IP        string
 }
 
 type sessionStore struct {
@@ -49,7 +52,7 @@ func randomToken() (string, error) {
 
 // create issues a new session for username. If oldID is non-empty, that
 // session is invalidated first (session rotation).
-func (s *sessionStore) create(user *adminapi.User, oldID string) (*session, error) {
+func (s *sessionStore) create(user *adminapi.User, oldID, ip string) (*session, error) {
 	id, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -66,6 +69,8 @@ func (s *sessionStore) create(user *adminapi.User, oldID string) (*session, erro
 		Identity:  user.Session,
 		CSRFToken: csrf,
 		ExpiresAt: now.Add(s.ttl),
+		Since:     now,
+		IP:        ip,
 	}
 
 	s.mu.Lock()
@@ -124,4 +129,26 @@ func constantTimeEqual(a, b string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func (s *sessionStore) BrowserSessions(identity adminapi.SessionIdentity, username, id string, revoke bool) []adminapi.AccountSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var sessions []adminapi.AccountSession
+	now := s.now()
+	for token, session := range s.sessions {
+		if session.Username != username || session.Identity != identity || !now.Before(session.ExpiresAt) {
+			continue
+		}
+		digest := sha256.Sum256([]byte(token))
+		publicID := "web-" + base64.RawURLEncoding.EncodeToString(digest[:])
+		if id != "" && id != "all" && id != publicID {
+			continue
+		}
+		sessions = append(sessions, adminapi.AccountSession{ID: publicID, Kind: "web", IP: session.IP, Since: session.Since})
+		if revoke {
+			delete(s.sessions, token)
+		}
+	}
+	return sessions
 }
