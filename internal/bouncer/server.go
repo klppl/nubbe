@@ -142,7 +142,9 @@ type Server struct {
 	users         map[string]*user
 	shutdown      bool
 
+	// sessionMu serializes session revocation and enabled-admin removal.
 	sessionMu         sync.Mutex
+	deletingUsers     map[int64]struct{}
 	sessionGeneration uint64
 	sessionAccounts   map[int64]uint64
 

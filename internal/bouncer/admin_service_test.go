@@ -447,6 +447,71 @@ func TestAdminService_lastAdmin(t *testing.T) {
 	}
 }
 
+func TestAdminServiceConcurrentLastAdminRemovals(t *testing.T) {
+	for _, action := range []string{"demote", "disable", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			srv, svc := startAdminTestServer(t)
+			ctx := context.Background()
+			for _, name := range []string{"alice", "bob"} {
+				if _, err := svc.CreateUser(ctx, name, adminapi.UserParams{DisablePassword: true, Admin: ptr(true)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Pause Alice's actor so the first operation reaches its queued
+			// mutation or stop request while Bob's actor remains available.
+			alice := srv.getUser("alice")
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			alice.events <- eventUserCall{fn: func(context.Context, *user) {
+				close(entered)
+				<-release
+			}}
+			<-entered
+			first := make(chan error, 1)
+			go func() {
+				switch action {
+				case "demote":
+					first <- svc.UpdateUser(ctx, "alice", adminapi.UserParams{Admin: ptr(false)})
+				case "disable":
+					first <- svc.UpdateUser(ctx, "alice", adminapi.UserParams{Enabled: ptr(false)})
+				case "delete":
+					first <- svc.DeleteUser(ctx, "alice")
+				}
+			}()
+			deadline := time.Now().Add(2 * time.Second)
+			for len(alice.events) == 0 {
+				if time.Now().After(deadline) {
+					t.Fatal("Alice's operation did not reach her actor")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			secondErr := svc.UpdateUser(ctx, "bob", adminapi.UserParams{Admin: ptr(false)})
+			unblock()
+			firstErr := <-first
+			if !((firstErr == nil && errors.Is(secondErr, adminapi.ErrInvalid)) ||
+				(secondErr == nil && errors.Is(firstErr, adminapi.ErrInvalid))) {
+				t.Fatalf("want one successful removal and one guard failure, got %v and %v", firstErr, secondErr)
+			}
+			users, err := srv.db.ListUsers(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var admins int
+			for _, u := range users {
+				if u.Admin && u.Enabled {
+					admins++
+				}
+			}
+			if admins != 1 {
+				t.Fatalf("enabled administrators = %d, want 1", admins)
+			}
+		})
+	}
+}
+
 // A network that is still registering must not count as a connected upstream.
 func TestAdminService_upstreamsExcludeConnecting(t *testing.T) {
 	_, svc := startAdminTestServer(t)

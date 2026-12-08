@@ -1396,7 +1396,7 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	realnameUpdated := u.Realname != record.Realname
 	enabledUpdated := u.Enabled != record.Enabled
 	if err := u.srv.persistUserUpdate(ctx, u.ID, update); err != nil {
-		return fmt.Errorf("failed to update user %q: %v", u.Username, err)
+		return fmt.Errorf("failed to update user %q: %w", u.Username, err)
 	}
 	u.User = record
 	u.isAdmin.Store(record.Admin)
