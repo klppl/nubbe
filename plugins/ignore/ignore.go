@@ -50,8 +50,9 @@ type nickKey struct {
 
 // Plugin implements the ignore list. A single instance serves every user.
 type Plugin struct {
-	mu   sync.Mutex
-	host plugin.Host
+	editMu sync.Mutex // serializes ignore-list read-modify-write edits
+	mu     sync.Mutex
+	host   plugin.Host
 	// nicks tracks the user's current nick on each connected network, so
 	// that the user's own messages (echo-message) are never dropped.
 	nicks map[nickKey]string
@@ -365,6 +366,8 @@ func (p *Plugin) addMasks(ctx context.Context, host plugin.Host, user string, t 
 			return nil, nil, err
 		}
 	}
+	p.editMu.Lock()
+	defer p.editMu.Unlock()
 	list := splitList(host.Setting(user, t.network, t.key()))
 	for _, m := range masks {
 		if slices.ContainsFunc(list, func(e string) bool { return foldEqual(e, m) }) {
@@ -387,6 +390,8 @@ func (p *Plugin) removeMasks(ctx context.Context, host plugin.Host, user string,
 	if len(masks) == 0 {
 		return nil, nil, fmt.Errorf("expected at least one mask")
 	}
+	p.editMu.Lock()
+	defer p.editMu.Unlock()
 	list := splitList(host.Setting(user, t.network, t.key()))
 	for _, m := range masks {
 		i := slices.IndexFunc(list, func(e string) bool { return foldEqual(e, m) })

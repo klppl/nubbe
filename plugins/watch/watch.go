@@ -64,6 +64,7 @@ type cacheKey struct {
 type entry struct {
 	rec       record
 	dirty     bool
+	gen       uint64
 	lastWrite time.Time
 }
 
@@ -74,11 +75,13 @@ type listCache struct {
 
 // Plugin is the watch plugin. A single instance serves every user.
 type Plugin struct {
-	mu    sync.Mutex
-	host  plugin.Host
-	cache map[cacheKey]*entry
-	lists map[string]listCache // user\x00network -> parsed nicks setting
-	kick  chan flushRequest
+	editMu    sync.Mutex // serializes watch-list read-modify-write edits
+	persistMu sync.Mutex // serializes seen: store Set/Delete operations
+	mu        sync.Mutex
+	host      plugin.Host
+	cache     map[cacheKey]*entry
+	lists     map[string]listCache // user\x00network -> parsed nicks setting
+	kick      chan flushRequest
 
 	writeInterval time.Duration
 	flushInterval time.Duration
@@ -88,6 +91,7 @@ type Plugin struct {
 type flushRequest struct {
 	user, network string
 	force         bool
+	evict         bool
 }
 
 var (
@@ -153,53 +157,90 @@ func (p *Plugin) writer(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			// Best effort: the database is closed only after users stop.
-			p.flush(func(cacheKey) bool { return true }, true)
+			p.flush(func(cacheKey) bool { return true }, true, false, "")
 			return
 		case <-ticker.C:
-			p.flush(func(cacheKey) bool { return true }, false)
+			p.flush(func(cacheKey) bool { return true }, false, false, "")
 		case req := <-p.kick:
+			evictListKey := ""
+			if req.evict && req.user != "" {
+				evictListKey = req.user + "\x00" + req.network
+			}
 			p.flush(func(k cacheKey) bool {
 				return req.user == "" || (k.user == req.user && k.network == req.network)
-			}, req.force)
+			}, req.force, req.evict, evictListKey)
 		}
 	}
 }
 
 // flush writes dirty records matching filter whose last write is older than
-// writeInterval (or all of them with force).
-func (p *Plugin) flush(filter func(cacheKey) bool, force bool) {
-	type write struct {
-		key   cacheKey
-		value string
-	}
-	var writes []write
+// writeInterval (or all of them with force). When evict is true, clean cache
+// entries matching filter (and evictListKey, if non-empty) are evicted after
+// flushing.
+func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListKey string) {
 	p.mu.Lock()
 	host := p.host
 	now := p.now()
+	var keys []cacheKey
 	for k, e := range p.cache {
 		if !e.dirty || !filter(k) || (!force && now.Sub(e.lastWrite) < p.writeInterval) {
 			continue
 		}
-		b, err := json.Marshal(e.rec)
-		if err != nil {
-			continue
-		}
-		e.dirty = false
-		e.lastWrite = now
-		writes = append(writes, write{k, string(b)})
+		keys = append(keys, k)
 	}
 	p.mu.Unlock()
 	if host == nil {
 		return
 	}
 
-	for _, w := range writes {
-		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-		err := host.Store().Set(ctx, w.key.user, w.key.network, seenPrefix+w.key.nick, w.value)
-		cancel()
-		if err != nil {
-			host.Logger().Warn("watch: failed to store last-seen record", "user", w.key.user, "network", w.key.network, "err", err)
+	for _, k := range keys {
+		p.persistMu.Lock()
+		p.mu.Lock()
+		e := p.cache[k]
+		if e == nil || !e.dirty || (!force && now.Sub(e.lastWrite) < p.writeInterval) {
+			p.mu.Unlock()
+			p.persistMu.Unlock()
+			continue
 		}
+		b, err := json.Marshal(e.rec)
+		if err != nil {
+			p.mu.Unlock()
+			p.persistMu.Unlock()
+			continue
+		}
+		gen := e.gen
+		prevLastWrite := e.lastWrite
+		e.dirty = false
+		e.lastWrite = now
+		p.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+		err = host.Store().Set(ctx, k.user, k.network, seenPrefix+k.nick, string(b))
+		cancel()
+		p.persistMu.Unlock()
+
+		if err != nil {
+			host.Logger().Warn("watch: failed to store last-seen record", "user", k.user, "network", k.network, "err", err)
+			p.mu.Lock()
+			if cur := p.cache[k]; cur != nil && cur.gen == gen {
+				cur.dirty = true
+				cur.lastWrite = prevLastWrite
+			}
+			p.mu.Unlock()
+		}
+	}
+
+	if evict {
+		p.mu.Lock()
+		for k, e := range p.cache {
+			if filter(k) && !e.dirty {
+				delete(p.cache, k)
+			}
+		}
+		if evictListKey != "" {
+			delete(p.lists, evictListKey)
+		}
+		p.mu.Unlock()
 	}
 }
 
@@ -255,8 +296,20 @@ func (p *Plugin) watchedLocked(h plugin.Host, user, network string) map[string]b
 	return set
 }
 
-func isChannel(s string) bool {
-	return s != "" && strings.ContainsRune("#&!+", rune(s[0]))
+func channelTarget(target, channelTypes, statusMsg string) (string, bool) {
+	if statusMsg != "" {
+		target = strings.TrimLeft(target, statusMsg)
+	}
+	if target == "" {
+		return "", false
+	}
+	if channelTypes == "" {
+		channelTypes = "#&!+"
+	}
+	if strings.ContainsRune(channelTypes, rune(target[0])) {
+		return target, true
+	}
+	return "", false
 }
 
 // OnUpstreamMessage records activity of watched nicks.
@@ -296,8 +349,8 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			return plugin.Continue
 		}
 		where := ""
-		if t := param(0); isChannel(t) {
-			where = t
+		if ch, ok := channelTarget(param(0), ev.ChannelTypes, ev.StatusMsg); ok {
+			where = ch
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "message", Where: where})
 	case "JOIN":
@@ -338,10 +391,10 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			return plugin.Continue
 		}
 		if oldWatched {
-			p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "nick", Detail: newNick})
+			p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "nick_to", Detail: newNick})
 		}
 		if newWatched {
-			p.seenLocked(ev.User, ev.Network, record{Nick: newNick, Time: now, What: "nick", Detail: nick})
+			p.seenLocked(ev.User, ev.Network, record{Nick: newNick, Time: now, What: "nick_from", Detail: nick})
 		}
 		notice = nick + " is now known as " + newNick
 	}
@@ -369,14 +422,16 @@ func (p *Plugin) seenLocked(user, network string, rec record) {
 	}
 	e.rec = rec
 	e.dirty = true
+	e.gen++
 	if p.now().Sub(e.lastWrite) >= p.writeInterval {
 		p.request(flushRequest{user: user, network: network})
 	}
 }
 
-// OnUpstreamDisconnected flushes the network's pending records.
+// OnUpstreamDisconnected flushes the network's pending records and evicts
+// clean cache entries.
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
-	p.request(flushRequest{user: ev.User, network: ev.Network, force: true})
+	p.request(flushRequest{user: ev.User, network: ev.Network, force: true, evict: true})
 }
 
 func (p *Plugin) OnUpstreamConnected(context.Context, *plugin.ConnEvent)      {}
@@ -433,6 +488,10 @@ func describeWhat(rec record) string {
 			return "quitting (" + rec.Detail + ")"
 		}
 		return "quitting"
+	case "nick_to":
+		return "changing nick to " + rec.Detail
+	case "nick_from":
+		return "changing nick from " + rec.Detail
 	case "nick":
 		return "changing nick (" + rec.Detail + ")"
 	default:
@@ -512,6 +571,8 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 }
 
 func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network string, candidates []string, strict bool) ([]string, error) {
+	p.editMu.Lock()
+	defer p.editMu.Unlock()
 	nicks := splitNicks(h.Setting(user, network, keyNicks))
 	have := make(map[string]bool, len(nicks))
 	for _, n := range nicks {
@@ -546,6 +607,8 @@ func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network stri
 }
 
 func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network string, targets []string) ([]string, error) {
+	p.editMu.Lock()
+	defer p.editMu.Unlock()
 	del := make(map[string]bool, len(targets))
 	for _, n := range targets {
 		if n = strings.TrimSpace(n); n != "" {
@@ -568,10 +631,13 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 	}
 	for _, n := range removed {
 		k := cacheKey{user, network, ircLower(n)}
+		p.persistMu.Lock()
 		p.mu.Lock()
 		delete(p.cache, k)
 		p.mu.Unlock()
-		if err := h.Store().Delete(ctx, user, network, seenPrefix+k.nick); err != nil {
+		err := h.Store().Delete(ctx, user, network, seenPrefix+k.nick)
+		p.persistMu.Unlock()
+		if err != nil {
 			return removed, err
 		}
 	}
@@ -586,7 +652,7 @@ func (p *Plugin) cmdAdd(ctx context.Context, cc *plugin.CommandContext, args []s
 	if len(args) == 0 {
 		return fmt.Errorf("usage: watch add [-network <name>] <nick>...")
 	}
-	added, err := p.addNicks(ctx, cc.Host, cc.User, network, args, false)
+	added, err := p.addNicks(ctx, cc.Host, cc.User, network, args, true)
 	if err != nil {
 		return err
 	}
