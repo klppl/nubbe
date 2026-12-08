@@ -1289,6 +1289,8 @@ func handleUserRun(ctx *serviceContext, params []string) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-u.done:
+		return fmt.Errorf("user %q is not running", u.Username)
 	case u.events <- ev:
 	}
 	for {

@@ -291,11 +291,11 @@ func (net *network) runConn(ctx context.Context) error {
 		// The session is already registered: the user goroutine applies
 		// its state, then handles the buffered lines and live traffic.
 		uc.logger.Info("resumed nubbe-engine session", "nick", uc.resumeState.Nick, "channels", len(uc.resumeState.Channels), "buffered", uc.resumeState.Buffered, "gap", uc.resumeState.Gap)
-		net.user.events <- eventUpstreamConnected{uc: uc, resumed: true}
+		net.user.sendEvent(eventUpstreamConnected{uc: uc, resumed: true})
 		defer func() {
-			net.user.events <- eventUpstreamDisconnected{uc}
+			net.user.sendEvent(eventUpstreamDisconnected{uc})
 		}()
-		if err := uc.readMessages(net.user.events); err != nil {
+		if err := uc.readMessages(net.user); err != nil {
 			return fmt.Errorf("failed to handle messages: %w", err)
 		}
 		return nil
@@ -336,12 +336,12 @@ func (net *network) runConn(ctx context.Context) error {
 		delay = true
 	}
 
-	net.user.events <- eventUpstreamConnected{uc: uc, delayJoin: delay}
+	net.user.sendEvent(eventUpstreamConnected{uc: uc, delayJoin: delay})
 	defer func() {
-		net.user.events <- eventUpstreamDisconnected{uc}
+		net.user.sendEvent(eventUpstreamDisconnected{uc})
 	}()
 
-	if err := uc.readMessages(net.user.events); err != nil {
+	if err := uc.readMessages(net.user); err != nil {
 		return fmt.Errorf("failed to handle messages: %w", err)
 	}
 
@@ -360,7 +360,7 @@ func (net *network) run() {
 		if err := recover(); err != nil {
 			net.logger.Error("panic running network", "addr", net.Addr, "err", err, "stack", string(debug.Stack()))
 			net.user.srv.metrics.workerPanicsTotal.Inc()
-			net.user.events <- eventUpstreamConnectionError{net, fmt.Errorf("internal error: %v", err)}
+			net.user.sendEvent(eventUpstreamConnectionError{net, fmt.Errorf("internal error: %v", err)})
 		}
 	}()
 
@@ -401,7 +401,7 @@ func (net *network) run() {
 			}
 
 			net.logger.Warn("connection error", "addr", net.Addr, "err", text)
-			net.user.events <- eventUpstreamConnectionError{net, fmt.Errorf("connection error: %v", err)}
+			net.user.sendEvent(eventUpstreamConnectionError{net, fmt.Errorf("connection error: %v", err)})
 			net.user.srv.metrics.upstreamConnectErrorsTotal.Inc()
 
 			if !temp {
@@ -1463,6 +1463,17 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	}
 
 	return nil
+}
+
+// sendEvent queues e for the user goroutine. It returns false, without
+// blocking, once the user goroutine has exited (nobody reads u.events then).
+func (u *user) sendEvent(e event) bool {
+	select {
+	case u.events <- e:
+		return true
+	case <-u.done:
+		return false
+	}
 }
 
 func (u *user) stop(ctx context.Context) error {

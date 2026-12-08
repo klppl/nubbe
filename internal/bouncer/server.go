@@ -140,7 +140,9 @@ type Server struct {
 	listenAddrs   []string
 	tlsConfigured bool
 	users         map[string]*user
-	shutdown      bool
+	// shutdown is set (under lock) by Shutdown. It is atomic so that user
+	// goroutines can read it without taking lock.
+	shutdown atomic.Bool
 
 	sessionMu         sync.Mutex
 	sessionGeneration uint64
@@ -402,9 +404,7 @@ func (s *Server) sendWebPush(ctx context.Context, sub *webpush.Subscription, vap
 
 // isShuttingDown reports whether Shutdown has been called.
 func (s *Server) isShuttingDown() bool {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	return s.shutdown
+	return s.shutdown.Load()
 }
 
 func (s *Server) Shutdown() {
@@ -416,17 +416,24 @@ func (s *Server) Shutdown() {
 	s.pluginMu.Unlock()
 
 	s.lock.Lock()
-	s.shutdown = true
+	s.shutdown.Store(true)
 	for ln := range s.listeners {
 		if err := ln.Close(); err != nil {
 			s.Logger.Error("failed to stop listener", "err", err)
 		}
 	}
+	users := make([]*user, 0, len(s.users))
 	for _, u := range s.users {
-		// Leave nubbe-engine sessions running for the next nubbed process
-		u.events <- eventStop{detach: true}
+		users = append(users, u)
 	}
 	s.lock.Unlock()
+
+	// Send outside the lock: a user goroutine may need it to drain its
+	// queue (e.g. getUser from a plugin host call).
+	for _, u := range users {
+		// Leave nubbe-engine sessions running for the next nubbed process
+		u.sendEvent(eventStop{detach: true})
+	}
 
 	s.Logger.Info("waiting for users to finish")
 	s.stopWG.Wait()
@@ -452,12 +459,19 @@ func (s *Server) createUser(ctx context.Context, user *database.User) (*user, er
 	return s.addUserLocked(user), nil
 }
 
+// forEachUser calls f for each loaded user. f runs without s.lock held, so
+// it may block on a user goroutine (which may itself need s.lock).
 func (s *Server) forEachUser(f func(*user)) {
 	s.lock.Lock()
+	users := make([]*user, 0, len(s.users))
 	for _, u := range s.users {
-		f(u)
+		users = append(users, u)
 	}
 	s.lock.Unlock()
+
+	for _, u := range users {
+		f(u)
+	}
 }
 
 func (s *Server) getUser(name string) *user {
@@ -503,9 +517,7 @@ func (s *Server) serveConn(ic ircConn) {
 		}
 	}()
 
-	s.lock.Lock()
-	shutdown := s.shutdown
-	s.lock.Unlock()
+	shutdown := s.shutdown.Load()
 
 	s.metrics.downstreams.Add(1)
 	defer s.metrics.downstreams.Add(-1)
@@ -548,11 +560,17 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
-	user.events <- eventDownstreamConnected{dc}
-	if err := dc.readMessages(user.events); err != nil {
+	if !user.sendEvent(eventDownstreamConnected{dc}) {
+		dc.SendMessage(context.TODO(), &irc.Message{
+			Command: "ERROR",
+			Params:  []string{"Internal server error"},
+		})
+		return
+	}
+	if err := dc.readMessages(user); err != nil {
 		dc.logger.Info("connection error", "err", err)
 	}
-	user.events <- eventDownstreamDisconnected{dc}
+	user.sendEvent(eventDownstreamDisconnected{dc})
 }
 
 func (s *Server) getOrCreateUser(ctx context.Context, username string) (*user, error) {
@@ -585,9 +603,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 		}
 	}()
 
-	s.lock.Lock()
-	shutdown := s.shutdown
-	s.lock.Unlock()
+	shutdown := s.shutdown.Load()
 
 	ctx := context.TODO()
 	remoteAddr := ic.RemoteAddr().String()

@@ -114,10 +114,10 @@ func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
 	}
 
 	uc.detachTimer = time.AfterFunc(dur, func() {
-		uc.conn.network.user.events <- eventChannelDetach{
+		uc.conn.network.user.sendEvent(eventChannelDetach{
 			uc:   uc.conn,
 			name: uc.Name,
-		}
+		})
 	})
 }
 
@@ -2337,7 +2337,7 @@ func (uc *upstreamConn) runUntilRegistered(ctx context.Context) error {
 	return nil
 }
 
-func (uc *upstreamConn) readMessages(ch chan<- event) error {
+func (uc *upstreamConn) readMessages(u *user) error {
 	for {
 		msg, err := uc.ReadMessage()
 		if errors.Is(err, io.EOF) {
@@ -2346,7 +2346,9 @@ func (uc *upstreamConn) readMessages(ch chan<- event) error {
 			return fmt.Errorf("failed to read IRC command: %v", err)
 		}
 
-		ch <- eventUpstreamMessage{msg, uc}
+		if !u.sendEvent(eventUpstreamMessage{msg, uc}) {
+			break
+		}
 	}
 
 	return nil
