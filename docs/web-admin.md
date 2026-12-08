@@ -22,7 +22,10 @@ listen http+admin+insecure://:8080
 ```
 
 Sign in with your Nubbe username and password. Changing the password,
-disabling the account, or deleting it ends all of its web sessions.
+disabling the account, or deleting it ends all of its web sessions. Login
+attempts are limited to 10 per IP address and per username in five minutes.
+The web admin processes up to four authentication requests at once and
+accepts usernames of up to 256 bytes.
 
 ## What's in it
 

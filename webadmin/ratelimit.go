@@ -6,9 +6,11 @@ import (
 )
 
 const (
-	defaultLoginLimit  = 10
-	defaultLoginWindow = 5 * time.Minute
-	maxRateLimitKeys   = 4096
+	defaultLoginLimit     = 10
+	defaultLoginWindow    = 5 * time.Minute
+	maxRateLimitKeys      = 4096
+	maxLoginUsernameBytes = 256
+	maxConcurrentLogins   = 4
 )
 
 // rateLimiter tracks sliding-window attempt timestamps per key.
@@ -32,39 +34,22 @@ func newRateLimiter(limit int, window time.Duration, now func() time.Time) *rate
 	}
 }
 
-// allowed reports whether key is currently below the rate limit without
-// recording a new attempt.
-func (rl *rateLimiter) allowed(key string) bool {
+// reserve records an admitted login attempt before authentication starts.
+func (rl *rateLimiter) reserve(key string) bool {
 	if key == "" {
 		return true
 	}
-	now := rl.now()
-	cutoff := now.Add(-rl.window)
-
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
+	now := rl.now()
+	cutoff := now.Add(-rl.window)
 	ts := pruneTimestamps(rl.entries[key], cutoff)
-	if len(ts) == 0 {
-		delete(rl.entries, key)
-		return true
+	if len(ts) >= rl.limit {
+		rl.entries[key] = ts
+		return false
 	}
-	rl.entries[key] = ts
-	return len(ts) < rl.limit
-}
-
-// record logs a failed attempt for key.
-func (rl *rateLimiter) record(key string) {
-	if key == "" {
-		return
-	}
-	now := rl.now()
-	cutoff := now.Add(-rl.window)
-
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-
-	if len(rl.entries) >= maxRateLimitKeys {
+	if len(ts) == 0 && len(rl.entries) >= maxRateLimitKeys {
 		for k, v := range rl.entries {
 			pruned := pruneTimestamps(v, cutoff)
 			if len(pruned) == 0 {
@@ -73,19 +58,12 @@ func (rl *rateLimiter) record(key string) {
 				rl.entries[k] = pruned
 			}
 		}
-		// If still at cap, evict an arbitrary stale-or-oldest bucket to bound memory.
 		if len(rl.entries) >= maxRateLimitKeys {
-			for k := range rl.entries {
-				if k != key {
-					delete(rl.entries, k)
-					break
-				}
-			}
+			return false
 		}
 	}
-
-	ts := pruneTimestamps(rl.entries[key], cutoff)
 	rl.entries[key] = append(ts, now)
+	return true
 }
 
 func pruneTimestamps(ts []time.Time, cutoff time.Time) []time.Time {

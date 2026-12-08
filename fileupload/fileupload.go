@@ -3,6 +3,7 @@ package fileupload
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -84,7 +85,7 @@ func (h *httpError) Write(w http.ResponseWriter) {
 
 type Uploader interface {
 	load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error)
-	store(ctx context.Context, r io.Reader, username, mimeType, basename string) (out string, err error)
+	store(ctx context.Context, r io.Reader, user *database.User, mimeType, basename string) (out string, err error)
 }
 
 type Driver string
@@ -287,6 +288,16 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	user, err := h.DB.GetUser(ctx, username)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !user.Enabled) {
+		http.Error(resp, "an enabled Nubbe account is required", http.StatusForbidden)
+		return
+	}
+	if err != nil {
+		http.Error(resp, "failed to look up Nubbe account", http.StatusInternalServerError)
+		return
+	}
+
 	var mimeType string
 	if contentType := req.Header.Get("Content-Type"); contentType != "" {
 		var (
@@ -331,7 +342,7 @@ func (h *Handler) store(resp http.ResponseWriter, req *http.Request) {
 		}
 	} else {
 		r := http.MaxBytesReader(resp, req.Body, maxSize)
-		out, err = h.Uploader.store(ctx, r, username, mimeType, basename)
+		out, err = h.Uploader.store(ctx, r, user, mimeType, basename)
 	}
 	if err != nil {
 		var httpErr *httpError

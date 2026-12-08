@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -23,6 +24,33 @@ var (
 	_ OAuthBearerAuthenticator = (*oauth2)(nil)
 )
 
+const maxOAuthJSONBytes = 1 << 20
+
+func isOAuthHTTPS(u *url.URL) bool {
+	return u.Scheme == "https" && u.Hostname() != ""
+}
+
+var oauthHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || !isOAuthHTTPS(req.URL) || req.URL.Host != via[0].URL.Host || req.URL.User != nil {
+			return fmt.Errorf("unsafe OAuth 2.0 redirect")
+		}
+		return nil
+	},
+}
+
+func decodeOAuthJSON(r io.Reader, dst any) error {
+	body, err := io.ReadAll(io.LimitReader(r, maxOAuthJSONBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxOAuthJSONBytes {
+		return fmt.Errorf("OAuth 2.0 response exceeds %d bytes", maxOAuthJSONBytes)
+	}
+	return json.Unmarshal(body, dst)
+}
+
 func newOAuth2(authURL string) (*Authenticator, error) {
 	ctx, cancel := context.WithTimeout(context.TODO(), 10*time.Second)
 	defer cancel()
@@ -32,26 +60,34 @@ func newOAuth2(authURL string) (*Authenticator, error) {
 		return nil, fmt.Errorf("failed to parse OAuth 2.0 server URL: %v", err)
 	}
 
+	if !isOAuthHTTPS(u) || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery {
+		return nil, fmt.Errorf("OAuth 2.0 issuer must be an HTTPS URL without a query or fragment")
+	}
+
 	var clientID, clientSecret string
 	if u.User != nil {
 		clientID = u.User.Username()
 		clientSecret, _ = u.User.Password()
 	}
 
+	u.User = nil
 	discoveryURL := *u
-	discoveryURL.User = nil
 	discoveryURL.Path = path.Join("/.well-known/oauth-authorization-server", u.Path)
+	discoveryURL.RawPath = path.Join("/.well-known/oauth-authorization-server", u.EscapedPath())
 	server, err := discoverOAuth2(ctx, discoveryURL.String())
 	if err != nil {
 		return nil, fmt.Errorf("OAuth 2.0 discovery failed: %v", err)
 	}
 
+	if server.Issuer != u.String() {
+		return nil, fmt.Errorf("OAuth 2.0 discovery issuer does not match configured issuer")
+	}
 	if server.IntrospectionEndpoint == "" {
 		return nil, fmt.Errorf("OAuth 2.0 server doesn't support token introspection")
 	}
 	introspectionURL, err := url.Parse(server.IntrospectionEndpoint)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse OAuth 2.0 introspection URL")
+	if err != nil || !isOAuthHTTPS(introspectionURL) || introspectionURL.User != nil || introspectionURL.Fragment != "" {
+		return nil, fmt.Errorf("OAuth 2.0 introspection endpoint must be an HTTPS URL without credentials or a fragment")
 	}
 
 	if server.IntrospectionEndpointAuthMethodsSupported != nil {
@@ -100,7 +136,7 @@ func (auth *oauth2) AuthOAuthBearer(ctx context.Context, db database.Database, t
 		req.SetBasicAuth(url.QueryEscape(auth.clientID), url.QueryEscape(auth.clientSecret))
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to send OAuth 2.0 introspection request: %v", err)
 	}
@@ -111,7 +147,7 @@ func (auth *oauth2) AuthOAuthBearer(ctx context.Context, db database.Database, t
 	}
 
 	var data oauth2Introspection
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := decodeOAuthJSON(resp.Body, &data); err != nil {
 		return "", fmt.Errorf("failed to decode OAuth 2.0 introspection response: %v", err)
 	}
 
@@ -151,7 +187,7 @@ func discoverOAuth2(ctx context.Context, discoveryURL string) (*oauth2Server, er
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request: %v", err)
 	}
@@ -162,7 +198,7 @@ func discoverOAuth2(ctx context.Context, discoveryURL string) (*oauth2Server, er
 	}
 
 	var data oauth2Server
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := decodeOAuthJSON(resp.Body, &data); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %v", err)
 	}
 

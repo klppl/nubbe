@@ -10,9 +10,11 @@ Add the `file-upload` directive to your configuration file:
 
     file-upload fs ./uploads
 
-The filesystem driver stores files in one directory per account. Account
-names must be single directory names, and storage remains confined to the
-configured directory even if it contains symlinks.
+Uploads require an existing, enabled Nubbe account, including when using an
+external authentication provider. The filesystem driver stores new files
+under an account-specific directory keyed by database ID and creation time.
+Existing download URLs continue to work. Filesystem access is confined to the
+configured directory.
 
 Ensure an HTTP listener is set up. For instance, when using an HTTP reverse
 proxy:

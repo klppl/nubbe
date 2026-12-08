@@ -252,14 +252,16 @@ The following directives are supported:
 *file-upload* <driver> [source]
 	Set the database location for uploaded files.
 
-	File upload requires setting up an HTTP listener (see _https://_ and
-	_http+insecure://_ URIs in the _listen_ directive).
+	Uploads require an existing, enabled Nubbe account, including with
+	external authentication. File upload requires an HTTP listener (see
+	_https://_ and _http+insecure://_ URIs in the _listen_ directive).
 
 	Supported drivers:
 
 	- _fs_ stores uploaded files under _source_, in a directory per account.
-	  Account names must be single directory names. Reads and writes are
-	  confined to _source_.
+	  New uploads are keyed by database ID and account creation time.
+	  Existing download URLs remain valid. Reads and writes are confined
+	  to _source_.
 	- _http_ stores uploaded files through an external HTTP service. _source_ is
 	  required and must be an HTTP URL. When receiving a file, nubbed will send an
 	  HTTP POST request to that URL, sending the file as is in the HTTP request
@@ -378,7 +380,10 @@ The following directives are supported:
 		be provided. The client ID and client secret can be provided as username
 		and password in the URL. The authorization server must support OAuth 2.0
 		Authorization Server Metadata (RFC 8414) and OAuth 2.0 Token
-		Introspection (RFC 7662).
+		Introspection (RFC 7662). The issuer in discovery must exactly match
+		the configured URL with client credentials removed. Discovery and
+		introspection require HTTPS. Redirects must stay on the original
+		HTTPS host and port. JSON responses are limited to 1 MiB.
 	*auth pam*
 		Use PAM authentication.
 
