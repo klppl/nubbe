@@ -57,6 +57,7 @@ message from the special _BouncerServ_ service.
 
 Nubbe closes the connection after three failed SASL logins. With the fail2ban
 plugin enabled, a ban closes the connection immediately. IPv6 bans cover a /64.
+SASL PLAIN impersonation requires an enabled administrator account.
 
 # OPTIONS
 

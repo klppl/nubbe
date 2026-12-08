@@ -832,8 +832,8 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 					err = fmt.Errorf("%v (username %q)", err, username)
 					break
 				}
-				if !u.Admin {
-					err = fmt.Errorf("SASL impersonation only allowed for admin users")
+				if !u.Admin || !u.Enabled {
+					err = fmt.Errorf("SASL impersonation only allowed for enabled admin users")
 					break
 				}
 				username, clientName, networkName = unmarshalUsername(credentials.plain.Identity)
