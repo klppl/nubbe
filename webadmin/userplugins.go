@@ -170,6 +170,10 @@ func (s *server) loadPluginsPage(r *http.Request, user string, networkID int64) 
 	} else if err != nil {
 		return nil, err
 	}
+	if len(plugins) == 0 {
+		d.Notice = "No per-user plugins are loaded on this server."
+		return d, nil
+	}
 	// The inherited state of a network is the user-wide state.
 	inherited := make(map[string]bool, len(plugins))
 	if networkID != 0 {

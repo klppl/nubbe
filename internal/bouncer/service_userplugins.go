@@ -130,6 +130,10 @@ func handleServicePluginList(ctx *serviceContext, params []string) error {
 	if err != nil {
 		return pluginServiceError(err, "failed to list plugins")
 	}
+	if len(plugins) == 0 {
+		ctx.print("no per-user plugins are loaded on this server")
+		return nil
+	}
 	ctx.print(fmt.Sprintf("plugins for %s:", scopeText(net)))
 	for i := range plugins {
 		p := &plugins[i]

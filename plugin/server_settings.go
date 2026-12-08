@@ -41,33 +41,57 @@ func newPluginEntry(reg *Registry, pc PluginConfig, configure bool) (*pluginEntr
 	if err := validateActions(e); err != nil {
 		return nil, fmt.Errorf("plugin: %q: %w", pc.Name, err)
 	}
+	hasUserHooks := false
+	hasAuthHook := false
 	if _, ok := p.(UpstreamMessageHook); ok {
 		e.hooks = append(e.hooks, "upstream-message")
+		hasUserHooks = true
 	}
 	if _, ok := p.(UpstreamSendHook); ok {
 		e.hooks = append(e.hooks, "upstream-send")
+		hasUserHooks = true
 	}
 	if _, ok := p.(DownstreamSendHook); ok {
 		e.hooks = append(e.hooks, "downstream-send")
+		hasUserHooks = true
 	}
 	if _, ok := p.(DownstreamMessageHook); ok {
 		e.hooks = append(e.hooks, "downstream-message")
+		hasUserHooks = true
 	}
 	if _, ok := p.(ConnectionHook); ok {
 		e.hooks = append(e.hooks, "connection")
+		hasUserHooks = true
 	}
 	if _, ok := p.(AuthHook); ok {
 		e.hooks = append(e.hooks, "auth")
+		hasAuthHook = true
 	}
+	hasNonAdminCmd := false
 	if cp, ok := p.(CommandProvider); ok {
 		for _, cmd := range cp.Commands() {
 			if cmd.Name == "" || cmd.Handler == nil {
 				return nil, fmt.Errorf("plugin: %q registered an invalid command", pc.Name)
 			}
+			if !cmd.Admin {
+				hasNonAdminCmd = true
+			}
 			e.commands = append(e.commands, cmd.Name)
 			e.commandDefs = append(e.commandDefs, cmd)
 		}
 	}
+	hasServerActions := false
+	hasUserOrNetActions := false
+	if ap, ok := p.(ActionProvider); ok {
+		for _, a := range ap.Actions() {
+			if a.Scope == ScopeServer {
+				hasServerActions = true
+			} else {
+				hasUserOrNetActions = true
+			}
+		}
+	}
+	e.serverOnly = (hasAuthHook || hasServerActions) && !hasUserHooks && len(e.settings) == 0 && !hasNonAdminCmd && !hasUserOrNetActions
 	if provider, ok := p.(ServerSettingsProvider); ok {
 		e.typedServerSettings = true
 		seen := make(map[string]bool)
@@ -130,6 +154,7 @@ func (e *pluginEntry) serverMetadata() ServerMetadata {
 			Commands:    slices.Clone(e.commands),
 			Settings:    slices.Clone(e.settings),
 			OptIn:       e.optIn,
+			ServerOnly:  e.serverOnly,
 			Disabled:    e.disabled.Load(),
 		},
 		Typed: e.typedServerSettings, Configurable: configurable,
