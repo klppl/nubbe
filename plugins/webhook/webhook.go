@@ -24,8 +24,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 )
+
+var bouncerPrefix = &irc.Prefix{
+	Name: "BouncerServ",
+	User: "BouncerServ",
+	Host: "BouncerServ",
+}
 
 const (
 	pluginName = "webhook"
@@ -126,6 +134,7 @@ type Plugin struct {
 	resolver      ipResolver
 
 	mu      sync.RWMutex
+	ctx     context.Context
 	nicks   map[userNet]string
 	host    plugin.Host
 	client  *http.Client
@@ -257,6 +266,7 @@ func (p *Plugin) Configure(cfg map[string][]string) error {
 // Init starts the background webhook delivery worker.
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
+	p.ctx = ctx
 	p.host = host
 	if p.queueSize <= 0 {
 		p.queueSize = defaultQueueSize
@@ -294,6 +304,16 @@ func (p *Plugin) getHost() plugin.Host {
 	h := p.host
 	p.mu.RUnlock()
 	return h
+}
+
+func (p *Plugin) pluginCtx() context.Context {
+	p.mu.RLock()
+	ctx := p.ctx
+	p.mu.RUnlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func (p *Plugin) statsLocked(user string) *userStats {
@@ -401,14 +421,14 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	}
 }
 
-func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network string) (int, error) {
+func (p *Plugin) prepareTestJob(host plugin.Host, user, network string) (deliveryJob, bool, error) {
 	targetURL := strings.TrimSpace(host.Setting(user, network, "url"))
 	if targetURL == "" {
-		return 0, errors.New("no URL configured (set the 'url' setting first)")
+		return deliveryJob{}, false, errors.New("no URL configured (set the 'url' setting first)")
 	}
 	if _, err := validateWebhookURL(targetURL); err != nil {
 		p.recordFailed(user, targetURL, err)
-		return 0, err
+		return deliveryJob{}, true, err
 	}
 
 	format := host.Setting(user, network, "format")
@@ -420,7 +440,7 @@ func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network s
 		netName = "bouncer"
 	}
 
-	job := deliveryJob{
+	return deliveryJob{
 		user:    user,
 		network: netName,
 		target:  "*",
@@ -430,34 +450,64 @@ func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network s
 		at:      p.now(),
 		url:     targetURL,
 		format:  format,
-	}
+	}, true, nil
+}
 
+func (p *Plugin) deliverTestJob(ctx context.Context, job deliveryJob) (int, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, p.httpTimeout)
 	defer cancel()
 
 	status, err := p.deliverOnce(reqCtx, job)
 	if err != nil {
-		p.recordFailed(user, targetURL, err)
-		return 0, errors.New(sanitizeErr(err, targetURL))
+		p.recordFailed(job.user, job.url, err)
+		return 0, errors.New(sanitizeErr(err, job.url))
 	}
-	p.recordSent(user)
+	p.recordSent(job.user)
 	return status, nil
 }
 
-func (p *Plugin) handleTestCommand(ctx context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
+func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network string) (int, error) {
+	job, _, err := p.prepareTestJob(host, user, network)
+	if err != nil {
+		return 0, err
+	}
+	return p.deliverTestJob(ctx, job)
+}
+
+func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
 	if cmdCtx == nil || cmdCtx.Host == nil {
 		return errors.New("webhook: missing command context")
 	}
-	if strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, cmdCtx.Network, "url")) == "" {
-		cmdCtx.Reply("webhook test: no URL configured (set the 'url' setting first)")
-		return nil
-	}
-	status, err := p.sendTest(ctx, cmdCtx.Host, cmdCtx.User, cmdCtx.Network)
+	job, hasURL, err := p.prepareTestJob(cmdCtx.Host, cmdCtx.User, cmdCtx.Network)
 	if err != nil {
-		cmdCtx.Reply("webhook test: failed: " + err.Error())
+		if !hasURL {
+			cmdCtx.Reply("webhook test: " + err.Error())
+		} else {
+			cmdCtx.Reply("webhook test: failed: " + err.Error())
+		}
 		return nil
 	}
-	cmdCtx.Reply(fmt.Sprintf("webhook test: delivered (HTTP %d)", status))
+
+	cmdCtx.Reply("webhook test: sending test notification...")
+	host := cmdCtx.Host
+	user := cmdCtx.User
+	network := cmdCtx.Network
+	bgCtx := p.pluginCtx()
+	go func() {
+		status, err := p.deliverTestJob(bgCtx, job)
+		var text string
+		if err != nil {
+			text = "webhook test: failed: " + err.Error()
+		} else {
+			text = fmt.Sprintf("webhook test: delivered (HTTP %d)", status)
+		}
+		notice := &irc.Message{
+			Prefix:  bouncerPrefix.Copy(),
+			Command: "NOTICE",
+			Params:  []string{"*", text},
+		}
+		_ = host.SendToDownstreams(user, network, notice)
+	}()
 	return nil
 }
 

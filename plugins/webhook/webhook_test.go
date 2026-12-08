@@ -53,6 +53,21 @@ func waitReq(t *testing.T, ch <-chan capturedReq) capturedReq {
 	}
 }
 
+func waitTestNotice(t *testing.T, env *plugintest.Env, user, network string) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range env.Backend.Sent() {
+			if !s.Upstream && s.User == user && s.Network == network && s.Msg.Command == "NOTICE" {
+				return s.Msg.Trailing()
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for async webhook test notice for %s/%s", user, network)
+	return ""
+}
+
 func assertNoReq(t *testing.T, ch <-chan capturedReq, wait time.Duration) {
 	t.Helper()
 	select {
@@ -395,9 +410,10 @@ func TestSSRFProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("webhook test returned error: %v", err)
 	}
-	joined := strings.Join(replies, "\n")
-	if !strings.Contains(joined, "disallowed") {
-		t.Fatalf("expected SSRF refusal reply, got: %q", joined)
+	notice := waitTestNotice(t, env, "alice", "libera")
+	joined := strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "disallowed") {
+		t.Fatalf("expected SSRF refusal notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "super-secret-token-xyz") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("reply leaked secret URL: %q", joined)
@@ -508,9 +524,10 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	if err != nil {
 		t.Fatalf("command err: %v", err)
 	}
-	joined := strings.Join(replies, "\n")
-	if !strings.Contains(joined, "delivered (HTTP 200)") {
-		t.Fatalf("expected success reply, got: %q", joined)
+	notice := waitTestNotice(t, env, "alice", "libera")
+	joined := strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "delivered (HTTP 200)") {
+		t.Fatalf("expected success notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("success reply leaked URL: %q", joined)
@@ -519,9 +536,10 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	// Failure (HTTP 502).
 	statusCode.Store(http.StatusBadGateway)
 	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
-	joined = strings.Join(replies, "\n")
-	if !strings.Contains(joined, "failed") || !strings.Contains(joined, "502") {
-		t.Fatalf("expected 502 failure reply, got: %q", joined)
+	notice = waitTestNotice(t, env, "alice", "libera")
+	joined = strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "failed") || !strings.Contains(notice, "502") {
+		t.Fatalf("expected 502 failure notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("failure reply leaked URL: %q", joined)
@@ -533,13 +551,74 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	// Give worker a moment to try; closed server causes fast transport error too.
 	srv.Close()
 	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
-	joined = strings.Join(replies, "\n")
+	notice = waitTestNotice(t, env, "alice", "libera")
+	joined = strings.Join(append(replies, notice), "\n")
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("transport error reply leaked URL: %q", joined)
 	}
 	if strings.Contains(logBuf.String(), "TOP_SECRET_TOKEN") || strings.Contains(logBuf.String(), "MY_SECRET") {
 		t.Fatalf("logs leaked secret URL: %s", logBuf.String())
 	}
+}
+
+func TestWebhookTestCommandIsNonBlocking(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		srv.Close()
+	}()
+
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	_ = env.Host.SetSetting(context.Background(), "alice", "", "url", srv.URL+"/hook")
+
+	cmdDone := make(chan []string, 1)
+	go func() {
+		replies, err := env.Command("alice", "libera", false, "webhook", "test")
+		if err != nil {
+			t.Errorf("webhook test error: %v", err)
+		}
+		cmdDone <- replies
+	}()
+
+	select {
+	case <-cmdDone:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("webhook test blocked the command handler waiting for HTTP delivery")
+	}
+
+	// Wait until the background request reaches the server, then let it finish.
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background webhook test request never started")
+	}
+	close(release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range env.Backend.Sent() {
+			if !s.Upstream && s.User == "alice" && s.Network == "libera" &&
+				s.Msg.Command == "NOTICE" && strings.Contains(s.Msg.Trailing(), "delivered (HTTP 200)") {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for async webhook test completion notice")
 }
 
 func TestRetriesWithBackoff(t *testing.T) {

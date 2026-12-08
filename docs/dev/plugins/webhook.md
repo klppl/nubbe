@@ -55,8 +55,9 @@ UI, `BouncerServ` (`plugin set webhook <key> <value>`), or `nubbectl api plugin`
 
 ## BouncerServ commands
 
-- `webhook test`: sends a single test notification to your configured webhook
-  and reports success (HTTP status) or failure without ever printing the URL.
+- `webhook test`: queues a single test notification to your configured webhook
+  in the background and reports success (HTTP status) or failure via a
+  `BouncerServ` notice without blocking the event loop or printing the URL.
 
 ## Web UI
 

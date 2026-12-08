@@ -123,20 +123,30 @@ func TestServer_pluginWebhook(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	// BouncerServ "webhook test" command delivers a test payload and does not leak URL.
+	// BouncerServ "webhook test" command queues a test payload asynchronously
+	// and delivers the result as a BouncerServ notice without leaking the URL.
 	dc.WriteMessage(&irc.Message{
 		Command: "PRIVMSG",
 		Params:  []string{serviceNick, "webhook test"},
 	})
 	var replies []string
-	for _, m := range roundtrip(t, dc) {
-		if m.Command == "PRIVMSG" && m.Prefix != nil && m.Prefix.Name == serviceNick && len(m.Params) >= 2 {
+	var deliveredNotice string
+	checkMsg := func(m *irc.Message) {
+		if m.Prefix == nil || m.Prefix.Name != serviceNick || len(m.Params) < 2 {
+			return
+		}
+		if m.Command == "PRIVMSG" {
 			replies = append(replies, m.Params[1])
+		} else if m.Command == "NOTICE" && strings.Contains(m.Params[1], "delivered (HTTP 200)") {
+			deliveredNotice = m.Params[1]
 		}
 	}
+	for _, m := range roundtrip(t, dc) {
+		checkMsg(m)
+	}
 	joined := strings.Join(replies, "\n")
-	if !strings.Contains(joined, "delivered (HTTP 200)") {
-		t.Fatalf("webhook test reply = %q, want delivered (HTTP 200)", joined)
+	if !strings.Contains(joined, "sending test notification") {
+		t.Fatalf("webhook test reply = %q, want sending confirmation", joined)
 	}
 	if strings.Contains(joined, "e2e-secret-token") || strings.Contains(joined, hookSrv.URL) {
 		t.Fatalf("webhook test reply leaked secret URL: %q", joined)
@@ -145,5 +155,21 @@ func TestServer_pluginWebhook(t *testing.T) {
 	testBody := waitBody()
 	if testBody.Kind != "test" {
 		t.Fatalf("webhook test payload kind = %q, want test", testBody.Kind)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for deliveredNotice == "" && time.Now().Before(deadline) {
+		for _, m := range roundtrip(t, dc) {
+			checkMsg(m)
+		}
+		if deliveredNotice == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if deliveredNotice == "" {
+		t.Fatal("timed out waiting for async webhook test completion notice")
+	}
+	if strings.Contains(deliveredNotice, "e2e-secret-token") || strings.Contains(deliveredNotice, hookSrv.URL) {
+		t.Fatalf("webhook test notice leaked secret URL: %q", deliveredNotice)
 	}
 }
