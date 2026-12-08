@@ -37,6 +37,7 @@ API subcommands:
   api network reconnect <user> <id>
   api sasl status <user> <id>
   api sasl set-plain <user> <id> <sasl-username> [-password-stdin]
+  api sasl set-scram <user> <id> <sasl-username> [-sha512] [-password-stdin]
   api sasl reset <user> <id>
   api cert generate <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
   api cert fingerprint <user> <id>

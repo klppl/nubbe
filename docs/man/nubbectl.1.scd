@@ -156,14 +156,18 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	Drop the upstream connection of network _id_ and connect again.
 
 *api sasl status* <user> <id>
-	Show the SASL mechanism of a network (disabled, _PLAIN_ with its
-	username, or _EXTERNAL_ and whether a client certificate is stored). The
-	password is never shown.
+	Show the SASL mechanism of a network (disabled, _PLAIN_, _SCRAM-SHA-256_
+	or _SCRAM-SHA-512_ with its username, or _EXTERNAL_ and whether a client
+	certificate is stored). The password is never shown.
 
 *api sasl set-plain* <user> <id> <sasl-username> [-password-stdin]
 	Save SASL PLAIN credentials for a network. The password is read from the
 	first line of standard input with *-password-stdin*, or from a no-echo
 	prompt.
+
+*api sasl set-scram* <user> <id> <sasl-username> [-sha512] [-password-stdin]
+	Save SASL SCRAM-SHA-256 credentials for a network, or SCRAM-SHA-512 with
+	*-sha512*. The password is read as for *api sasl set-plain*.
 
 *api sasl reset* <user> <id>
 	Remove the network's SASL credentials and client certificate.

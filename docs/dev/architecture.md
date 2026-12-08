@@ -43,6 +43,17 @@ Reader goroutines parse with `xirc.Reader` and `xirc.ParseMessage`, never with
 of tags, and its reader has no line length limit. Client lines are capped at
 `xirc.MaxClientLineLength`, server lines at `xirc.MaxServerLineLength`.
 
+## Upstream SASL
+
+`database.SASL.Mechanism` is `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512` or
+`EXTERNAL`. PLAIN and SCRAM share the `Plain` username and password columns:
+SCRAM needs the password, since the server sends the salt and iteration count
+at each login. `xirc.SCRAMClient` implements go-sasl's `sasl.Client` (RFC 5802
+and 7677, no channel binding, at most 2^20 PBKDF2 iterations) and checks the
+server signature. SASL is only attempted when the server lists the configured
+mechanism; there is no fallback to PLAIN. NickServ auto-save keeps a SCRAM
+mechanism and updates its credentials.
+
 ## Chat history references
 
 `CHATHISTORY` bounds are `timestamp=` or `msgid=`, advertised as

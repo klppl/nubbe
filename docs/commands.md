@@ -56,6 +56,7 @@ See [Plugins](plugins/) for what each plugin offers.
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
 | `sasl set-plain <account> <password>` | Log in with SASL on connect |
+| `sasl set-scram [-sha512] <account> <password>` | Same with SCRAM-SHA-256 (or -512): the password is never sent. The server must offer it. |
 | `sasl status` / `sasl reset` | Show or remove SASL login |
 | `certfp generate` / `certfp fingerprint` | Client certificate for SASL EXTERNAL |
 

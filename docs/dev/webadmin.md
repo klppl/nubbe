@@ -274,7 +274,7 @@ from the database.
 ## Network authentication and device certificates
 
 Open a network's **Edit → Authentication** page to see its SASL mechanism, set
-PLAIN credentials, or clear the configuration with **Reset SASL**. The client
+a username and password for PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512, or clear the configuration with **Reset SASL**. The client
 certificate form enables SASL EXTERNAL and displays SHA-1, SHA-256, and SHA-512
 fingerprints. Register the fingerprint your IRC network supports with NickServ.
 Generating a new certificate replaces the stored certificate. SASL changes take
@@ -289,8 +289,8 @@ The Unix-socket API provides these routes:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/v1/users/{u}/networks/{id}/sasl` | Read the mechanism, PLAIN username, and certificate status |
-| PUT | `/v1/users/{u}/networks/{id}/sasl` | Set PLAIN with JSON fields `username` and `password` |
+| GET | `/v1/users/{u}/networks/{id}/sasl` | Read the mechanism, username (`plain_username`, also for SCRAM), and certificate status |
+| PUT | `/v1/users/{u}/networks/{id}/sasl` | Set JSON fields `username` and `password`, and optionally `mechanism`: `PLAIN` (default), `SCRAM-SHA-256` or `SCRAM-SHA-512` |
 | DELETE | `/v1/users/{u}/networks/{id}/sasl` | Clear the SASL configuration |
 | GET | `/v1/users/{u}/networks/{id}/cert` | Read stored certificate fingerprints |
 | POST | `/v1/users/{u}/networks/{id}/cert` | Generate a certificate with optional JSON fields `key_type` and `bits` |
@@ -305,6 +305,7 @@ device metadata without returning SASL passwords or private keys.
 ```sh
 nubbectl api sasl status alice 1
 nubbectl api sasl set-plain alice 1 nickserv-account
+nubbectl api sasl set-scram alice 1 nickserv-account -sha512
 nubbectl api sasl reset alice 1
 nubbectl api cert generate alice 1 -key-type ed25519
 nubbectl api cert fingerprint alice 1 -o json
@@ -313,7 +314,7 @@ nubbectl api device-cert list alice
 nubbectl api device-cert delete alice 7
 ```
 
-`sasl set-plain` prompts for the password. Use `-password-stdin` when calling it
+`sasl set-plain` and `sasl set-scram` prompt for the password. Use `-password-stdin` when calling it
 from a script. All of these commands accept `-o json`.
 
 ## Local dev preview

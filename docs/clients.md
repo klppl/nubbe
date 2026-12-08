@@ -78,6 +78,7 @@ If your client has no network manager, use chat commands:
 /msg *nubbe network create -addr irc.libera.chat -name libera
 /msg *nubbe network status
 /msg *nubbe sasl set-plain -network libera myaccount mypassword
+/msg *nubbe sasl set-scram -network libera myaccount mypassword
 ```
 
 See [Chat commands](commands), or use the [web admin](web-admin).

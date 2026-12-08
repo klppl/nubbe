@@ -41,6 +41,11 @@ func TestNetworkAuthCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &status); err != nil || status.Mechanism != "PLAIN" || status.PlainUsername != "nickserv" || strings.Contains(out, "password") {
 		t.Fatalf("unexpected SASL status: %+v, %v", status, err)
 	}
+	run("test-sasl-password\n", "sasl", "set-scram", "alice", "1", "scramuser", "-sha512", "-password-stdin")
+	out = run("", "sasl", "status", "alice", "1")
+	if !strings.Contains(out, `SASL SCRAM-SHA-512 enabled with username "scramuser"`) {
+		t.Fatalf("SCRAM status = %q", out)
+	}
 	run("", "cert", "generate", "alice", "1", "-key-type", "ed25519")
 	if out := run("", "cert", "fingerprint", "alice", "1"); !strings.Contains(out, "SHA-512") {
 		t.Fatal("missing certificate fingerprints")

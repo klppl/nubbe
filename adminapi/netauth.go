@@ -2,15 +2,25 @@ package adminapi
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
 // SASLStatus describes a network's upstream SASL configuration. Secrets are
 // never returned.
 type SASLStatus struct {
-	Mechanism     string // "", "PLAIN" or "EXTERNAL"
-	PlainUsername string
-	HasCert       bool // an EXTERNAL client certificate is stored
+	Mechanism     string // "", "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512" or "EXTERNAL"
+	PlainUsername string // the SASL username, for PLAIN and SCRAM
+	HasCert       bool   // an EXTERNAL client certificate is stored
+}
+
+// SASLPasswordMechanisms lists the SASL mechanisms that use a username and
+// password, as accepted by SetNetworkSASLPassword.
+var SASLPasswordMechanisms = []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"}
+
+// IsSASLPasswordMechanism reports whether mech is in SASLPasswordMechanisms.
+func IsSASLPasswordMechanism(mech string) bool {
+	return slices.Contains(SASLPasswordMechanisms, mech)
 }
 
 // CertFingerprints holds the fingerprints of a network's stored client
@@ -36,6 +46,9 @@ type DeviceCertificate struct {
 type NetworkAuthService interface {
 	GetNetworkSASL(ctx context.Context, username string, networkID int64) (*SASLStatus, error)
 	SetNetworkSASLPlain(ctx context.Context, username string, networkID int64, saslUser, saslPass string) error
+	// SetNetworkSASLPassword stores a SASL username and password for
+	// mechanism: "PLAIN", "SCRAM-SHA-256" or "SCRAM-SHA-512".
+	SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, saslPass string) error
 	ResetNetworkSASL(ctx context.Context, username string, networkID int64) error
 	// GenerateNetworkCert creates a new client certificate for SASL EXTERNAL.
 	// keyType is "rsa" (the default), "ecdsa" or "ed25519".

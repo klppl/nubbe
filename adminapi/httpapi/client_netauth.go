@@ -26,6 +26,11 @@ func (c *Client) SetNetworkSASLPlain(ctx context.Context, username string, netwo
 	return c.do(ctx, http.MethodPut, networkAuthPath(username, networkID, "sasl"), req, nil)
 }
 
+func (c *Client) SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, saslPass string) error {
+	req := SetSASLPlainRequest{Mechanism: mechanism, Username: &saslUser, Password: &saslPass}
+	return c.do(ctx, http.MethodPut, networkAuthPath(username, networkID, "sasl"), req, nil)
+}
+
 func (c *Client) ResetNetworkSASL(ctx context.Context, username string, networkID int64) error {
 	return c.do(ctx, http.MethodDelete, networkAuthPath(username, networkID, "sasl"), nil, nil)
 }

@@ -33,7 +33,7 @@ accepts usernames of up to 256 bytes.
 | Page | What you can do |
 |---|---|
 | **Dashboard** | Version, uptime and live connection state of every network |
-| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; SASL, client certificates |
+| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
 | **Account** | Nick, real name, password and login certificates |

@@ -624,12 +624,15 @@ func (net *network) detachedMessageNeedsRelay(ch *database.Channel, msg *irc.Mes
 func (net *network) autoSaveSASLPlain(ctx context.Context, username, password string) {
 	// User may have e.g. EXTERNAL mechanism configured. We do not want to
 	// automatically erase the key pair or any other credentials.
-	if net.SASL.Mechanism != "" && net.SASL.Mechanism != "PLAIN" {
+	if net.SASL.Mechanism != "" && net.SASL.Mechanism != "PLAIN" && !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
 		return
 	}
 
-	net.logger.Info("auto-saving SASL PLAIN credentials", "username", username)
-	net.SASL.Mechanism = "PLAIN"
+	// A SCRAM mechanism takes the same credentials: keep it.
+	if !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
+		net.SASL.Mechanism = "PLAIN"
+	}
+	net.logger.Info("auto-saving SASL credentials", "mechanism", net.SASL.Mechanism, "username", username)
 	net.SASL.Plain.Username = username
 	net.SASL.Plain.Password = password
 	if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &net.Network); err != nil {

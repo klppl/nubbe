@@ -50,8 +50,15 @@ func (s *Service) setNetAuth(ctx context.Context, username string, networkID int
 	return nil
 }
 
-func (s *Service) SetNetworkSASLPlain(ctx context.Context, username string, networkID int64, saslUser, _ string) error {
-	return s.setNetAuth(ctx, username, networkID, networkAuth{status: adminapi.SASLStatus{Mechanism: "PLAIN", PlainUsername: saslUser}})
+func (s *Service) SetNetworkSASLPlain(ctx context.Context, username string, networkID int64, saslUser, saslPass string) error {
+	return s.SetNetworkSASLPassword(ctx, username, networkID, "PLAIN", saslUser, saslPass)
+}
+
+func (s *Service) SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, _ string) error {
+	if !adminapi.IsSASLPasswordMechanism(mechanism) {
+		return adminapi.InvalidError("unsupported SASL mechanism")
+	}
+	return s.setNetAuth(ctx, username, networkID, networkAuth{status: adminapi.SASLStatus{Mechanism: mechanism, PlainUsername: saslUser}})
 }
 
 func (s *Service) ResetNetworkSASL(ctx context.Context, username string, networkID int64) error {

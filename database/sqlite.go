@@ -563,7 +563,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 	if network.SASL.Mechanism != "" {
 		saslMechanism = toNullString(network.SASL.Mechanism)
 		switch network.SASL.Mechanism {
-		case "PLAIN":
+		case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
 			saslPlainUsername = toNullString(network.SASL.Plain.Username)
 			saslPlainPassword = toNullString(network.SASL.Plain.Password)
 			network.SASL.External.CertBlob = nil

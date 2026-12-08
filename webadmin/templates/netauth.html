@@ -11,6 +11,15 @@
 	<form method="post" action="{{url (printf "%s/set-plain" $authPath)}}">
 		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 		<div class="form-group">
+			<label for="sasl-mechanism">Mechanism</label>
+			<select id="sasl-mechanism" name="mechanism">
+				<option value="PLAIN"{{if eq .SASL.Mechanism "PLAIN"}} selected{{end}}>PLAIN</option>
+				<option value="SCRAM-SHA-256"{{if eq .SASL.Mechanism "SCRAM-SHA-256"}} selected{{end}}>SCRAM-SHA-256</option>
+				<option value="SCRAM-SHA-512"{{if eq .SASL.Mechanism "SCRAM-SHA-512"}} selected{{end}}>SCRAM-SHA-512</option>
+			</select>
+			<div class="help">SCRAM proves the password without sending it; the IRC server must offer the mechanism (Libera, Ergo and others do).</div>
+		</div>
+		<div class="form-group">
 			<label for="sasl-username">SASL username</label>
 			<input id="sasl-username" name="username" value="{{.SASL.PlainUsername}}" type="text" required>
 		</div>
@@ -18,7 +27,7 @@
 			<label for="sasl-password">SASL password</label>
 			<input id="sasl-password" name="password" type="password" autocomplete="new-password" required>
 		</div>
-		<button class="btn btn-primary" type="submit">Set SASL PLAIN</button>
+		<button class="btn btn-primary" type="submit">Save SASL password</button>
 	</form>
 	{{if .SASL.Mechanism}}
 	<form method="post" action="{{url (printf "%s/reset" $authPath)}}">

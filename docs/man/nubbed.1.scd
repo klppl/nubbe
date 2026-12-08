@@ -892,6 +892,23 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*sasl set-scram* [options...] <username> <password>
+	Set SASL SCRAM-SHA-256 credentials. SCRAM proves the password to the
+	server without sending it. The password itself is stored, as the server
+	picks the salt at each login. If the server does not offer the
+	mechanism, no SASL authentication is attempted.
+
+	Note, reconnection to the upstream network is required to apply the new
+	settings.
+
+	Options are:
+
+	*-network* <name>
+		Select a network. By default, the current network is selected, if any.
+
+	*-sha512*
+		Use SCRAM-SHA-512 instead.
+
 *sasl reset* [options...]
 	Disable SASL authentication and remove stored credentials.
 

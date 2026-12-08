@@ -971,6 +971,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if uc.requestSASL() {
 				break // we'll send CAP END after authentication is completed
 			}
+			if uc.sasl.Mechanism != "" {
+				uc.logger.Warn("server does not offer the configured SASL mechanism", "mechanism", uc.sasl.Mechanism, "offered", uc.caps.Available["sasl"])
+			}
 
 			uc.SendMessage(ctx, &irc.Message{
 				Command: "CAP",
@@ -2275,6 +2278,13 @@ func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) 
 		case "EXTERNAL":
 			uc.logger.Info("starting SASL EXTERNAL authentication")
 			uc.saslClient = sasl.NewExternalClient("")
+		case xirc.SCRAMSHA256, xirc.SCRAMSHA512:
+			uc.logger.Info("starting SASL "+auth.Mechanism+" authentication", "username", auth.Plain.Username)
+			client, err := xirc.NewSCRAMClient(auth.Mechanism, auth.Plain.Username, auth.Plain.Password)
+			if err != nil {
+				return err
+			}
+			uc.saslClient = client
 		default:
 			return fmt.Errorf("unsupported SASL mechanism %q", name)
 		}

@@ -306,6 +306,11 @@ func init() {
 					desc:   "set SASL PLAIN credentials",
 					handle: handleServiceSASLSetPlain,
 				},
+				"set-scram": {
+					usage:  "[-network name] [-sha512] <username> <password>",
+					desc:   "set SASL SCRAM-SHA-256 (or SCRAM-SHA-512) credentials",
+					handle: handleServiceSASLSetSCRAM,
+				},
 				"reset": {
 					usage:  "[-network name]",
 					desc:   "disable SASL authentication and remove stored credentials",
@@ -945,8 +950,8 @@ func handleServiceSASLStatus(ctx *serviceContext, params []string) error {
 		return err
 	}
 	switch status.Mechanism {
-	case "PLAIN":
-		ctx.print(fmt.Sprintf("SASL PLAIN enabled with username %q", status.PlainUsername))
+	case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
+		ctx.print(fmt.Sprintf("SASL %v enabled with username %q", status.Mechanism, status.PlainUsername))
 	case "EXTERNAL":
 		ctx.print("SASL EXTERNAL (CertFP) enabled")
 	case "":
@@ -988,6 +993,36 @@ func handleServiceSASLSetPlain(ctx *serviceContext, params []string) error {
 	}
 
 	ctx.print("credentials saved")
+	return nil
+}
+
+func handleServiceSASLSetSCRAM(ctx *serviceContext, params []string) error {
+	fs := newFlagSet()
+	netName := fs.String("network", "", "select a network")
+	sha512 := fs.Bool("sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
+
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return fmt.Errorf("expected exactly 2 arguments")
+	}
+
+	net, err := getNetworkFromFlag(ctx, *netName)
+	if err != nil {
+		return err
+	}
+
+	mechanism := xirc.SCRAMSHA256
+	if *sha512 {
+		mechanism = xirc.SCRAMSHA512
+	}
+	if err := ctx.adminService().SetNetworkSASLPassword(ctx, ctx.user.Username, net.ID, mechanism, fs.Arg(0), fs.Arg(1)); err != nil {
+		return err
+	}
+
+	ctx.print(fmt.Sprintf("%v credentials saved", mechanism))
 	return nil
 }
 
