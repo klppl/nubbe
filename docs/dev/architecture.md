@@ -48,3 +48,8 @@ of tags, and its reader has no line length limit. Client lines are capped at
 SQLite message IDs are monotonic across retention purges. On upgrade, the
 message table keeps its existing row IDs, and the allocator starts above both
 the retained rows and any higher persisted database replay cursors.
+
+## Backup consistency
+
+The database and external stores have separate write paths. Stop the daemon
+and all other writers before taking a [coordinated snapshot](../backup).

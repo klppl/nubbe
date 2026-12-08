@@ -1021,6 +1021,12 @@ Nubbe is an independent fork of soju, originally written by Simon Ser and the
 soju contributors. For more information about Nubbe development, see
 <https://github.com/klppl/nubbe>.
 
+# BACKUP AND RESTORE
+
+Stop nubbed and other writers before taking a coordinated snapshot of the
+database, filesystem history, uploads and configuration. See
+https://klppl.github.io/nubbe/backup for SQLite and PostgreSQL procedures.
+
 # SEE ALSO
 
 *nubbe-engine*(1), *nubbectl*(1)

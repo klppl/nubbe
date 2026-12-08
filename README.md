@@ -11,6 +11,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`
 - Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC
+- [Backup and restore guide](https://klppl.github.io/nubbe/backup) for SQLite, PostgreSQL, history and uploads
 - Static binaries and a container image for amd64 and arm64
 
 ## Quick start
