@@ -41,6 +41,7 @@ var (
 	_ Store            = (*dbMessageStore)(nil)
 	_ ChatHistoryStore = (*dbMessageStore)(nil)
 	_ SearchStore      = (*dbMessageStore)(nil)
+	_ MsgIDStore       = (*dbMessageStore)(nil)
 )
 
 func NewDBStore(db database.Database) *dbMessageStore {
@@ -160,4 +161,26 @@ func (ms *dbMessageStore) Search(ctx context.Context, network *database.Network,
 		return nil, err
 	}
 	return l, nil
+}
+
+// FindMsgID implements MsgIDStore. It looks up the msgid tag the upstream
+// server gave the message, newest first.
+func (ms *dbMessageStore) FindMsgID(ctx context.Context, network *database.Network, entity, msgID string) (*irc.Message, error) {
+	// A few rows can match the raw-text filter without carrying the tag
+	// (e.g. a message whose text contains "msgid=…;"), so fetch several.
+	l, err := ms.db.ListMessages(ctx, network.ID, entity, &database.MessageOptions{
+		MsgID:    msgID,
+		Limit:    8,
+		Events:   true,
+		TakeLast: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := len(l) - 1; i >= 0; i-- {
+		if l[i].Tags["msgid"] == msgID {
+			return l[i], nil
+		}
+	}
+	return nil, ErrUnknownMsgID
 }

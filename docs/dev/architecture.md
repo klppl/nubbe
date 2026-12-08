@@ -43,6 +43,24 @@ Reader goroutines parse with `xirc.Reader` and `xirc.ParseMessage`, never with
 of tags, and its reader has no line length limit. Client lines are capped at
 `xirc.MaxClientLineLength`, server lines at `xirc.MaxServerLineLength`.
 
+## Chat history references
+
+`CHATHISTORY` bounds are `timestamp=` or `msgid=`, advertised as
+`MSGREFTYPES=timestamp,msgid` when the store implements
+`msgstore.MsgIDStore`. A msgid is resolved to its stored message
+(`FindMsgID`), then `msgstore.LoadBefore`/`LoadAfter` query by its time,
+widened by 1 ms and up to 64 extra rows, and cut at the referenced message, so
+other messages with the same timestamp are kept on the right side. AROUND with
+a msgid includes the referenced message. An unknown msgid is
+`FAIL CHATHISTORY INVALID_PARAMS`.
+
+- `db`: the IRC server's `msgid` tag, found with `MessageOptions.MsgID` (a
+  substring match on `raw` scoped to the target, newest first; no index).
+- `fs`: ZNC-format logs have no tags. History lines get a store-local msgid
+  (date and byte offset of the line, the same ID `Append` returns), and only
+  those resolve.
+- `memory`: no chat history.
+
 ## SQLite message history
 
 SQLite message IDs are monotonic across retention purges. On upgrade, the

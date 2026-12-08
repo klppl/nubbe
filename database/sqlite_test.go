@@ -215,3 +215,46 @@ func TestSqliteListMessagesTagOnly(t *testing.T) {
 		t.Fatal("ListMessages() of a tag-only line: want an error")
 	}
 }
+
+func TestSqliteListMessagesMsgID(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatalf("OpenTempSqliteDB() failed: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	user := &User{Username: "alice"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	network := NewNetwork("irc+insecure://localhost")
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatal(err)
+	}
+	var msgs []*irc.Message
+	for i, id := range []string{"ab", "abc", "a b;c", "x"} {
+		msgs = append(msgs, &irc.Message{
+			Tags:    irc.Tags{"time": fmt.Sprintf("2026-01-01T00:00:0%d.000Z", i), "msgid": id},
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "PRIVMSG",
+			Params:  []string{"#c", "text " + id},
+		})
+	}
+	if _, err := db.StoreMessages(ctx, network.ID, "#c", msgs); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"ab", "abc", "a b;c"} {
+		l, err := db.ListMessages(ctx, network.ID, "#c", &MessageOptions{MsgID: id, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l) != 1 || l[0].Tags["msgid"] != id {
+			t.Errorf("ListMessages(MsgID: %q) = %v", id, l)
+		}
+	}
+	l, err := db.ListMessages(ctx, network.ID, "#c", &MessageOptions{MsgID: "a", Limit: 10})
+	if err != nil || len(l) != 0 {
+		t.Errorf("ListMessages(MsgID: \"a\") = %v, %v; want nothing", l, err)
+	}
+}

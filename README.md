@@ -6,7 +6,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 **Documentation: <https://klppl.github.io/nubbe/>**
 
 - Multiple users and networks, SQLite or PostgreSQL
-- Chat history for clients (IRCv3 `chathistory`), detached channels, push
+- Chat history for clients (IRCv3 `chathistory`, by time or message ID), detached channels, push
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`

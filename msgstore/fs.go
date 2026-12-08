@@ -100,6 +100,7 @@ var (
 	_ ChatHistoryStore   = (*fsMessageStore)(nil)
 	_ SearchStore        = (*fsMessageStore)(nil)
 	_ RenameNetworkStore = (*fsMessageStore)(nil)
+	_ MsgIDStore         = (*fsMessageStore)(nil)
 )
 
 func IsFSStore(store Store) bool {
@@ -242,14 +243,20 @@ func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, opti
 
 	sc := bufio.NewScanner(f)
 
+	var offset int64
 	if afterOffset >= 0 {
 		if _, err := f.Seek(afterOffset, io.SeekStart); err != nil {
 			return nil, nil
 		}
-		sc.Scan() // skip till next newline
+		offset = afterOffset
+		if sc.Scan() { // skip till next newline
+			offset += int64(len(sc.Bytes())) + 1
+		}
 	}
 
 	for sc.Scan() {
+		lineOffset := offset
+		offset += int64(len(sc.Bytes())) + 1
 		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
 		if err != nil {
 			return nil, err
@@ -261,6 +268,7 @@ func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, opti
 		if selector != nil && !selector(msg) {
 			continue
 		}
+		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
 
 		historyRing[cur%options.Limit] = msg
 		cur++
@@ -298,7 +306,10 @@ func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, optio
 
 	var history []*irc.Message
 	sc := bufio.NewScanner(f)
+	var offset int64
 	for sc.Scan() && len(history) < options.Limit {
+		lineOffset := offset
+		offset += int64(len(sc.Bytes())) + 1
 		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
 		if err != nil {
 			return nil, err
@@ -310,6 +321,7 @@ func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, optio
 		if selector != nil && !selector(msg) {
 			continue
 		}
+		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
 
 		history = append(history, msg)
 	}
@@ -524,6 +536,43 @@ func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Net
 	}
 
 	return targets, nil
+}
+
+// FindMsgID implements MsgIDStore. The filesystem store does not keep the
+// msgid tags of upstream messages: it only knows the store-local IDs it puts
+// on the history lines it returns.
+func (ms *fsMessageStore) FindMsgID(ctx context.Context, network *database.Network, entity, msgID string) (*irc.Message, error) {
+	netID, idEntity, day, offset, err := parseFSMsgID(msgID)
+	if err != nil || netID != network.ID || idEntity != entity || offset < 0 {
+		return nil, ErrUnknownMsgID
+	}
+	f, err := os.Open(ms.logPath(network, entity, day))
+	if os.IsNotExist(err) {
+		return nil, ErrUnknownMsgID
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if offset > 0 {
+		// The ID must point at the start of a line.
+		if _, err := f.Seek(offset-1, io.SeekStart); err != nil {
+			return nil, ErrUnknownMsgID
+		}
+		var b [1]byte
+		if _, err := io.ReadFull(f, b[:]); err != nil || b[0] != '\n' {
+			return nil, ErrUnknownMsgID
+		}
+	}
+	sc := bufio.NewScanner(f)
+	if !sc.Scan() {
+		return nil, ErrUnknownMsgID
+	}
+	msg, _, err := ms.parseMessage(sc.Text(), network, entity, day, true)
+	if err != nil || msg == nil {
+		return nil, ErrUnknownMsgID
+	}
+	msg.Tags["msgid"] = msgID
+	return msg, nil
 }
 
 func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network, opts *SearchMessageOptions) ([]*irc.Message, error) {

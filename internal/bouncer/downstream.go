@@ -1360,7 +1360,11 @@ func (dc *downstreamConn) buildIsupport() map[string]*string {
 		}
 		if _, ok := dc.user.msgStore.(msgstore.ChatHistoryStore); ok && dc.network != nil {
 			isupport["CHATHISTORY"] = newString(fmt.Sprintf("%v", chatHistoryLimit))
-			isupport["MSGREFTYPES"] = newString("timestamp")
+			if _, ok := dc.user.msgStore.(msgstore.MsgIDStore); ok {
+				isupport["MSGREFTYPES"] = newString("timestamp,msgid")
+			} else {
+				isupport["MSGREFTYPES"] = newString("timestamp")
+			}
 		}
 		if dc.caps.IsEnabled("soju.im/webpush") {
 			isupport["VAPID"] = newString(dc.srv.webPush.VAPIDKeys.Public)
@@ -3171,34 +3175,50 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		target = network.casemap(target)
 
-		// TODO: support msgid criteria
-		var bounds [2]time.Time
-		bounds[0] = parseChatHistoryBound(boundsStr[0])
-		if subcommand == "LATEST" && boundsStr[0] == "*" {
-			bounds[0] = time.Time{}
-		} else if bounds[0].IsZero() {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundsStr[0], "Invalid first bound"},
-			}}
-		}
-
-		if boundsStr[1] != "" {
-			bounds[1] = parseChatHistoryBound(boundsStr[1])
-			if bounds[1].IsZero() {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundsStr[1], "Invalid second bound"},
-				}}
-			}
-		}
-
 		limit, err := strconv.Atoi(limitStr)
 		if err != nil || limit < 0 || limit > chatHistoryLimit {
 			return ircError{&irc.Message{
 				Command: "FAIL",
 				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, limitStr, "Invalid limit"},
 			}}
+		}
+
+		var bounds [2]msgstore.HistoryBound
+		for i, boundStr := range boundsStr {
+			if (i == 1 && boundStr == "") || (i == 0 && subcommand == "LATEST" && boundStr == "*") {
+				continue
+			}
+			which := "first"
+			if i == 1 {
+				which = "second"
+			}
+			if msgID, ok := strings.CutPrefix(boundStr, "msgid="); ok && subcommand != "TARGETS" {
+				idStore, ok := store.(msgstore.MsgIDStore)
+				if !ok {
+					return ircError{&irc.Message{
+						Command: "FAIL",
+						Params:  []string{"CHATHISTORY", "INVALID_MSGREFTYPE", subcommand, boundStr, "msgid-based history requests are not supported"},
+					}}
+				}
+				bounds[i], err = msgstore.ResolveMsgID(ctx, idStore, &network.Network, target, msgID)
+				if errors.Is(err, msgstore.ErrUnknownMsgID) {
+					return ircError{&irc.Message{
+						Command: "FAIL",
+						Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Unknown " + which + " message ID"},
+					}}
+				} else if err != nil {
+					dc.logger.Error("failed to resolve chathistory msgid", "target", target, "err", err)
+					return newChatHistoryError(subcommand, target)
+				}
+				continue
+			}
+			bounds[i].Time = parseChatHistoryBound(boundStr)
+			if bounds[i].Time.IsZero() {
+				return ircError{&irc.Message{
+					Command: "FAIL",
+					Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Invalid " + which + " bound"},
+				}}
+			}
 		}
 
 		eventPlayback := dc.caps.IsEnabled("draft/event-playback")
@@ -3213,49 +3233,52 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		var history []*irc.Message
 		switch subcommand {
 		case "BEFORE":
-			history, err = store.LoadBeforeTime(ctx, bounds[0], time.Time{}, &options)
+			history, err = msgstore.LoadBefore(ctx, store, bounds[0], msgstore.HistoryBound{}, &options)
 		case "LATEST":
-			history, err = store.LoadBeforeTime(ctx, time.Now(), bounds[0], &options)
+			history, err = msgstore.LoadBefore(ctx, store, msgstore.HistoryBound{Time: time.Now()}, bounds[0], &options)
 		case "AFTER":
-			history, err = store.LoadAfterTime(ctx, bounds[0], time.Now(), &options)
+			history, err = msgstore.LoadAfter(ctx, store, bounds[0], msgstore.HistoryBound{}, false, &options)
 		case "AROUND":
 			afterLimit := options.Limit / 2
 			beforeLimit := options.Limit - afterLimit
 
 			options.Limit = beforeLimit
-			before, err := store.LoadBeforeTime(ctx, bounds[0], time.Time{}, &options)
+			before, err := msgstore.LoadBefore(ctx, store, bounds[0], msgstore.HistoryBound{}, &options)
 			if err != nil {
 				break
 			}
 
-			var afterBound time.Time
-			if len(before) > 0 {
-				lastMsg := before[len(before)-1]
-				afterBound, err = time.Parse(xirc.ServerTimeLayout, lastMsg.Tags["time"])
-				if err != nil {
-					break
+			afterBound := bounds[0]
+			inclusive := afterBound.MsgID != ""
+			if !inclusive {
+				if len(before) > 0 {
+					lastMsg := before[len(before)-1]
+					afterBound.Time, err = time.Parse(xirc.ServerTimeLayout, lastMsg.Tags["time"])
+					if err != nil {
+						break
+					}
+				} else {
+					// There are no messages before, subtract an arbitrary amount
+					// of time to make the bound inclusive
+					afterBound.Time = bounds[0].Time.Add(-time.Second)
 				}
-			} else {
-				// There are no messages before, subtract an arbitrary amount
-				// of time to make the bound inclusive
-				afterBound = bounds[0].Add(-time.Second)
 			}
 
 			options.Limit = afterLimit
-			after, err := store.LoadAfterTime(ctx, afterBound, time.Now(), &options)
+			after, err := msgstore.LoadAfter(ctx, store, afterBound, msgstore.HistoryBound{}, inclusive, &options)
 			if err != nil {
 				break
 			}
 
 			history = append(before, after...)
 		case "BETWEEN":
-			if bounds[0].Before(bounds[1]) {
-				history, err = store.LoadAfterTime(ctx, bounds[0], bounds[1], &options)
+			if bounds[0].Time.Before(bounds[1].Time) {
+				history, err = msgstore.LoadAfter(ctx, store, bounds[0], bounds[1], false, &options)
 			} else {
-				history, err = store.LoadBeforeTime(ctx, bounds[0], bounds[1], &options)
+				history, err = msgstore.LoadBefore(ctx, store, bounds[0], bounds[1], &options)
 			}
 		case "TARGETS":
-			targets, err := store.ListTargets(ctx, &network.Network, bounds[0], bounds[1], limit, eventPlayback)
+			targets, err := store.ListTargets(ctx, &network.Network, bounds[0].Time, bounds[1].Time, limit, eventPlayback)
 			if err != nil {
 				dc.logger.Error("failed fetching targets for chathistory", "err", err)
 				return ircError{&irc.Message{

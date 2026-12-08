@@ -88,6 +88,12 @@ Deleting a user through Nubbe moves the account's history into a private
 `.nubbe-deleted@*` directory under the history root. These archives are kept
 outside automatic retention and can be removed by the operator.
 
+Clients can page history by timestamp or by message ID (`msgid=` in IRCv3
+`chathistory`). With `db`, history keeps the message IDs the IRC server sent.
+`fs` logs drop message tags, so its history lines get IDs that only the
+history store knows: a client can page from those, but not from the ID of a
+live message.
+
 The per-IP limits count an IPv6 client by its /64. They apply to IRC and
 WebSocket clients, not to Unix sockets. Behind a reverse proxy, set
 `accept-proxy-ip` so that clients are told apart: otherwise they all share the

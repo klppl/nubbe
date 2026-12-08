@@ -215,11 +215,14 @@ The following directives are supported:
 	Supported drivers:
 
 	- _db_ stores messages in the database. A full-text search index is used to
-	  speed up search queries.
+	  speed up search queries. _chathistory_ requests can use _msgid=_
+	  references to the message IDs sent by the IRC server.
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
-	  are discarded. Use a dedicated, case-sensitive directory. Retention
+	  are discarded. History lines get message IDs local to the store, so
+	  _chathistory_ requests can use _msgid=_ references to them, but not to
+	  the IDs of live messages. Use a dedicated, case-sensitive directory. Retention
 	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
 	  User deletion quarantines history outside automatic retention in a
 	  private directory whose name starts with _.nubbe-deleted@_. A network

@@ -1396,6 +1396,9 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 	if options.Text != "" {
 		query += `AND m.id IN (SELECT ROWID FROM MessageFTS WHERE MessageFTS MATCH :text) `
 	}
+	if options.MsgID != "" {
+		query += `AND (instr(m.raw, :msgid0) > 0 OR instr(m.raw, :msgid1) > 0 OR instr(m.raw, :msgid2) > 0 OR instr(m.raw, :msgid3) > 0) `
+	}
 	if !options.Events {
 		query += `AND m.text IS NOT NULL `
 	}
@@ -1406,9 +1409,20 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 	}
 	query += `LIMIT :limit`
 
+	var msgIDPatterns []string
+	if options.MsgID != "" {
+		msgIDPatterns = MsgIDTagPatterns(options.MsgID)
+	} else {
+		msgIDPatterns = make([]string, 4)
+	}
+
 	rows, err := db.db.QueryContext(ctx, query,
 		sql.Named("network", networkID),
 		sql.Named("target", name),
+		sql.Named("msgid0", msgIDPatterns[0]),
+		sql.Named("msgid1", msgIDPatterns[1]),
+		sql.Named("msgid2", msgIDPatterns[2]),
+		sql.Named("msgid3", msgIDPatterns[3]),
 		sql.Named("afterID", options.AfterID),
 		sql.Named("after", sqliteTime{options.AfterTime}),
 		sql.Named("before", sqliteTime{options.BeforeTime}),

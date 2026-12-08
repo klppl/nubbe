@@ -1138,6 +1138,14 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 		parameters = append(parameters, options.Text)
 		query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
 	}
+	if options.MsgID != "" {
+		var conds []string
+		for _, p := range MsgIDTagPatterns(options.MsgID) {
+			parameters = append(parameters, p)
+			conds = append(conds, fmt.Sprintf(`strpos(raw, $%d) > 0`, len(parameters)))
+		}
+		query += `AND (` + strings.Join(conds, " OR ") + `) `
+	}
 	if !options.Events {
 		query += `AND text IS NOT NULL `
 	}
