@@ -276,7 +276,7 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 			s.handleServiceError(w, r, err)
 			return
 		}
-		if !us.Enabled {
+		if !us.Enabled || sess.Identity.Generation == 0 || sess.Identity != us.Session {
 			s.sessions.delete(sess.ID)
 			s.clearSessionCookie(w)
 			s.redirectToLogin(w, r)

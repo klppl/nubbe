@@ -1383,7 +1383,7 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	nickUpdated := u.Nick != record.Nick
 	realnameUpdated := u.Realname != record.Realname
 	enabledUpdated := u.Enabled != record.Enabled
-	if err := u.srv.db.UpdateUser(ctx, u.ID, update); err != nil {
+	if err := u.srv.persistUserUpdate(ctx, u.ID, update); err != nil {
 		return fmt.Errorf("failed to update user %q: %v", u.Username, err)
 	}
 	u.User = record

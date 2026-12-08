@@ -24,8 +24,16 @@ func (s ConnState) String() string {
 	return string(s)
 }
 
+// SessionIdentity binds in-process browser sessions to an account and its credentials.
+type SessionIdentity struct {
+	AccountID      int64
+	Generation     uint64
+	PasswordDigest [32]byte
+}
+
 // User describes a Nubbe user account.
 type User struct {
+	Session     SessionIdentity `json:"-"`
 	Username    string
 	Admin       bool
 	Enabled     bool

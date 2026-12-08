@@ -54,9 +54,10 @@ type Service struct {
 	maxLogs    int
 	dummyHash  []byte
 
-	nextNetID int64
-	users     map[string]*userEntry
-	logs      []adminapi.LogRecord
+	nextNetID         int64
+	sessionGeneration uint64
+	users             map[string]*userEntry
+	logs              []adminapi.LogRecord
 
 	// Ops area state.
 	serverInfo        *adminapi.ServerInfo
@@ -257,7 +258,9 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 		return nil, adminapi.InvalidError("username already exists")
 	}
 
+	s.sessionGeneration++
 	u := adminapi.User{
+		Session:     adminapi.SessionIdentity{AccountID: int64(s.sessionGeneration), Generation: s.sessionGeneration},
 		Username:    username,
 		Admin:       admin,
 		Enabled:     enabled,
@@ -303,6 +306,10 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 	entry, ok := s.users[username]
 	if !ok {
 		return adminapi.ErrNotFound
+	}
+	if newHash != nil || p.DisablePassword || (p.Enabled != nil && !*p.Enabled) {
+		s.sessionGeneration++
+		entry.user.Session.Generation = s.sessionGeneration
 	}
 	if newHash != nil || p.DisablePassword {
 		entry.passwordHash = newHash
