@@ -443,6 +443,10 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 		return nil, nil, err
 	}
 
+	// Remember the engine before dialing: even a failed or cancelled
+	// connect may leave a session there for stop to close.
+	network.enginePath.Store(&path)
+
 	client := &engineproto.Client{Path: path}
 	session := engineproto.SessionID(network.user.ID, network.ID)
 	conn, rep, err := client.Connect(ctx, session, opts)

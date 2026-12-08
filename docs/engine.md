@@ -71,7 +71,10 @@ Point `nubbed` at the shared socket in your `config` file:
 upstream-engine /run/nubbe-engine/engine.sock
 ```
 
-Restart `nubbe` once to pick up the directive. You can confirm the engine is
+Reload (`SIGHUP`, `docker kill -s HUP nubbe`) or restart `nubbe` to pick up
+the directive: networks use it from their next connection. Sessions already
+held by an engine stay there until their network is stopped, which closes them
+on the engine they were dialed through. You can confirm the engine is
 reachable and inspect held sessions on the **Server** page in the web admin
 or with `nubbectl api server info`.
 

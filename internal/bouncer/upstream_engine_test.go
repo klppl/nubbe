@@ -634,6 +634,35 @@ func TestEngine_deleteClosesSession(t *testing.T) {
 	closeReq.reply(t, &engineproto.Reply{OK: true})
 }
 
+// Removing upstream-engine with SIGHUP must not orphan the sessions that
+// were dialed through it: stopping the network still closes its session.
+func TestEngine_deleteClosesSessionAfterEngineRemoved(t *testing.T) {
+	env := newEngineTestEnv(t, nil, nil)
+	defer env.srv.Shutdown()
+
+	req := env.engine.next(t, engineproto.OpConnect)
+	uc := req.reply(t, &engineproto.Reply{OK: true})
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	cfg := *env.srv.Config()
+	cfg.UpstreamEngine = ""
+	env.srv.SetConfig(&cfg)
+
+	u := env.srv.getUser(testUsername)
+	if _, err := callUser(context.Background(), u, func(ctx context.Context, u *user) (struct{}, error) {
+		return struct{}{}, u.deleteNetwork(ctx, env.network.ID)
+	}); err != nil {
+		t.Fatalf("deleteNetwork: %v", err)
+	}
+
+	closeReq := env.engine.next(t, engineproto.OpClose)
+	if want := engineproto.SessionID(env.user.ID, env.network.ID); closeReq.Session != want {
+		t.Errorf("close request = %+v, want session %q", closeReq.Request, want)
+	}
+	closeReq.reply(t, &engineproto.Reply{OK: true})
+}
+
 func TestEngine_reconnectClosesSessionFirst(t *testing.T) {
 	env := newEngineTestEnv(t, nil, nil)
 	defer env.srv.Shutdown()

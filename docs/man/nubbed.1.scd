@@ -412,6 +412,11 @@ The following directives are supported:
 	seeing a quit or rejoin. Networks using _irc+unix://_ addresses are still
 	dialed directly by nubbed.
 
+	The directive is reloaded on HUP and applies to each network's next
+	connection. When a network is stopped or reconnected, its session is
+	closed on the engine it was dialed through, even if _upstream-engine_
+	was changed or removed since.
+
 	Keep the socket private (mode 0600, owned by the same user as nubbed):
 	anyone able to open it controls every upstream IRC connection.
 

@@ -177,6 +177,10 @@ type network struct {
 	// for it so that it never resumes the old session.
 	engineClosed     chan struct{}
 	prevEngineClosed <-chan struct{}
+	// enginePath is the nubbe-engine socket the network last dialed through
+	// (nil if it has not dialed yet). stop closes the session there, even
+	// if the upstream-engine directive changed since (SIGHUP).
+	enginePath atomic.Pointer[string]
 
 	// gapNoticeUntil is set when a resumed session lost messages: clients
 	// connecting before then are told about it.
@@ -427,7 +431,12 @@ func (net *network) stopWith(detach bool) {
 	}
 	close(net.stopped)
 
+	// Not dialed yet in this process: a session left by the previous
+	// process may still be on the configured engine.
 	path := net.user.srv.Config().UpstreamEngine
+	if p := net.enginePath.Load(); p != nil {
+		path = *p
+	}
 	if path == "" || detach {
 		close(net.engineClosed)
 		return
