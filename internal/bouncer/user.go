@@ -26,8 +26,6 @@ import (
 	"github.com/klppl/nubbe/xirc"
 )
 
-type UserUpdateFunc func(record *database.User) error
-
 type event interface{}
 
 type eventUpstreamMessage struct {
@@ -910,10 +908,8 @@ func (u *user) run() {
 			}
 
 			if !u.Enabled && u.srv.Config().EnableUsersOnAuth {
-				err := u.updateUser(ctx, func(record *database.User) error {
-					record.Enabled = true
-					return nil
-				})
+				enabled := true
+				err := u.updateUser(ctx, database.UserUpdate{Enabled: &enabled})
 				if err != nil {
 					dc.logger.Error("failed to enable user after successful authentication", "err", err)
 				}
@@ -1392,16 +1388,14 @@ func (u *user) deleteNetwork(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (u *user) updateUser(ctx context.Context, update UserUpdateFunc) error {
+func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error {
 	record := u.User // copy
-	if err := update(&record); err != nil {
-		return err
-	}
+	update.Apply(&record)
 
 	nickUpdated := u.Nick != record.Nick
 	realnameUpdated := u.Realname != record.Realname
 	enabledUpdated := u.Enabled != record.Enabled
-	if err := u.srv.db.StoreUser(ctx, &record); err != nil {
+	if err := u.srv.persistUserUpdate(ctx, u.ID, update); err != nil {
 		return fmt.Errorf("failed to update user %q: %v", u.Username, err)
 	}
 	u.User = record
@@ -1537,13 +1531,12 @@ func (u *user) localTCPAddr(remoteIP net.IP) (*net.TCPAddr, error) {
 }
 
 func (u *user) bumpDownstreamInteractionTime(ctx context.Context) {
-	err := u.updateUser(ctx, func(record *database.User) error {
-		record.DownstreamInteractedAt = time.Now()
-		return nil
-	})
-	if err != nil {
+	at := time.Now()
+	if err := u.srv.db.UpdateUserInteraction(ctx, u.ID, at); err != nil {
 		u.logger.Error("failed to bump downstream interaction time", "err", err)
+		return
 	}
+	u.DownstreamInteractedAt = at
 }
 
 // joinHoldTimeout bounds how long plugins may hold back channel joins.

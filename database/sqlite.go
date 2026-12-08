@@ -307,6 +307,25 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 	return err
 }
 
+func (db *SqliteDB) UpdateUser(ctx context.Context, id int64, update UserUpdate) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+	return updateUser(ctx, db.db, id, update)
+}
+
+func (db *SqliteDB) UpdateUserInteraction(ctx context.Context, id int64, at time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+	_, err := db.db.ExecContext(ctx, `UPDATE "User" SET downstream_interacted_at = $1 WHERE id = $2`, sqliteTime{at}, id)
+	return err
+}
+
+func (db *SqliteDB) CompareAndSwapUserPassword(ctx context.Context, id int64, oldHash, newHash string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+	return compareAndSwapUserPassword(ctx, db.db, id, oldHash, newHash)
+}
+
 func (db *SqliteDB) DeleteUser(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()

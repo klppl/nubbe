@@ -55,6 +55,10 @@ $<hostname> <text>_, or via _/notice $\* <text>_ if the connection isn't bound
 to a particular network. All currently connected bouncer users will receive the
 message from the special _BouncerServ_ service.
 
+Nubbe closes the connection after three failed SASL logins. With the fail2ban
+plugin enabled, a ban closes the connection immediately. IPv6 bans cover a /64.
+SASL PLAIN impersonation requires an enabled administrator account.
+
 # OPTIONS
 
 *-h, -help*
@@ -170,6 +174,8 @@ The following directives are supported:
 	header. If the proxy is trusted via *accept-proxy-ip* or
 	*accept-proxy-unix*, the client address is taken from the last
 	_X-Forwarded-For_ entry (used for login rate limiting).
+	Changing the password, disabling the account, or deleting it revokes
+	all of its web sessions.
 
 *hostname* <name>
 	Server hostname (default: system hostname).
@@ -251,7 +257,9 @@ The following directives are supported:
 
 	Supported drivers:
 
-	- _fs_ stores uploaded files on disk. _source_ is required.
+	- _fs_ stores uploaded files under _source_, in a directory per account.
+	  Account names must be single directory names. Reads and writes are
+	  confined to _source_.
 	- _http_ stores uploaded files through an external HTTP service. _source_ is
 	  required and must be an HTTP URL. When receiving a file, nubbed will send an
 	  HTTP POST request to that URL, sending the file as is in the HTTP request

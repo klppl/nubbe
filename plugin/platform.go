@@ -137,8 +137,8 @@ type AuthEvent struct {
 // the connection's goroutine, not on a user event loop, and are not subject to
 // per-user enablement.
 type AuthHook interface {
-	// OnConnectionAttempt is called when a client connects, before it
-	// registers. Returning Drop closes the connection.
+	// OnConnectionAttempt is called at connection time and rechecked
+	// around failed SASL logins before registration. Returning Drop closes the connection.
 	OnConnectionAttempt(ctx context.Context, ev *AuthEvent) Verdict
 	// OnAuthResult is called after each login attempt.
 	OnAuthResult(ctx context.Context, ev *AuthEvent)

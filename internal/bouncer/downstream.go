@@ -354,6 +354,7 @@ type downstreamRegistration struct {
 	networkID   int64
 
 	negotiatingCaps bool
+	saslFailures    int
 
 	authUsername string
 }
@@ -802,6 +803,10 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 			break
 		}
 
+		if !dc.srv.dispatchConnectionAttempt(ctx, dc.conn.RemoteAddr()) {
+			return dc.rejectRegistration(ctx, "Connection refused")
+		}
+
 		var username, clientName, networkName string
 		var impersonating bool
 		switch credentials.mechanism {
@@ -827,8 +832,8 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 					err = fmt.Errorf("%v (username %q)", err, username)
 					break
 				}
-				if !u.Admin {
-					err = fmt.Errorf("SASL impersonation only allowed for admin users")
+				if !u.Admin || !u.Enabled {
+					err = fmt.Errorf("SASL impersonation only allowed for enabled admin users")
 					break
 				}
 				username, clientName, networkName = unmarshalUsername(credentials.plain.Identity)
@@ -899,6 +904,13 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 				Command: irc.ERR_SASLFAIL,
 				Params:  []string{dc.nick, authErrorReason(err)},
 			})
+			dc.registration.saslFailures++
+			if !dc.srv.dispatchConnectionAttempt(ctx, dc.conn.RemoteAddr()) {
+				return dc.rejectRegistration(ctx, "Connection refused")
+			}
+			if dc.registration.saslFailures >= 3 {
+				return dc.rejectRegistration(ctx, "Too many SASL authentication failures")
+			}
 			break
 		}
 
@@ -1935,6 +1947,11 @@ func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, net *network
 	}
 }
 
+func (dc *downstreamConn) rejectRegistration(ctx context.Context, reason string) error {
+	dc.SendMessage(ctx, &irc.Message{Command: "ERROR", Params: []string{reason}})
+	return io.EOF
+}
+
 func (dc *downstreamConn) runUntilRegistered() error {
 	ctx, cancel := context.WithTimeout(context.TODO(), downstreamRegisterTimeout)
 	defer cancel()
@@ -1963,7 +1980,7 @@ func (dc *downstreamConn) runUntilRegistered() error {
 		}
 
 		if err := dc.handleMessage(ctx, msg); err != nil {
-			return fmt.Errorf("failed to handle IRC command %q: %v", msg, err)
+			return fmt.Errorf("failed to handle IRC command %q: %w", msg, err)
 		}
 
 		if dc.registration.nick == "" || dc.registration.username == "" || dc.registration.negotiatingCaps {
@@ -2050,10 +2067,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			record.Nick = nick
 			err = dc.srv.db.StoreNetwork(ctx, dc.user.ID, &record)
 		} else {
-			err = dc.user.updateUser(ctx, func(record *database.User) error {
-				record.Nick = nick
-				return nil
-			})
+			err = dc.user.updateUser(ctx, database.UserUpdate{Nick: &nick})
 		}
 		if err != nil {
 			dc.logger.Error("failed to update nick", "err", err)
@@ -2118,10 +2132,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				_, err = dc.user.updateNetwork(ctx, &record, false)
 			}
 		} else {
-			err = dc.user.updateUser(ctx, func(record *database.User) error {
-				record.Realname = realname
-				return nil
-			})
+			err = dc.user.updateUser(ctx, database.UserUpdate{Realname: &realname})
 		}
 
 		if err != nil {

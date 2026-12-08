@@ -201,8 +201,10 @@ invalid field values and plugin failures `400` with the plugin's message.
   `HttpOnly`, `SameSite=Strict`, `Path=<BasePath>`, and `Secure` when
   `Options.SecureCookies` is enabled (required on TLS listeners). Session IDs
   are rotated on login and destroyed server-side on logout. Every authenticated
-  request re-fetches the user from `adminapi.Service` so disabled, demoted, or
-  deleted accounts lose access immediately.
+  request re-fetches the user from `adminapi.Service` and checks its account ID,
+  credential digest, and in-memory session generation. Password changes,
+  account disablement, and deletion revoke that account’s sessions. Permission
+  checks use the current admin flag.
 - **CSRF and cross-origin protection**:
   - Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) requires a
     valid CSRF token matched in constant time via hidden `csrf_token` form

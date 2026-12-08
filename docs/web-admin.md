@@ -21,7 +21,8 @@ listen https+admin://:8443
 listen http+admin+insecure://:8080
 ```
 
-Sign in with your Nubbe username and password.
+Sign in with your Nubbe username and password. Changing the password,
+disabling the account, or deleting it ends all of its web sessions.
 
 ## What's in it
 

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/klppl/nubbe/adminapi"
 )
 
 const tokenBytes = 32
@@ -14,6 +16,7 @@ const tokenBytes = 32
 type session struct {
 	ID        string
 	Username  string
+	Identity  adminapi.SessionIdentity
 	CSRFToken string
 	ExpiresAt time.Time
 }
@@ -46,7 +49,7 @@ func randomToken() (string, error) {
 
 // create issues a new session for username. If oldID is non-empty, that
 // session is invalidated first (session rotation).
-func (s *sessionStore) create(username, oldID string) (*session, error) {
+func (s *sessionStore) create(user *adminapi.User, oldID string) (*session, error) {
 	id, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -59,7 +62,8 @@ func (s *sessionStore) create(username, oldID string) (*session, error) {
 	now := s.now()
 	sess := &session{
 		ID:        id,
-		Username:  username,
+		Username:  user.Username,
+		Identity:  user.Session,
 		CSRFToken: csrf,
 		ExpiresAt: now.Add(s.ttl),
 	}

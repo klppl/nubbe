@@ -142,6 +142,10 @@ type Server struct {
 	users         map[string]*user
 	shutdown      bool
 
+	sessionMu         sync.Mutex
+	sessionGeneration uint64
+	sessionAccounts   map[int64]uint64
+
 	metrics struct {
 		downstreams int64Gauge
 		upstreams   int64Gauge

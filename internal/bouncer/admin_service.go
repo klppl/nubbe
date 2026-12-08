@@ -159,35 +159,35 @@ func (s *adminService) Authenticate(ctx context.Context, username, password stri
 		return nil, adminapi.ErrUnauthorized
 	}
 
-	record, err := s.srv.db.GetUser(ctx, username)
-	if err != nil {
-		bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(password))
-		s.logger().Debug("admin login failed", "username", username, "err", err)
-		return nil, adminapi.ErrUnauthorized
-	}
-
 	plainAuth := s.srv.Config().Auth.Plain
 	if plainAuth == nil {
 		return nil, adminapi.ErrUnauthorized
 	}
-	if err := plainAuth.AuthPlain(ctx, s.srv.db, username, password); err != nil {
-		s.logger().Info("admin login failed", "username", username, "err", err)
+	record, identity, err := s.readSessionIdentity(ctx, username, true)
+	if err != nil || !record.Enabled {
+		bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(password))
 		return nil, adminapi.ErrUnauthorized
 	}
 
-	// Re-read the record: AuthPlain may have upgraded the password hash, and
-	// the user may have been updated concurrently.
-	record, err = s.srv.db.GetUser(ctx, username)
-	if err != nil {
-		return nil, adminapi.ErrUnauthorized
+	// A password hash upgrade can change the digest during authentication.
+	// Retry once against the new digest and reject changes to the account itself.
+	for range 2 {
+		if err := plainAuth.AuthPlain(ctx, s.srv.db, username, password); err != nil {
+			s.logger().Info("admin login failed", "username", username, "err", err)
+			return nil, adminapi.ErrUnauthorized
+		}
+		current, currentIdentity, err := s.readSessionIdentity(ctx, username, false)
+		if err != nil || identity.AccountID != currentIdentity.AccountID || identity.Generation != currentIdentity.Generation {
+			break
+		}
+		if identity == currentIdentity {
+			u := userFromRecord(current)
+			u.Session = currentIdentity
+			return &u, nil
+		}
+		identity = currentIdentity
 	}
-	if !record.Enabled {
-		s.logger().Info("admin login failed", "username", username, "err", "user is disabled")
-		return nil, adminapi.ErrUnauthorized
-	}
-
-	u := userFromRecord(record)
-	return &u, nil
+	return nil, adminapi.ErrUnauthorized
 }
 
 func (s *adminService) ServerStatus(ctx context.Context) (*adminapi.ServerStatus, error) {
@@ -259,11 +259,15 @@ func (s *adminService) ListUsers(ctx context.Context) ([]adminapi.UserStatus, er
 }
 
 func (s *adminService) GetUser(ctx context.Context, username string) (*adminapi.UserStatus, error) {
-	record, err := s.getUserRecord(ctx, username)
+	record, identity, err := s.readSessionIdentity(ctx, username, false)
 	if err != nil {
 		return nil, err
 	}
-	return s.userStatus(ctx, record)
+	status, err := s.userStatus(ctx, record)
+	if err == nil {
+		status.Session = identity
+	}
+	return status, err
 }
 
 // userStatus returns the live status of a user if it is running, or its
@@ -376,31 +380,21 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		}
 	}
 
-	apply := func(record *database.User) error {
-		if hashed != nil {
-			record.Password = *hashed
-		}
-		if p.Admin != nil {
-			record.Admin = *p.Admin
-		}
-		if p.Enabled != nil {
-			record.Enabled = *p.Enabled
-		}
-		if p.Nick != nil {
-			record.Nick = strings.TrimSpace(*p.Nick)
-		}
-		if p.Realname != nil {
-			record.Realname = strings.TrimSpace(*p.Realname)
-		}
-		if p.MaxNetworks != nil {
-			record.MaxNetworks = *p.MaxNetworks
-		}
-		return nil
+	update := database.UserUpdate{
+		Password: hashed, Admin: p.Admin, Enabled: p.Enabled, MaxNetworks: p.MaxNetworks,
+	}
+	if p.Nick != nil {
+		nick := strings.TrimSpace(*p.Nick)
+		update.Nick = &nick
+	}
+	if p.Realname != nil {
+		realname := strings.TrimSpace(*p.Realname)
+		update.Realname = &realname
 	}
 
 	if u := s.lookupUser(username); u != nil {
 		_, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
-			err := u.updateUser(ctx, apply)
+			err := u.updateUser(ctx, update)
 			// Force clients to re-authenticate with the new password. The
 			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
@@ -421,10 +415,7 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 	if err != nil {
 		return err
 	}
-	if err := apply(record); err != nil {
-		return err
-	}
-	return s.srv.db.StoreUser(ctx, record)
+	return s.srv.persistUserUpdate(ctx, record.ID, update)
 }
 
 func (s *adminService) DeleteUser(ctx context.Context, username string) error {
@@ -449,7 +440,7 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.srv.db.DeleteUser(ctx, record.ID); err != nil {
+	if err := s.srv.deleteUserRecord(ctx, record.ID); err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
 	s.srv.forgetDebugTargets(username)
@@ -476,7 +467,7 @@ func (s *adminService) deleteSelf(ctx context.Context) error {
 			logger.Error("failed to stop user", "user", u.Username, "err", err)
 			return
 		}
-		if err := s.srv.db.DeleteUser(ctx, record.ID); err != nil {
+		if err := s.srv.deleteUserRecord(ctx, record.ID); err != nil {
 			logger.Error("failed to delete user", "user", u.Username, "err", err)
 			return
 		}

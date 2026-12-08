@@ -306,6 +306,25 @@ func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
 	return err
 }
 
+func (db *PostgresDB) UpdateUser(ctx context.Context, id int64, update UserUpdate) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+	return updateUser(ctx, db.db, id, update)
+}
+
+func (db *PostgresDB) UpdateUserInteraction(ctx context.Context, id int64, at time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+	_, err := db.db.ExecContext(ctx, `UPDATE "User" SET downstream_interacted_at = $1 WHERE id = $2`, toNullTime(at), id)
+	return err
+}
+
+func (db *PostgresDB) CompareAndSwapUserPassword(ctx context.Context, id int64, oldHash, newHash string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
+	defer cancel()
+	return compareAndSwapUserPassword(ctx, db.db, id, oldHash, newHash)
+}
+
 func (db *PostgresDB) DeleteUser(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()

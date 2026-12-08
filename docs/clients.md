@@ -15,6 +15,9 @@ the username decides which network the connection is for.
 | `alex/irc.libera.chat` | Only that server; Nubbe adds it as a network if it's new |
 | `alex/libera@laptop` | Same, with a client name, so each device keeps its own read position |
 
+Nubbe closes the connection after three failed SASL logins. SASL PLAIN
+impersonation requires an enabled administrator account.
+
 ## Recommended clients
 
 These understand Nubbe's extensions: one connection for all networks, history
