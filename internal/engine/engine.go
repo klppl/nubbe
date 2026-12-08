@@ -222,7 +222,11 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		conn.SetReadDeadline(time.Time{})
 		s, st, err := e.connect(ctx, req, conn)
 		if err != nil {
-			replyError(conn, engineproto.CodeDialFailed, err)
+			code := engineproto.CodeDialFailed
+			if errors.Is(err, errShuttingDown) {
+				code = engineproto.CodeInternal
+			}
+			replyError(conn, code, err)
 			return
 		}
 		s.readClient(st, r)
@@ -303,13 +307,23 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 	}
 	e.sessions[s.id] = s
 	e.mu.Unlock()
+	if testHookSessionAdded != nil {
+		testHookSessionAdded(s)
+	}
 	st := s.attach(conn)
 	go s.readServer()
 	if st == nil {
-		return nil, nil, errors.New("engine is shutting down")
+		// Shutdown quit the session between dialing and attaching.
+		return nil, nil, errShuttingDown
 	}
 	return s, st, nil
 }
+
+var errShuttingDown = errors.New("engine is shutting down")
+
+// testHookSessionAdded runs after connect registers a new session and before
+// it attaches the client.
+var testHookSessionAdded func(*session)
 
 func dial(ctx context.Context, opts *engineproto.DialOptions) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
