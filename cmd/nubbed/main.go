@@ -508,9 +508,14 @@ func listenAndServeHTTP(h http.Handler, label, network, addr string, tlsConfig *
 		ln = tls.NewListener(ln, httpsTLSConfig)
 	}
 
-	h = h2c.NewHandler(h, new(http2.Server))
+	const idleTimeout = 2 * time.Minute
+	h = h2c.NewHandler(h, &http2.Server{IdleTimeout: idleTimeout})
 
-	httpSrv := &http.Server{Handler: h}
+	httpSrv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       idleTimeout,
+	}
 
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {

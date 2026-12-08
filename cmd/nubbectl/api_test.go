@@ -201,7 +201,7 @@ func TestAPICommandsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &createdNet); err != nil {
 		t.Fatalf("unmarshal network create: %v\n%s", err, out)
 	}
-	if createdNet.ID == 0 || createdNet.Name != "libera" || len(createdNet.ConnectCommands) != 2 {
+	if createdNet.ID == 0 || createdNet.Name != "libera" || !createdNet.HasConnectCommands || !createdNet.HasPass {
 		t.Fatalf("unexpected created network: %+v", createdNet)
 	}
 
@@ -214,16 +214,16 @@ func TestAPICommandsEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected networks text:\n%s", out)
 	}
 
-	// network show (text must mask pass)
+	// network show reports credential presence without values.
 	out, _, err = runCLI(t, sock, "", "network", "show", "alice", "1")
 	if err != nil {
 		t.Fatalf("network show text: %v", err)
 	}
-	if strings.Contains(out, "supersecret") {
+	if strings.Contains(out, "supersecret") || strings.Contains(out, "JOIN #go") {
 		t.Fatalf("network show text leaked server password:\n%s", out)
 	}
-	if !strings.Contains(out, "(set)") {
-		t.Fatalf("expected Pass: (set) in network show text:\n%s", out)
+	if !strings.Contains(out, "Pass:") || !strings.Contains(out, "ConnectCommands:") || strings.Count(out, "(set)") != 2 {
+		t.Fatalf("expected both credential presence indicators in network show text:\n%s", out)
 	}
 
 	// network update clearing connect commands & disabling
@@ -238,7 +238,7 @@ func TestAPICommandsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &gotNet); err != nil {
 		t.Fatalf("unmarshal network show: %v", err)
 	}
-	if gotNet.Enabled || len(gotNet.ConnectCommands) != 0 {
+	if gotNet.Enabled || gotNet.HasConnectCommands {
 		t.Fatalf("network update not applied: %+v", gotNet)
 	}
 

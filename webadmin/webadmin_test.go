@@ -553,25 +553,25 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		t.Fatalf("ListNetworks(bob): len=%d err=%v", len(nets), err)
 	}
 	n := nets[0]
-	if n.Name != "EFnet" || len(n.ConnectCommands) != 2 || !n.TLSInsecureSkipVerify || !n.AutoAway || n.Pass != "supersecret" {
+	if n.Name != "EFnet" || !n.HasConnectCommands || !n.TLSInsecureSkipVerify || !n.AutoAway || !n.HasPass {
 		t.Fatalf("unexpected created network: %+v", n)
 	}
 
-	// Edit network page must include TLS warning and NOT echo the saved server password.
+	// Edit network page must show the TLS warning and hide saved credentials.
 	netEditGet := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/users/bob/networks/%d/edit", n.ID), nil)
 	netEditGet.AddCookie(sess)
 	netEditRec := env.do(netEditGet)
 	if netEditRec.Code != http.StatusOK {
 		t.Fatalf("GET network edit = %d, want 200", netEditRec.Code)
 	}
-	if strings.Contains(netEditRec.Body.String(), "supersecret") {
-		t.Errorf("network edit page leaked server password into HTML")
+	if strings.Contains(netEditRec.Body.String(), "supersecret") || strings.Contains(netEditRec.Body.String(), "JOIN #one") {
+		t.Errorf("network edit page leaked a saved credential into HTML")
 	}
 	if !strings.Contains(netEditRec.Body.String(), "Anyone in between could read and change your traffic") {
 		t.Errorf("network edit page missing visible TLS insecure warning")
 	}
 
-	// Update network: clear password, disable TLS skip verify.
+	// Replace commands, clear the server password, and disable TLS skip verify.
 	updateNetForm := url.Values{
 		"csrf_token":       {csrf},
 		"name":             {"EFnet-2"},
@@ -590,8 +590,37 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetNetwork: %v", err)
 	}
-	if updated.Name != "EFnet-2" || updated.Pass != "" || updated.TLSInsecureSkipVerify || len(updated.ConnectCommands) != 1 {
+	if updated.Name != "EFnet-2" || updated.HasPass || updated.TLSInsecureSkipVerify || !updated.HasConnectCommands {
 		t.Fatalf("unexpected updated network: %+v", updated)
+	}
+
+	postEdit := func(form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		form.Set("csrf_token", csrf)
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/users/bob/networks/%d/edit", n.ID), strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sess)
+		return env.do(req)
+	}
+	bad := postEdit(url.Values{"host": {"example.org"}, "port": {"invalid"}, "connect_commands": {"PRIVMSG NickServ :submitted-secret"}})
+	if bad.Code != http.StatusBadRequest || strings.Contains(bad.Body.String(), "submitted-secret") {
+		t.Fatal("invalid network edit must not echo submitted connect commands")
+	}
+	edit := url.Values{"name": {"EFnet-2"}, "addr": {"ircs://irc.efnet.org:6697"}, "enabled": {"on"}}
+	if rec := postEdit(edit); rec.Code != http.StatusSeeOther {
+		t.Fatalf("blank commands update: status = %d", rec.Code)
+	}
+	updated, err = env.svc.GetNetwork(context.Background(), "bob", n.ID)
+	if err != nil || !updated.HasConnectCommands {
+		t.Fatal("blank commands update must preserve the saved commands")
+	}
+	edit.Set("clear_connect_commands", "on")
+	if rec := postEdit(edit); rec.Code != http.StatusSeeOther {
+		t.Fatalf("clear commands update: status = %d", rec.Code)
+	}
+	updated, err = env.svc.GetNetwork(context.Background(), "bob", n.ID)
+	if err != nil || updated.HasConnectCommands {
+		t.Fatal("clear commands update must remove the saved commands")
 	}
 
 	// Delete network.

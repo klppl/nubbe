@@ -227,6 +227,10 @@ invalid field values and plugin failures `400` with the plugin's message.
   `<script>` tags or inline styles (`htmx.config.includeIndicatorStyles=false`).
   Saved network passwords are never echoed back into edit forms.
 
+The admin service serializes demotions and disables with the last enabled
+administrator check. A deletion reserves the account before stopping its user
+goroutine, so simultaneous removals cannot count that administrator.
+
 ## Configuration
 
 `nubbed` exposes the web admin through `listen` directives (see

@@ -147,7 +147,9 @@ type Server struct {
 	// are loaded again on their next login.
 	crashedUsers map[string]struct{}
 
+	// sessionMu serializes session revocation and enabled-admin removal.
 	sessionMu         sync.Mutex
+	deletingUsers     map[int64]struct{}
 	sessionGeneration uint64
 	sessionAccounts   map[int64]uint64
 

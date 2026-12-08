@@ -60,6 +60,12 @@ and `irc-ws.example.org` to `http://nubbe:8081` (WebSocket works over the
 same route). Protect the admin hostname with
 Cloudflare Access.
 
+## Public HTTP listener
+
+The shared HTTP listener allows 10 seconds for request headers and closes idle
+HTTP keep-alive connections after two minutes. These limits leave upgraded
+WebSocket connections and upload body handling to their respective handlers.
+
 ## Guides
 
 - [Restart without disconnecting](engine): run `nubbe-engine` so `nubbe` restarts and upgrades don't drop IRC connections

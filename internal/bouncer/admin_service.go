@@ -374,12 +374,6 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		hashed = &tmp.Password
 	}
 
-	if (p.Admin != nil && !*p.Admin) || (p.Enabled != nil && !*p.Enabled) {
-		if err := s.checkNotLastAdmin(ctx, username); err != nil {
-			return err
-		}
-	}
-
 	update := database.UserUpdate{
 		Password: hashed, Admin: p.Admin, Enabled: p.Enabled, MaxNetworks: p.MaxNetworks,
 	}
@@ -419,12 +413,25 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 }
 
 func (s *adminService) DeleteUser(ctx context.Context, username string) error {
-	if err := s.checkNotLastAdmin(ctx, username); err != nil {
+	record, err := s.getUserRecord(ctx, username)
+	if err != nil {
 		return err
 	}
+	release, err := s.srv.reserveUserDeletion(ctx, record.ID)
+	if err != nil {
+		return err
+	}
+	async := false
+	defer func() {
+		if !async {
+			release()
+		}
+	}()
 	if u := s.lookupUser(username); u != nil {
 		if u == s.self {
-			return s.deleteSelf(ctx)
+			async = true
+			s.deleteSelf(record.ID, release)
+			return nil
 		}
 		if slices.Contains(s.busy, u) {
 			return errUserBusy
@@ -436,10 +443,6 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 		}
 	}
 
-	record, err := s.getUserRecord(ctx, username)
-	if err != nil {
-		return err
-	}
 	if err := s.srv.deleteUserRecord(ctx, record.ID); err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
@@ -452,14 +455,11 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 // deleteSelf deletes the user the caller is running on. The user goroutine
 // can only stop once the caller returns, so the deletion completes
 // asynchronously.
-func (s *adminService) deleteSelf(ctx context.Context) error {
+func (s *adminService) deleteSelf(id int64, release func()) {
 	u := s.self
-	record, err := s.getUserRecord(ctx, u.Username)
-	if err != nil {
-		return err
-	}
 	logger := s.logger()
 	go func() {
+		defer release()
 		// Not bound to ctx: it is cancelled once the user's downstream
 		// connections are closed.
 		ctx := context.Background()
@@ -467,7 +467,7 @@ func (s *adminService) deleteSelf(ctx context.Context) error {
 			logger.Error("failed to stop user", "user", u.Username, "err", err)
 			return
 		}
-		if err := s.srv.deleteUserRecord(ctx, record.ID); err != nil {
+		if err := s.srv.deleteUserRecord(ctx, id); err != nil {
 			logger.Error("failed to delete user", "user", u.Username, "err", err)
 			return
 		}
@@ -475,7 +475,6 @@ func (s *adminService) deleteSelf(ctx context.Context) error {
 		s.srv.pluginData.invalidate(u.Username)
 		logger.Info("user deleted itself", "user", u.Username)
 	}()
-	return nil
 }
 
 func (s *adminService) ListNetworks(ctx context.Context, username string) ([]adminapi.NetworkStatus, error) {
@@ -744,8 +743,8 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 		Nick:                  record.Nick,
 		Username:              record.Username,
 		Realname:              record.Realname,
-		Pass:                  record.Pass,
-		ConnectCommands:       slices.Clone(record.ConnectCommands),
+		HasPass:               record.Pass != "",
+		HasConnectCommands:    len(record.ConnectCommands) > 0,
 		CertFP:                record.CertFP,
 		TLSInsecureSkipVerify: record.TLSInsecureSkipVerify,
 		AutoAway:              record.AutoAway,
@@ -798,9 +797,9 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 		if len(cmds) > maxConnectCommands {
 			return adminapi.InvalidError(fmt.Sprintf("too many connect commands (maximum %d)", maxConnectCommands))
 		}
-		for _, cmd := range cmds {
+		for i, cmd := range cmds {
 			if _, err := xirc.ParseMessage(cmd); err != nil {
-				return adminapi.InvalidError(fmt.Sprintf("connect command must be a valid raw IRC command string: %q: %v", cmd, err))
+				return adminapi.InvalidError(fmt.Sprintf("connect command %d must be a valid raw IRC command string", i+1))
 			}
 		}
 		record.ConnectCommands = cmds
@@ -903,28 +902,4 @@ func nubbeVersion() string {
 		}
 	}
 	return "dev"
-}
-
-// checkNotLastAdmin refuses to demote, disable or delete username if it is
-// the only enabled administrator, so the admin UI can't lock everyone out.
-func (s *adminService) checkNotLastAdmin(ctx context.Context, username string) error {
-	users, err := s.srv.db.ListUsers(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to list users: %w", err)
-	}
-	targetIsAdmin := false
-	admins := 0
-	for _, u := range users {
-		if !u.Admin || !u.Enabled {
-			continue
-		}
-		admins++
-		if u.Username == username {
-			targetIsAdmin = true
-		}
-	}
-	if targetIsAdmin && admins <= 1 {
-		return adminapi.InvalidError("cannot demote, disable or delete the last enabled administrator")
-	}
-	return nil
 }

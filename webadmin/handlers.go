@@ -453,7 +453,7 @@ type networkFormData struct {
 	Username              string
 	Realname              string
 	HasPass               bool
-	ConnectCommands       string
+	HasConnectCommands    bool
 	CertFP                string
 	TLSInsecureSkipVerify bool
 	AutoAway              bool
@@ -504,7 +504,6 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		Nick:                  strings.TrimSpace(f.Get("nick")),
 		Username:              strings.TrimSpace(f.Get("username")),
 		Realname:              strings.TrimSpace(f.Get("realname")),
-		ConnectCommands:       f.Get("connect_commands"),
 		CertFP:                strings.TrimSpace(f.Get("certfp")),
 		TLSInsecureSkipVerify: f.Get("tls_insecure_skip_verify") == "on",
 		AutoAway:              f.Get("auto_away") == "on",
@@ -513,7 +512,8 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 	if d.Conn != connPlain && d.Conn != connUnix {
 		d.Conn = connTLS
 	}
-	d.ShowAdvanced = d.ConnectCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify
+	rawCommands := f.Get("connect_commands")
+	d.ShowAdvanced = rawCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify
 
 	// A preset fills in whatever the user left empty, so the form also
 	// works without JavaScript.
@@ -536,18 +536,22 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		}
 	}
 
-	cmds := parseConnectCommands(d.ConnectCommands)
+	cmds := parseConnectCommands(rawCommands)
 	params := adminapi.NetworkParams{
 		Name:                  &d.Name,
 		Addr:                  &addr,
 		Nick:                  &d.Nick,
 		Username:              &d.Username,
 		Realname:              &d.Realname,
-		ConnectCommands:       &cmds,
 		CertFP:                &d.CertFP,
 		TLSInsecureSkipVerify: &d.TLSInsecureSkipVerify,
 		AutoAway:              &d.AutoAway,
 		Enabled:               &d.Enabled,
+	}
+	if f.Get("clear_connect_commands") == "on" {
+		params.ConnectCommands = new([]string)
+	} else if len(cmds) > 0 {
+		params.ConnectCommands = &cmds
 	}
 	return d, params, nil
 }
@@ -670,15 +674,15 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		Nick:                  ns.Nick,
 		Username:              ns.Username,
 		Realname:              ns.Realname,
-		HasPass:               ns.Pass != "",
-		ConnectCommands:       strings.Join(ns.ConnectCommands, "\n"),
+		HasPass:               ns.HasPass,
+		HasConnectCommands:    ns.HasConnectCommands,
 		CertFP:                ns.CertFP,
 		TLSInsecureSkipVerify: ns.TLSInsecureSkipVerify,
 		AutoAway:              ns.AutoAway,
 		Enabled:               ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
-	d.ShowAdvanced = d.ConnectCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify
+	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify
 	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusOK, "network_form", d)
 }
@@ -719,7 +723,9 @@ func (s *server) handleNetworkEditPost(w http.ResponseWriter, r *http.Request) {
 		d.NetworkID = id
 		d.Error = msg
 		if ns, err := s.svc.GetNetwork(r.Context(), target, id); err == nil {
-			d.HasPass = ns.Pass != ""
+			d.HasPass = ns.HasPass
+			d.HasConnectCommands = ns.HasConnectCommands
+			d.ShowAdvanced = d.ShowAdvanced || d.HasConnectCommands
 		}
 		s.fillNetworkFormHints(r, &d)
 		s.renderPage(w, http.StatusBadRequest, "network_form", d)

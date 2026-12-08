@@ -42,3 +42,9 @@ Reader goroutines parse with `xirc.Reader` and `xirc.ParseMessage`, never with
 `irc.NewConn` or `irc.ParseMessage` directly: irc.v4 panics on a line made only
 of tags, and its reader has no line length limit. Client lines are capped at
 `xirc.MaxClientLineLength`, server lines at `xirc.MaxServerLineLength`.
+
+## SQLite message history
+
+SQLite message IDs are monotonic across retention purges. On upgrade, the
+message table keeps its existing row IDs, and the allocator starts above both
+the retained rows and any higher persisted database replay cursors.

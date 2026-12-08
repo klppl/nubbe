@@ -244,4 +244,43 @@ CREATE TABLE server_setting (
 	value TEXT NOT NULL
 );
 	`,
+	sqliteMessageIDMigration,
 }
+
+const sqliteMessageIDMigration = `
+DROP TABLE MessageFTS;
+CREATE TABLE MessageNew (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	target INTEGER NOT NULL,
+	raw TEXT NOT NULL,
+	time TEXT NOT NULL,
+	sender TEXT NOT NULL,
+	text TEXT,
+	FOREIGN KEY(target) REFERENCES MessageTarget(id)
+);
+
+INSERT INTO MessageNew(id, target, raw, time, sender, text)
+SELECT id, target, raw, time, sender, text FROM Message;
+DROP TABLE Message;
+ALTER TABLE MessageNew RENAME TO Message;
+CREATE INDEX MessageIndex ON Message(target, time);
+CREATE INDEX Message_target_index ON Message(target);
+
+CREATE VIRTUAL TABLE MessageFTS USING fts5 (
+	text,
+	content=Message,
+	content_rowid=id
+);
+CREATE TRIGGER MessageFTSInsert AFTER INSERT ON Message BEGIN
+	INSERT INTO MessageFTS(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER MessageFTSDelete AFTER DELETE ON Message BEGIN
+	INSERT INTO MessageFTS(MessageFTS, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER MessageFTSUpdate AFTER UPDATE ON Message BEGIN
+	INSERT INTO MessageFTS(MessageFTS, rowid, text) VALUES ('delete', old.id, old.text);
+	INSERT INTO MessageFTS(rowid, text) VALUES (new.id, new.text);
+END;
+
+INSERT INTO MessageFTS(MessageFTS) VALUES ('rebuild');
+`

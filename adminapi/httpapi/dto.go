@@ -11,7 +11,6 @@ package httpapi
 
 import (
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -63,18 +62,18 @@ type UserStatus struct {
 
 // Network is the JSON representation of adminapi.Network.
 type Network struct {
-	ID                    int64    `json:"id"`
-	Name                  string   `json:"name"`
-	Addr                  string   `json:"addr"`
-	Nick                  string   `json:"nick"`
-	Username              string   `json:"username"`
-	Realname              string   `json:"realname"`
-	Pass                  string   `json:"pass"`
-	ConnectCommands       []string `json:"connect_commands"`
-	CertFP                string   `json:"certfp"`
-	TLSInsecureSkipVerify bool     `json:"tls_insecure_skip_verify"`
-	AutoAway              bool     `json:"auto_away"`
-	Enabled               bool     `json:"enabled"`
+	ID                    int64  `json:"id"`
+	Name                  string `json:"name"`
+	Addr                  string `json:"addr"`
+	Nick                  string `json:"nick"`
+	Username              string `json:"username"`
+	Realname              string `json:"realname"`
+	HasPass               bool   `json:"has_pass"`
+	HasConnectCommands    bool   `json:"has_connect_commands"`
+	CertFP                string `json:"certfp"`
+	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify"`
+	AutoAway              bool   `json:"auto_away"`
+	Enabled               bool   `json:"enabled"`
 }
 
 // NetworkStatus is the JSON representation of adminapi.NetworkStatus.
@@ -217,8 +216,8 @@ func FromNetwork(n adminapi.Network) Network {
 		Nick:                  n.Nick,
 		Username:              n.Username,
 		Realname:              n.Realname,
-		Pass:                  n.Pass,
-		ConnectCommands:       slices.Clone(n.ConnectCommands),
+		HasPass:               n.HasPass,
+		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
 		AutoAway:              n.AutoAway,
@@ -234,8 +233,8 @@ func (n Network) toAPI() adminapi.Network {
 		Nick:                  n.Nick,
 		Username:              n.Username,
 		Realname:              n.Realname,
-		Pass:                  n.Pass,
-		ConnectCommands:       slices.Clone(n.ConnectCommands),
+		HasPass:               n.HasPass,
+		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
 		AutoAway:              n.AutoAway,

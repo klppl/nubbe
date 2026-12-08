@@ -46,6 +46,11 @@ don't end up in your shell history. Run `nubbectl api help` for every command.
 
 In Docker, prefix commands with `docker exec -it nubbe`.
 
+Network output shows whether an upstream password or connect commands are set.
+On update, omit `-pass` and `-connect-command` to keep their saved values.
+Repeat `-connect-command` for each command in the replacement list. Pass an
+empty string to either flag to clear the corresponding value.
+
 ## JSON API
 
 The same operations are a REST API on the `unix+adminapi` socket, for your own
@@ -54,3 +59,9 @@ tools:
 ```sh
 curl --unix-socket /run/nubbe/adminapi http://nubbe/v1/status
 ```
+
+Network responses use the boolean fields `has_pass` and
+`has_connect_commands` in place of the previous fields `pass` and
+`connect_commands`. Network creation and update still accept
+`pass` and `connect_commands`. Send an empty string or empty array,
+respectively, to clear them.

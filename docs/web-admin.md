@@ -43,7 +43,11 @@ value comes from and can be reset.
 
 ## Security
 
-- Passwords and secrets are never shown back, only "set" or "not set".
+- The network form shows whether an upstream password or connect commands are
+  set. Leave the fields blank to keep saved values. To change connect commands,
+  enter the full replacement list, one raw IRC command per line, or select
+  **Clear saved connect commands** to remove them. Raw commands can contain
+  credentials.
 - CSRF tokens, strict cookies, a strict Content Security Policy and login rate
   limiting are always on.
 - `+insecure` listeners still mark cookies `Secure`, so browsers must reach them
