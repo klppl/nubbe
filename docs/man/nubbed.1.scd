@@ -174,6 +174,8 @@ The following directives are supported:
 	header. If the proxy is trusted via *accept-proxy-ip* or
 	*accept-proxy-unix*, the client address is taken from the last
 	_X-Forwarded-For_ entry (used for login rate limiting).
+	Changing the password, disabling the account, or deleting it revokes
+	all of its web sessions.
 
 *hostname* <name>
 	Server hostname (default: system hostname).
