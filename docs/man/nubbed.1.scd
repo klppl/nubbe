@@ -28,6 +28,14 @@ For per-client history to work on clients which don't support the IRCv3
 _chathistory_ extension, clients need to indicate their name. This can be done
 by adding a "@<client>" suffix to the username.
 
+Clients that enable the _znc.in/playback_ capability get no backlog on
+connection and request it from the *\*playback* service instead, as with ZNC's
+playback module: "PLAY <buffers> [from] [to]" replays the messages and notices
+between two Unix timestamps (decimals allowed, 0 for no limit) for the
+comma-separated buffer names, which may use the _\*_ and _?_ wildcards; "LIST"
+lists buffers with the time of their latest message; "CLEAR" is accepted and
+ignored, since history is shared by all clients.
+
 When joining a channel, the channel will be saved and automatically joined on
 the next connection. When registering or authenticating with NickServ, the
 credentials will be saved and automatically used on the next connection if the

@@ -33,6 +33,22 @@ on scroll-back, and network management inside the client.
 Any other IRC client works too (WeeChat, irssi, HexChat, mIRC, Textual…).
 Set up one server entry per network with `alex/<network>` as the username.
 
+## ZNC playback
+
+Clients made for ZNC's playback module (Textual, WeeChat's `zncplayback.py`,
+AdiIRC) work unchanged. With the `znc.in/playback` capability a client gets no
+automatic backlog on connect and asks for it instead:
+
+| `/msg *playback …` | Does |
+|---|---|
+| `PLAY <buffers> [from] [to]` | Replay messages between two Unix timestamps (seconds, decimals allowed; `0` or none means no limit). `<buffers>` is a comma-separated list of names with `*` and `?` wildcards, e.g. `*` or `#*`. |
+| `LIST` | Buffers and the time of their latest message |
+| `CLEAR <buffers>` | Accepted and ignored: history is shared by all clients and kept |
+
+Playback needs a `db` or `fs` message store and a connection for one network
+(`alex/libera`). It replays messages and notices, up to 4000 per buffer, and
+skips detached channels.
+
 ## Server address: TLS or plain
 
 Clients assume TLS on port 6697 when you type just a host. If Nubbe listens

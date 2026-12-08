@@ -61,6 +61,15 @@ a msgid includes the referenced message. An unknown msgid is
   those resolve.
 - `memory`: no chat history.
 
+## ZNC playback
+
+`internal/bouncer/playback.go`. `znc.in/playback` is advertised with
+`draft/chathistory` (db and fs stores). With it, `welcome` skips the
+delivery-receipt backlog; PRIVMSG to `*playback` never reaches the IRC
+server. `PLAY` lists targets whose latest message is after `from`
+(`ListTargets`), filters them by mask, and sends each one's latest
+`backlogLimit` messages in `(from, to)` in a `chathistory` batch.
+
 ## SQLite message history
 
 SQLite message IDs are monotonic across retention purges. On upgrade, the

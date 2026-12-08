@@ -16,6 +16,7 @@ nothing is lost or replayed twice across devices.
 | `/msg *x …` for each module | `plugin x …`, or just `x` |
 | webadmin | [Web admin](web-admin) |
 | Playback buffers, `clientbuffer` | Chat history and client names (`alex/libera@phone`) |
+| `playback` module (`znc.in/playback`) | Built in: `/msg *playback PLAY * <timestamp>` ([details](clients#znc-playback)) |
 | `/znc jump` | *Reconnect* button, or `nubbectl api network reconnect` |
 | `detach` module | `channel update #chan -detached true` |
 | `log` module | `message-store fs <dir>` (ZNC's log format) |

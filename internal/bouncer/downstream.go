@@ -442,6 +442,7 @@ func newDownstreamConn(srv *Server, ic ircConn, id uint64) *downstreamConn {
 	case msgstore.DriverFS, msgstore.DriverDB:
 		dc.caps.Available["draft/chathistory"] = ""
 		dc.caps.Available["soju.im/search"] = ""
+		dc.caps.Available["znc.in/playback"] = ""
 	}
 	if srvConfig.ClientCertAuth {
 		dc.caps.Available["soju.im/client-cert"] = ""
@@ -1857,7 +1858,8 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 		})
 	}
 
-	if net := dc.network; net != nil && !dc.caps.IsEnabled("draft/chathistory") && dc.user.msgStore != nil {
+	// znc.in/playback clients ask for their backlog with *playback PLAY.
+	if net := dc.network; net != nil && !dc.caps.IsEnabled("draft/chathistory") && !dc.caps.IsEnabled("znc.in/playback") && dc.user.msgStore != nil {
 		// Only send history if we're the first connected client with that name
 		// for the network
 		firstClient := true
@@ -2713,6 +2715,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 					Command: msg.Command,
 					Params:  params,
 				})
+				continue
+			}
+
+			if dc.casemap(name) == playbackNickCM {
+				if msg.Command == "PRIVMSG" {
+					dc.handlePlaybackPRIVMSG(ctx, text)
+				}
 				continue
 			}
 
