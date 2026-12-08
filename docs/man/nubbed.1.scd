@@ -894,6 +894,14 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*user sessions* [username]
+	List active IRC clients and browser sessions, with the session ID, client
+	name, IP and start time.
+
+*user revoke-session* <session-id|all> [username]
+	Revoke the specified session, or all sessions for the account.
+	Only administrators can target other accounts.
+
 *user status* [username]
 	Show a list of users on this server. Only admins can query this information.
 
@@ -941,6 +949,9 @@ character.
 
 	If _username_ is omitted, the current user is updated. Only admins can
 	update other users.
+
+	A password change invalidates browser sessions and disconnects other IRC
+	clients. Pass *-revoke-all-sessions* to also disconnect the issuing client.
 
 	Not all flags are valid in all contexts:
 

@@ -171,6 +171,7 @@ func loadTemplates(prefix string) (*templateSet, error) {
 		"login":        {"templates/layout.html", "templates/login.html"},
 		"dashboard":    {"templates/layout.html", "templates/dashboard.html", "templates/status_fragment.html"},
 		"users":        {"templates/layout.html", "templates/users.html"},
+		"sessions":     {"templates/layout.html", "templates/sessions.html"},
 		"user_form":    {"templates/layout.html", "templates/user_form.html"},
 		"networks":     {"templates/layout.html", "templates/networks.html"},
 		"network_form": {"templates/layout.html", "templates/network_form.html"},

@@ -351,6 +351,9 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 }
 
 func (s *adminService) UpdateUser(ctx context.Context, username string, p adminapi.UserParams) error {
+	if err := adminapi.CheckRevokeOnPasswordChange(p); err != nil {
+		return err
+	}
 	if p.MaxNetworks != nil && *p.MaxNetworks < -1 {
 		return adminapi.InvalidError("max networks must be -1 or greater")
 	}
@@ -393,7 +396,7 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
 				for _, dc := range u.downstreamConns {
-					if dc != s.selfDC {
+					if dc != s.selfDC || p.RevokeAllSessions {
 						dc.Close()
 					}
 				}

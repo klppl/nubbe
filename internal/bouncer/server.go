@@ -151,6 +151,7 @@ type Server struct {
 	sessionMu         sync.Mutex
 	deletingUsers     map[int64]struct{}
 	sessionGeneration uint64
+	browserSessions   adminapi.BrowserSessionRegistry
 	sessionAccounts   map[int64]uint64
 
 	metrics struct {

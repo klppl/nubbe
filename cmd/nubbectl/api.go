@@ -348,9 +348,11 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete> ...")
+		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session> ...")
 	}
 	switch rest[0] {
+	case "sessions", "revoke-session":
+		return runAPIUserSessions(ctx, opts, rest[0], rest[1:])
 	case "show":
 		return runAPIUserShow(ctx, opts, rest[1:])
 	case "create":
@@ -360,7 +362,7 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	case "delete":
 		return runAPIUserDelete(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown user subcommand %q (expected show, create, update or delete)", rest[0])
+		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions or revoke-session)", rest[0])
 	}
 }
 
@@ -446,19 +448,21 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 
 func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) error {
 	var (
-		passwordStdin  bool
-		passwordPrompt bool
-		noPassword     bool
-		admin          optionalBool
-		enabled        optionalBool
-		nick           optionalString
-		realname       optionalString
-		maxNetworks    optionalInt
+		passwordStdin     bool
+		passwordPrompt    bool
+		noPassword        bool
+		revokeAllSessions bool
+		admin             optionalBool
+		enabled           optionalBool
+		nick              optionalString
+		realname          optionalString
+		maxNetworks       optionalInt
 	)
 	fs := newSubFlagSet("nubbectl api user update", opts.stderr)
 	opts.addCommonFlags(fs)
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "read new user password from stdin")
 	fs.BoolVar(&passwordPrompt, "password-prompt", false, "prompt interactively for a new password")
+	fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "revoke all active sessions after changing the password")
 	fs.BoolVar(&noPassword, "disable-password", false, "clear the password (password-less login only, e.g. client certificates)")
 	fs.Var(&admin, "admin", "grant or revoke administrator privileges (true|false)")
 	fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
@@ -471,7 +475,7 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]")
+		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]")
 	}
 	if err := opts.validateOutput(); err != nil {
 		return err
@@ -500,7 +504,8 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		Realname:    realname.ptr(),
 		MaxNetworks: maxNetworks.ptr(),
 
-		DisablePassword: noPassword,
+		DisablePassword:   noPassword,
+		RevokeAllSessions: revokeAllSessions,
 	}
 	if params.Password == nil && !params.DisablePassword && params.Admin == nil && params.Enabled == nil &&
 		params.Nick == nil && params.Realname == nil && params.MaxNetworks == nil {

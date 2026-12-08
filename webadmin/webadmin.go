@@ -105,6 +105,11 @@ func New(svc adminapi.Service, opts Options) (http.Handler, error) {
 		mux:           http.NewServeMux(),
 	}
 
+	if registrar, ok := svc.(interface {
+		RegisterBrowserSessions(adminapi.BrowserSessions)
+	}); ok {
+		registrar.RegisterBrowserSessions(s.sessions)
+	}
 	s.registerRoutes(staticHandler)
 	return s.securityHeaders(s.basePathMiddleware(s.originCheck(s.mux))), nil
 }
@@ -157,6 +162,9 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.mux.Handle("GET /users/{username}/edit", s.requireAuth(http.HandlerFunc(s.handleUserEditGet)))
 	s.mux.Handle("POST /users/{username}/edit", s.requireAuth(http.HandlerFunc(s.handleUserEditPost)))
 	s.mux.Handle("POST /users/{username}/delete", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUserDeletePost))))
+
+	s.mux.Handle("GET /users/{username}/sessions", s.requireAuth(http.HandlerFunc(s.handleSessions)))
+	s.mux.Handle("POST /users/{username}/sessions/{session}", s.requireAuth(http.HandlerFunc(s.handleRevokeSession)))
 
 	// Networks (admin or self).
 	s.mux.Handle("GET /users/{username}/networks", s.requireAuth(http.HandlerFunc(s.handleNetworksList)))
