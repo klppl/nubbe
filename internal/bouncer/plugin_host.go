@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 
 	"gopkg.in/irc.v4"
@@ -13,9 +14,11 @@ import (
 )
 
 type eventPluginSend struct {
-	network    string
-	msg        *irc.Message
-	toUpstream bool
+	network         string
+	msg             *irc.Message
+	toUpstream      bool
+	targetClientID  uint64
+	excludeClientID uint64
 }
 
 type serverPluginHost struct {
@@ -23,14 +26,25 @@ type serverPluginHost struct {
 }
 
 func (h *serverPluginHost) SendToUpstream(username, networkName string, msg *irc.Message) error {
-	return h.enqueueSend(username, networkName, msg, true)
+	return h.enqueueSend(username, networkName, msg, true, 0, 0)
 }
 
 func (h *serverPluginHost) SendToDownstreams(username, networkName string, msg *irc.Message) error {
-	return h.enqueueSend(username, networkName, msg, false)
+	return h.enqueueSend(username, networkName, msg, false, 0, 0)
 }
 
-func (h *serverPluginHost) enqueueSend(username, networkName string, msg *irc.Message, toUpstream bool) error {
+func (h *serverPluginHost) SendToDownstream(username, networkName string, clientID uint64, msg *irc.Message) error {
+	if clientID == 0 {
+		return fmt.Errorf("plugin host: invalid client ID")
+	}
+	return h.enqueueSend(username, networkName, msg, false, clientID, 0)
+}
+
+func (h *serverPluginHost) SendToOtherDownstreams(username, networkName string, excludeClientID uint64, msg *irc.Message) error {
+	return h.enqueueSend(username, networkName, msg, false, 0, excludeClientID)
+}
+
+func (h *serverPluginHost) enqueueSend(username, networkName string, msg *irc.Message, toUpstream bool, targetClientID, excludeClientID uint64) error {
 	if msg == nil {
 		return fmt.Errorf("plugin host: nil message")
 	}
@@ -45,9 +59,11 @@ func (h *serverPluginHost) enqueueSend(username, networkName string, msg *irc.Me
 	}
 
 	ev := eventPluginSend{
-		network:    networkName,
-		msg:        msg.Copy(),
-		toUpstream: toUpstream,
+		network:         networkName,
+		msg:             msg.Copy(),
+		toUpstream:      toUpstream,
+		targetClientID:  targetClientID,
+		excludeClientID: excludeClientID,
 	}
 	select {
 	case <-u.done:
@@ -96,6 +112,12 @@ func (u *user) handlePluginSend(ctx context.Context, e eventPluginSend) {
 	}
 
 	sendToDC := func(dc *downstreamConn) {
+		if e.targetClientID != 0 && dc.id != e.targetClientID {
+			return
+		}
+		if e.excludeClientID != 0 && dc.id == e.excludeClientID {
+			return
+		}
 		out := e.msg
 		if strings.EqualFold(out.Command, "NOTICE") && len(out.Params) >= 1 && out.Params[0] == "*" && dc.nick != "" {
 			out = out.Copy()
@@ -189,6 +211,18 @@ func (dc *downstreamConn) remoteIP() string {
 	return remoteIPString(dc.conn.RemoteAddr())
 }
 
+func (dc *downstreamConn) enabledCaps() []string {
+	if len(dc.caps.Enabled) == 0 {
+		return nil
+	}
+	caps := make([]string, 0, len(dc.caps.Enabled))
+	for name := range dc.caps.Enabled {
+		caps = append(caps, name)
+	}
+	slices.Sort(caps)
+	return caps
+}
+
 func remoteIPString(addr net.Addr) string {
 	if addr == nil {
 		return ""
@@ -230,19 +264,23 @@ func (s *Server) dispatchUpstreamDisconnected(ctx context.Context, username, net
 	})
 }
 
-func (s *Server) dispatchDownstreamConnected(ctx context.Context, username, networkName, remoteIP string) {
+func (s *Server) dispatchDownstreamConnected(ctx context.Context, username, networkName, remoteIP string, clientID uint64, caps []string) {
 	s.pluginManager().DownstreamConnected(ctx, &plugin.ConnEvent{
 		User:     username,
 		Network:  networkName,
 		RemoteIP: remoteIP,
+		ClientID: clientID,
+		Caps:     caps,
 	})
 }
 
-func (s *Server) dispatchDownstreamDisconnected(ctx context.Context, username, networkName, remoteIP string) {
+func (s *Server) dispatchDownstreamDisconnected(ctx context.Context, username, networkName, remoteIP string, clientID uint64, caps []string) {
 	s.pluginManager().DownstreamDisconnected(ctx, &plugin.ConnEvent{
 		User:     username,
 		Network:  networkName,
 		RemoteIP: remoteIP,
+		ClientID: clientID,
+		Caps:     caps,
 	})
 }
 

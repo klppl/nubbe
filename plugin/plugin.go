@@ -9,6 +9,7 @@ package plugin
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"gopkg.in/irc.v4"
 )
@@ -58,6 +59,16 @@ type Host interface {
 	// SendToDownstreams asynchronously enqueues msg to be sent to user's
 	// downstream IRC clients associated with network.
 	SendToDownstreams(user, network string, msg *irc.Message) error
+
+	// SendToDownstream asynchronously enqueues msg to be sent to the single
+	// downstream IRC client identified by clientID on user's network ("" for
+	// unbound clients).
+	SendToDownstream(user, network string, clientID uint64, msg *irc.Message) error
+
+	// SendToOtherDownstreams asynchronously enqueues msg to be sent to user's
+	// downstream IRC clients associated with network ("" for unbound clients),
+	// excluding excludeClientID (if non-zero).
+	SendToOtherDownstreams(user, network string, excludeClientID uint64, msg *irc.Message) error
 
 	// Logger returns a structured logger for the plugin host.
 	Logger() *slog.Logger
@@ -147,6 +158,12 @@ type ConnEvent struct {
 	Nick string
 	// RemoteIP is the client IP address (downstream events only).
 	RemoteIP string
+	// ClientID uniquely identifies the downstream connection for its lifetime
+	// (downstream events only; 0 for upstream events).
+	ClientID uint64
+	// Caps is the sorted list of IRCv3 capabilities negotiated by the
+	// downstream client (downstream events only).
+	Caps []string
 	// Resumed is set on OnUpstreamConnected when nubbe-engine resumed a
 	// session that was already registered (and logged in, and in its
 	// channels) before nubbed restarted. Plugins should not log in again;
@@ -154,6 +171,15 @@ type ConnEvent struct {
 	Resumed bool
 
 	holder *joinHolder
+}
+
+// HasCap reports whether the downstream client negotiated the named IRCv3
+// capability.
+func (e *ConnEvent) HasCap(name string) bool {
+	if e == nil {
+		return false
+	}
+	return slices.Contains(e.Caps, name)
 }
 
 // Plugin is the base interface implemented by every compiled-in Nubbe plugin.

@@ -138,6 +138,14 @@ func (h *scopedHost) SendToDownstreams(user, network string, msg *irc.Message) e
 	return h.backend.SendToDownstreams(user, network, msg)
 }
 
+func (h *scopedHost) SendToDownstream(user, network string, clientID uint64, msg *irc.Message) error {
+	return h.backend.SendToDownstream(user, network, clientID, msg)
+}
+
+func (h *scopedHost) SendToOtherDownstreams(user, network string, excludeClientID uint64, msg *irc.Message) error {
+	return h.backend.SendToOtherDownstreams(user, network, excludeClientID, msg)
+}
+
 func (h *scopedHost) Logger() *slog.Logger {
 	return h.backend.Logger().With("plugin", h.entry.name)
 }

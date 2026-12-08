@@ -79,9 +79,11 @@ event-loop goroutine (see [Architecture](architecture.md)).
 1. **Never block in a hook**: message and connection hooks run synchronously on
    the per-user goroutine. Do not perform network I/O, slow disk I/O, or sleeps
    inline. Spawn a goroutine for slow work.
-2. **Use `Host` for async sends**: `Host.SendToUpstream` and
-   `Host.SendToDownstreams` are asynchronous — the core queues messages onto the
-   target user's event loop. Safe to call from hooks or background goroutines.
+2. **Use `Host` for async sends**: `Host.SendToUpstream`,
+   `Host.SendToDownstreams`, `Host.SendToDownstream`, and
+   `Host.SendToOtherDownstreams` are asynchronous — the core queues messages
+   onto the target user's event loop. Safe to call from hooks or background
+   goroutines.
 3. **Synchronize shared plugin state**: a single `Plugin` instance serves all
    users, so its hooks may run concurrently on different user goroutines. Guard
    any mutable plugin state with a mutex or atomics (immutable config parsed in
@@ -185,6 +187,12 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   original `time` tag.
 - **Client and upstream state.** `Host.ClientCount(user, network)` returns the
   number of connected clients (e.g. to notify only when nobody is attached);
+  downstream `ConnEvent` carries a unique `ClientID` and the client's sorted
+  negotiated IRCv3 capabilities in `Caps` (check with `ev.HasCap("...")`).
+  `Host.SendToDownstream(user, network, clientID, msg)` targets a single
+  connected client, and `Host.SendToOtherDownstreams(user, network, excludeClientID, msg)`
+  broadcasts to all clients on that network except the excluded one (used by
+  `clientnotify` so a newly connected client does not receive its own notice).
   `Host.UpstreamNick(user, network)` returns the user's current nickname and
   `true` when that network's upstream connection is registered (or `"", false`
   when disconnected); `Host.Networks(user)` and `Host.Users()` enumerate users
@@ -220,15 +228,17 @@ storage and settings never leak between plugins.
 
 ## Host behavior (`internal/bouncer/plugin_host.go`)
 
-- `Host.SendToUpstream` and `Host.SendToDownstreams` look up the user and
-  perform a non-blocking send of `eventPluginSend` onto `u.events`. If the
-  user's event queue is full, they immediately return an `"event queue full"`
-  error rather than blocking (preventing deadlocks when called from a hook
-  running on `user.run()`).
+- `Host.SendToUpstream`, `Host.SendToDownstreams`, `Host.SendToDownstream`,
+  and `Host.SendToOtherDownstreams` look up the user and perform a non-blocking
+  send of `eventPluginSend` onto `u.events`. If the user's event queue is full,
+  they immediately return an `"event queue full"` error rather than blocking
+  (preventing deadlocks when called from a hook running on `user.run()`).
 - In `user.run()`, `SendToUpstream` calls `uc.SendMessage` on the named
-  network's active upstream connection; `SendToDownstreams` forwards the message
-  to each downstream bound to that network via `dc.SendMessage` (respecting
-  per-downstream capabilities) and rewrites `NOTICE` target `*` to each
+  network's active upstream connection; `SendToDownstreams`, `SendToDownstream`
+  (filtering to `dc.id == targetClientID`), and `SendToOtherDownstreams`
+  (skipping `dc.id == excludeClientID`) forward the message to matching
+  downstreams bound to that network via `dc.SendMessage` (respecting
+  per-downstream capabilities) and rewrite `NOTICE` target `*` to each
   downstream's current nick.
 - `Host.Logger()` returns the server logger tagged with `component=plugin`.
 - `Host.UpstreamNick(user, network)` reads a lock-free per-user snapshot

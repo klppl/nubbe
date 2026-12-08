@@ -102,13 +102,28 @@ func TestConnectNotifications(t *testing.T) {
 		User:     "alice",
 		Network:  "libera",
 		RemoteIP: "203.0.113.10",
+		ClientID: 42,
 	})
 	sent = env.Backend.Sent()
-	if len(sent) != 1 || sent[0].Network != "" {
-		t.Fatalf("expected 1 notice to unbound client, got %+v", sent)
+	if len(sent) != 1 || sent[0].Network != "" || sent[0].ExcludeClientID != 42 {
+		t.Fatalf("expected 1 notice to unbound client excluding 42, got %+v", sent)
 	}
 	if !strings.Contains(sent[0].Msg.Params[1], "203.0.113.10") {
 		t.Fatalf("unexpected notice text: %q", sent[0].Msg.Params[1])
+	}
+
+	// Two clients on the SAME network: notice targets that network while excluding the connecting client ID.
+	env.Backend.ClientCounts["alice/"] = 2
+	env.Backend.ClientCounts["alice/libera"] = 2
+	env.Manager.DownstreamConnected(ctx, &plugin.ConnEvent{
+		User:     "alice",
+		Network:  "libera",
+		RemoteIP: "203.0.113.10",
+		ClientID: 99,
+	})
+	sent = env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Network != "libera" || sent[0].ExcludeClientID != 99 {
+		t.Fatalf("expected 1 notice on libera excluding client 99, got %+v", sent)
 	}
 }
 

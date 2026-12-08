@@ -2,6 +2,7 @@ package bouncer
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -444,5 +445,165 @@ func TestPluginHost_queueFullNonBlocking(t *testing.T) {
 	}
 	if err := host.SendToUpstream("unknown", "net", msg); err == nil {
 		t.Fatal("expected error for unknown user")
+	}
+	if err := host.SendToDownstream("alice", "net", 0, msg); err == nil {
+		t.Fatal("expected error for clientID 0")
+	}
+}
+
+type clientIDTestPlugin struct {
+	mu           sync.Mutex
+	connected    []plugin.ConnEvent
+	disconnected []plugin.ConnEvent
+	host         plugin.Host
+}
+
+func (p *clientIDTestPlugin) Name() string { return "test-client-id-e2e" }
+func (p *clientIDTestPlugin) Init(_ context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host = host
+	p.mu.Unlock()
+	return nil
+}
+func (p *clientIDTestPlugin) OnUpstreamConnected(context.Context, *plugin.ConnEvent)    {}
+func (p *clientIDTestPlugin) OnUpstreamDisconnected(context.Context, *plugin.ConnEvent) {}
+func (p *clientIDTestPlugin) OnDownstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
+	p.mu.Lock()
+	p.connected = append(p.connected, *ev)
+	p.mu.Unlock()
+}
+func (p *clientIDTestPlugin) OnDownstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
+	p.mu.Lock()
+	p.disconnected = append(p.disconnected, *ev)
+	p.mu.Unlock()
+}
+
+func TestServer_pluginClientIdentityAndTargetedSends(t *testing.T) {
+	var inst *clientIDTestPlugin
+	const pName = "test-client-id-e2e"
+	if !slices.Contains(plugin.Registered(), pName) {
+		plugin.Register(func() plugin.Plugin {
+			inst = &clientIDTestPlugin{}
+			return inst
+		})
+	}
+
+	db := createTempSqliteDB(t)
+	user := createTestUser(t, db)
+	network, upstream := createTestUpstream(t, db, user)
+	defer upstream.Close()
+
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: pName}}, plugin.Options{Logger: srv.Logger})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	srv.SetPlugins(mgr)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+	defer srv.Shutdown()
+
+	uc := mustAccept(t, upstream)
+	defer uc.Close()
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	// Connect client 1 with server-time enabled.
+	dc1 := createTestDownstream(t, srv)
+	defer dc1.Close()
+	dc1.WriteMessage(&irc.Message{Command: "CAP", Params: []string{"REQ", "server-time"}})
+	expectMessage(t, dc1, "CAP")
+	dc1.WriteMessage(&irc.Message{Command: "CAP", Params: []string{"END"}})
+	registerDownstreamConn(t, dc1, network)
+	roundtrip(t, dc1)
+
+	// Connect client 2 without server-time.
+	dc2 := createTestDownstream(t, srv)
+	defer dc2.Close()
+	registerDownstreamConn(t, dc2, network)
+	roundtrip(t, dc2)
+
+	inst.mu.Lock()
+	if len(inst.connected) != 2 {
+		inst.mu.Unlock()
+		t.Fatalf("connected events = %d, want 2", len(inst.connected))
+	}
+	ev1, ev2 := inst.connected[0], inst.connected[1]
+	host := inst.host
+	inst.mu.Unlock()
+
+	if ev1.ClientID == 0 || ev2.ClientID == 0 || ev1.ClientID == ev2.ClientID {
+		t.Fatalf("unexpected client IDs: ev1=%d ev2=%d", ev1.ClientID, ev2.ClientID)
+	}
+	if !ev1.HasCap("server-time") {
+		t.Fatalf("ev1.Caps = %v, want server-time", ev1.Caps)
+	}
+	if ev2.HasCap("server-time") {
+		t.Fatalf("ev2.Caps = %v, should not have server-time", ev2.Caps)
+	}
+
+	// SendToDownstream(ev1.ClientID) must reach only dc1.
+	onlyOne := &irc.Message{
+		Prefix:  &irc.Prefix{Name: serviceNick},
+		Command: "NOTICE",
+		Params:  []string{"*", "only-for-dc1"},
+	}
+	if err := host.SendToDownstream(testUsername, network.GetName(), ev1.ClientID, onlyOne); err != nil {
+		t.Fatalf("SendToDownstream: %v", err)
+	}
+	gotDC1 := false
+	for _, m := range roundtrip(t, dc1) {
+		if m.Command == "NOTICE" && len(m.Params) >= 2 && m.Params[1] == "only-for-dc1" {
+			gotDC1 = true
+		}
+	}
+	if !gotDC1 {
+		t.Fatal("dc1 did not receive SendToDownstream notice")
+	}
+	for _, m := range roundtrip(t, dc2) {
+		if m.Command == "NOTICE" && len(m.Params) >= 2 && m.Params[1] == "only-for-dc1" {
+			t.Fatalf("dc2 unexpectedly received SendToDownstream notice for dc1: %v", m)
+		}
+	}
+
+	// SendToOtherDownstreams(ev1.ClientID) must reach only dc2.
+	onlyOthers := &irc.Message{
+		Prefix:  &irc.Prefix{Name: serviceNick},
+		Command: "NOTICE",
+		Params:  []string{"*", "only-for-others"},
+	}
+	if err := host.SendToOtherDownstreams(testUsername, network.GetName(), ev1.ClientID, onlyOthers); err != nil {
+		t.Fatalf("SendToOtherDownstreams: %v", err)
+	}
+	gotDC2 := false
+	for _, m := range roundtrip(t, dc2) {
+		if m.Command == "NOTICE" && len(m.Params) >= 2 && m.Params[1] == "only-for-others" {
+			gotDC2 = true
+		}
+	}
+	if !gotDC2 {
+		t.Fatal("dc2 did not receive SendToOtherDownstreams notice")
+	}
+	for _, m := range roundtrip(t, dc1) {
+		if m.Command == "NOTICE" && len(m.Params) >= 2 && m.Params[1] == "only-for-others" {
+			t.Fatalf("dc1 unexpectedly received excluded SendToOtherDownstreams notice: %v", m)
+		}
+	}
+
+	// Disconnect dc2 and verify disconnect event carries ev2.ClientID.
+	dc2.Close()
+	roundtrip(t, dc1)
+	inst.mu.Lock()
+	var sawDC2 bool
+	for _, ev := range inst.disconnected {
+		if ev.ClientID == ev2.ClientID {
+			sawDC2 = true
+		}
+	}
+	inst.mu.Unlock()
+	if !sawDC2 {
+		t.Fatalf("disconnected events did not contain client ID %d", ev2.ClientID)
 	}
 }

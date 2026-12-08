@@ -444,7 +444,7 @@ func (p *Plugin) OnDownstreamConnected(ctx context.Context, ev *plugin.ConnEvent
 		displayIP = "unknown"
 	}
 	text := formatEventText("connected", displayIP, ev.Network)
-	p.notifyOtherClients(ev.Host, ev.User, ev.Network, true, text)
+	p.notifyOtherClients(ev.Host, ev.User, ev.Network, ev.ClientID, true, text)
 }
 
 // OnDownstreamDisconnected notifies remaining connected clients when
@@ -461,7 +461,7 @@ func (p *Plugin) OnDownstreamDisconnected(_ context.Context, ev *plugin.ConnEven
 		displayIP = "unknown"
 	}
 	text := formatEventText("disconnected", displayIP, ev.Network)
-	p.notifyOtherClients(ev.Host, ev.User, ev.Network, false, text)
+	p.notifyOtherClients(ev.Host, ev.User, ev.Network, ev.ClientID, false, text)
 }
 
 func (p *Plugin) recordIP(store plugin.Store, user, ip string) bool {
@@ -520,7 +520,7 @@ func loadKnownIPs(store plugin.Store, user string) []knownIP {
 // notifyOtherClients sends a BouncerServ NOTICE to connected clients other
 // than the one that triggered the event. On connect, ClientCount already
 // includes the connecting client; on disconnect, it already excludes it.
-func (p *Plugin) notifyOtherClients(host plugin.Host, user, eventNet string, isConnect bool, text string) {
+func (p *Plugin) notifyOtherClients(host plugin.Host, user, eventNet string, excludeClientID uint64, isConnect bool, text string) {
 	total := host.ClientCount(user, "")
 	if isConnect {
 		if total <= 1 {
@@ -554,7 +554,7 @@ func (p *Plugin) notifyOtherClients(host plugin.Host, user, eventNet string, isC
 			// The only client on this network is the one that just connected.
 			continue
 		}
-		if err := host.SendToDownstreams(user, netName, notice); err != nil && host.Logger() != nil {
+		if err := host.SendToOtherDownstreams(user, netName, excludeClientID, notice); err != nil && host.Logger() != nil {
 			host.Logger().Warn("clientnotify: failed to send notice",
 				"user", user,
 				"network", netName,
@@ -565,7 +565,7 @@ func (p *Plugin) notifyOtherClients(host plugin.Host, user, eventNet string, isC
 
 	unbound := total - boundTotal
 	if unbound > 0 && (!isConnect || eventNet != "" || unbound > 1) {
-		if err := host.SendToDownstreams(user, "", notice); err != nil && host.Logger() != nil {
+		if err := host.SendToOtherDownstreams(user, "", excludeClientID, notice); err != nil && host.Logger() != nil {
 			host.Logger().Warn("clientnotify: failed to send notice to unbound clients",
 				"user", user,
 				"err", err,

@@ -974,7 +974,7 @@ func (u *user) run() {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
 			if u.srv.pluginManager() != nil {
-				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
+				u.srv.dispatchDownstreamConnected(ctx, u.Username, dc.networkName(), dc.remoteIP(), dc.id, dc.enabledCaps())
 			}
 			e.admitted <- true
 		case eventDownstreamDisconnected:
@@ -1005,7 +1005,7 @@ func (u *user) run() {
 				u.bumpDownstreamInteractionTime(ctx)
 			}
 			if removed && u.srv.pluginManager() != nil {
-				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName(), dc.remoteIP())
+				u.srv.dispatchDownstreamDisconnected(ctx, u.Username, dc.networkName(), dc.remoteIP(), dc.id, dc.enabledCaps())
 			}
 		case eventDownstreamMessage:
 			msg, dc := e.msg, e.dc

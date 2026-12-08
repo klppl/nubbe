@@ -19,11 +19,6 @@ Admin: `/msg *nubbe server plugin load clientnotify` or *Server → Plugins*. Th
 | `new-ip-only` | user | `true` | Only notify for IPs not among the last 50 seen. |
 | `notify-disconnect` | user | `false` | Also notify when a client disconnects. |
 
-{: .note }
-The notice goes to every client on the networks your other clients use. If
-the new client connects to the same network as one of them, it gets the
-notice too.
-
 ## Commands
 
 Send these to `*nubbe` (`/msg *nubbe …`):

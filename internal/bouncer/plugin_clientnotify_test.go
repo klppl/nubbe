@@ -118,6 +118,27 @@ func TestServer_pluginClientNotify(t *testing.T) {
 		}
 	}
 
+	// Client 4 connects to the SAME network as dc1 (net1) from a brand-new IP:
+	// dc1 must receive the notice, and dc4 itself must NOT receive its own connect notice.
+	dc4 := createTestDownstreamWithIP(t, srv, "198.51.100.44")
+	defer dc4.Close()
+	registerDownstreamConn(t, dc4, net1)
+	for _, m := range roundtrip(t, dc4) {
+		if m.Command == "NOTICE" && m.Prefix != nil && m.Prefix.Name == serviceNick && strings.Contains(m.Params[1], "198.51.100.44") {
+			t.Fatalf("newly connected client on same network received its own connect notice: %v", m)
+		}
+	}
+	var dc1SameNetNotices []string
+	for _, m := range roundtrip(t, dc1) {
+		if m.Command == "NOTICE" && m.Prefix != nil && m.Prefix.Name == serviceNick && len(m.Params) >= 2 && strings.Contains(m.Params[1], "198.51.100.44") {
+			dc1SameNetNotices = append(dc1SameNetNotices, m.Params[1])
+		}
+	}
+	wantSameNet := "client connected from 198.51.100.44 (network " + net1.GetName() + ")"
+	if len(dc1SameNetNotices) != 1 || dc1SameNetNotices[0] != wantSameNet {
+		t.Fatalf("dc1 same-network notices = %q, want [%q]", dc1SameNetNotices, wantSameNet)
+	}
+
 	sendService := func(cmd string) string {
 		dc1.WriteMessage(&irc.Message{
 			Command: "PRIVMSG",

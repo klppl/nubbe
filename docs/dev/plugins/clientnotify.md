@@ -55,8 +55,8 @@ On the user plugins page (`ScopeUser`), `clientnotify` exposes:
   unbound clients), and `client disconnected from <ip> ...` when
   `notify-disconnect` is enabled.
 - **Target clients**: when only one client is connected, no connect notice is
-  sent. When clients are attached to different networks (or unbound), only the
-  other networks/unbound clients receive the notice. Because `Host.SendToDownstreams`
-  broadcasts to all clients bound to a network without per-client exclusion, if
-  two clients are attached to the *same* network, the newly connected client on
-  that network also receives the notice alongside the existing client(s).
+  sent. Otherwise, `clientnotify` sends the notice via
+  `Host.SendToOtherDownstreams` excluding `ev.ClientID`, so every other
+  connected client (including other clients on the same network) receives the
+  notice while the newly connected client never receives its own connect
+  notice.

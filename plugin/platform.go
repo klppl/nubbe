@@ -149,6 +149,8 @@ type AuthHook interface {
 type Backend interface {
 	SendToUpstream(user, network string, msg *irc.Message) error
 	SendToDownstreams(user, network string, msg *irc.Message) error
+	SendToDownstream(user, network string, clientID uint64, msg *irc.Message) error
+	SendToOtherDownstreams(user, network string, excludeClientID uint64, msg *irc.Message) error
 	Logger() *slog.Logger
 
 	// PluginValue returns a stored value of the given kind

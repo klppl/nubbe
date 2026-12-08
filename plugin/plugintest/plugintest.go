@@ -19,10 +19,12 @@ import (
 
 // Sent is a message a plugin sent through its Host.
 type Sent struct {
-	User     string
-	Network  string
-	Msg      *irc.Message
-	Upstream bool
+	User            string
+	Network         string
+	Msg             *irc.Message
+	Upstream        bool
+	ClientID        uint64
+	ExcludeClientID uint64
 }
 
 type valueKey struct {
@@ -62,7 +64,7 @@ func NewBackend() *Backend {
 	}
 }
 
-func (b *Backend) send(user, network string, msg *irc.Message, upstream bool) error {
+func (b *Backend) send(user, network string, msg *irc.Message, upstream bool, clientID, excludeClientID uint64) error {
 	if msg == nil {
 		return fmt.Errorf("nil message")
 	}
@@ -71,16 +73,34 @@ func (b *Backend) send(user, network string, msg *irc.Message, upstream bool) er
 	if b.SendErr != nil {
 		return b.SendErr
 	}
-	b.sent = append(b.sent, Sent{User: user, Network: network, Msg: msg.Copy(), Upstream: upstream})
+	b.sent = append(b.sent, Sent{
+		User:            user,
+		Network:         network,
+		Msg:             msg.Copy(),
+		Upstream:        upstream,
+		ClientID:        clientID,
+		ExcludeClientID: excludeClientID,
+	})
 	return nil
 }
 
 func (b *Backend) SendToUpstream(user, network string, msg *irc.Message) error {
-	return b.send(user, network, msg, true)
+	return b.send(user, network, msg, true, 0, 0)
 }
 
 func (b *Backend) SendToDownstreams(user, network string, msg *irc.Message) error {
-	return b.send(user, network, msg, false)
+	return b.send(user, network, msg, false, 0, 0)
+}
+
+func (b *Backend) SendToDownstream(user, network string, clientID uint64, msg *irc.Message) error {
+	if clientID == 0 {
+		return fmt.Errorf("invalid client ID")
+	}
+	return b.send(user, network, msg, false, clientID, 0)
+}
+
+func (b *Backend) SendToOtherDownstreams(user, network string, excludeClientID uint64, msg *irc.Message) error {
+	return b.send(user, network, msg, false, 0, excludeClientID)
 }
 
 func (b *Backend) Logger() *slog.Logger { return b.Log }
