@@ -45,6 +45,11 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    matching fingerprint exists, the engine attaches to it (closing any prior
    attached stream first) and sets `Reply.Resumed = true`. Otherwise it
    closes any old session with that ID and dials a fresh IRC connection.
+   Only a session that has seen `001` is resumed: one detached during
+   registration is closed with `QUIT` and replaced. `nubbed` also refuses a
+   resume without a nick: it sends `OpClose` and connects again. The engine's
+   20 s dial timeout is shorter than the client's 30 s reply timeout, so a
+   slow dial fails in the engine rather than leaving an unregistered session.
 3. **Detach.** If the Unix stream closes without `OpClose` (for instance
    when `nubbed` restarts or crashes), the session detaches. The engine
    keeps the IRC connection open, answers `PING`s, tracks IRC state, and

@@ -444,11 +444,50 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 	}
 
 	client := &engineproto.Client{Path: path}
-	conn, rep, err := client.Connect(ctx, engineproto.SessionID(network.user.ID, network.ID), opts)
+	session := engineproto.SessionID(network.user.ID, network.ID)
+	conn, rep, err := client.Connect(ctx, session, opts)
 	if err != nil {
 		return nil, nil, engineError(path, err)
 	}
+	if !rep.Resumed || resumedNick(rep.State) != "" {
+		return conn, rep, nil
+	}
+
+	// A session that never completed registration cannot be resumed: close
+	// it and start over with a fresh connection.
+	conn.Close()
+	network.logger.Warn("nubbe-engine resumed an unregistered session, reconnecting", "session", session)
+	if err := client.Close(ctx, session, engineQuitMessage); err != nil && !engineproto.IsCode(err, engineproto.CodeNotFound) {
+		return nil, nil, engineError(path, err)
+	}
+	conn, rep, err = client.Connect(ctx, session, opts)
+	if err != nil {
+		return nil, nil, engineError(path, err)
+	}
+	if rep.Resumed && resumedNick(rep.State) == "" {
+		conn.Close()
+		return nil, nil, fmt.Errorf("nubbe-engine at %v: resumed an unregistered session", path)
+	}
 	return conn, rep, nil
+}
+
+// resumedNick returns the nick of a resumed session: the tracked nick, or
+// the one RPL_WELCOME was sent to. It is empty if the session never
+// registered.
+func resumedNick(st *engineproto.SessionState) string {
+	if st == nil {
+		return ""
+	}
+	if st.Nick != "" {
+		return st.Nick
+	}
+	var nick string
+	for _, raw := range st.Registration {
+		if msg, err := xirc.ParseMessage(raw); err == nil && msg.Command == irc.RPL_WELCOME && len(msg.Params) > 0 {
+			nick = msg.Params[0]
+		}
+	}
+	return nick
 }
 
 // engineError formats an error from nubbe-engine for the network status.

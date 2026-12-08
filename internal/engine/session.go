@@ -102,6 +102,11 @@ func (s *session) attach(conn net.Conn) *stream {
 	if s.dead || s.closing {
 		return nil
 	}
+	if !s.detachedAt.IsZero() && s.resumeState().Nick == "" {
+		// Only a session that has seen 001 can be resumed: nubbed would
+		// otherwise take an unregistered connection for a registered one.
+		return nil
+	}
 
 	st := &stream{
 		conn:          conn,
@@ -117,11 +122,7 @@ func (s *session) attach(conn net.Conn) *stream {
 		RemoteAddr: s.upstream.RemoteAddr().String(),
 	}
 	if !s.detachedAt.IsZero() {
-		if !s.gap {
-			// Start at the snapshot and advance as replay reaches the stream.
-			// A second detach during replay can then save the unsent tail.
-			s.state = s.snapshot
-		}
+		s.state = s.resumeState()
 		state := s.state.clone().SessionState
 		state.DetachedAt = s.detachedAt
 		state.Buffered = len(st.queue)
@@ -138,6 +139,17 @@ func (s *session) attach(conn net.Conn) *stream {
 	s.engine.options.Logger.Debug("engine stream attached", "session", s.id, "resumed", reply.Resumed)
 	go s.writeClient(st, reply)
 	return st
+}
+
+// resumeState returns the state a resume reports, with the session lock
+// held. Without a gap, it is the snapshot taken at detach, and it advances as
+// replay reaches the stream: a second detach during replay can then save the
+// unsent tail.
+func (s *session) resumeState() tracker {
+	if s.gap {
+		return s.state
+	}
+	return s.snapshot
 }
 
 // stop is called with the session lock held. Closing the socket interrupts

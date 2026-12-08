@@ -717,3 +717,32 @@ func TestEngine_resumeBufferedPart(t *testing.T) {
 		t.Errorf("joined %v, want #saved", last.Params[0])
 	}
 }
+
+// A session that never completed registration used to be resumed as a
+// registered connection with an empty nick. nubbed closes it and dials a
+// fresh connection instead.
+func TestEngine_resumeUnregisteredDialsFresh(t *testing.T) {
+	env := newEngineTestEnv(t, nil, nil)
+	defer env.srv.Shutdown()
+
+	req := env.engine.next(t, engineproto.OpConnect)
+	req.reply(t, &engineproto.Reply{OK: true, Resumed: true, State: &engineproto.SessionState{
+		Registration: []string{},
+		Channels:     []string{"#chan"},
+	}})
+
+	closeReq := env.engine.next(t, engineproto.OpClose)
+	if want := engineproto.SessionID(env.user.ID, env.network.ID); closeReq.Session != want {
+		t.Errorf("close request session = %q, want %q", closeReq.Session, want)
+	}
+	closeReq.reply(t, &engineproto.Reply{OK: true})
+
+	req = env.engine.next(t, engineproto.OpConnect)
+	uc := req.reply(t, &engineproto.Reply{OK: true})
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	if nick := networkState(t, env, func(uc *upstreamConn) string { return uc.nick }); nick != testUsername {
+		t.Errorf("nick = %q, want %q", nick, testUsername)
+	}
+}

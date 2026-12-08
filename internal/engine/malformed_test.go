@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,4 +128,51 @@ func TestBlankLineNotReplayed(t *testing.T) {
 	if want := "@time=2026-12-07T21:00:00.123Z :a!b@c PRIVMSG foo :hi"; line != want {
 		t.Fatalf("got %q, want %q", line, want)
 	}
+}
+
+// A session detached before 001 used to be resumed as registered with an
+// empty nick. It is replaced by a fresh connection instead.
+func TestUnregisteredSessionNotResumed(t *testing.T) {
+	_, client, _ := testEngine(t, Options{})
+	addr, accept := fakeIRC(t, nil)
+	dial := &engineproto.DialOptions{Addr: addr}
+	nb, rep := connect(t, client, dial)
+	srv := accept()
+	if rep.Resumed {
+		t.Fatal("first connect resumed")
+	}
+	nb.send("NICK foo", "USER a 0 * :b")
+	srv.expect("NICK foo")
+	srv.expect("USER a 0 * :b")
+	srv.send(":irc 432 * foo :Erroneous nickname")
+	nb.expect(":irc 432 * foo :Erroneous nickname")
+	nb.Close() // nubbed gives up on registration
+	waitDetached(t, client, 0, false)
+
+	type result struct {
+		rep *engineproto.Reply
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		conn, rep, err := client.Connect(context.Background(), "one", dial)
+		if err == nil {
+			t.Cleanup(func() { conn.Close() })
+		}
+		done <- result{rep, err}
+	}()
+	// The old connection is closed with QUIT before the new one is dialed.
+	srv.expect("QUIT :Registration did not complete")
+	srv.Close()
+	accept()
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if res.rep.Resumed {
+		t.Fatalf("unregistered session resumed: %+v", res.rep.State)
+	}
+	waitSessions(t, client, func(s []engineproto.SessionInfo) bool {
+		return len(s) == 1 && s[0].Attached && s[0].Nick == ""
+	})
 }
