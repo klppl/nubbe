@@ -150,6 +150,37 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api network delete* <user> <id>
 	Disconnect and delete network _id_ belonging to _user_.
 
+*api network reconnect* <user> <id>
+	Drop the upstream connection of network _id_ and connect again.
+
+*api sasl status* <user> <id>
+	Show the SASL mechanism of a network (disabled, _PLAIN_ with its
+	username, or _EXTERNAL_ and whether a client certificate is stored). The
+	password is never shown.
+
+*api sasl set-plain* <user> <id> <sasl-username> [-password-stdin]
+	Save SASL PLAIN credentials for a network. The password is read from the
+	first line of standard input with *-password-stdin*, or from a no-echo
+	prompt.
+
+*api sasl reset* <user> <id>
+	Remove the network's SASL credentials and client certificate.
+
+*api cert generate* <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
+	Generate a new client certificate for SASL EXTERNAL / CertFP on a network
+	and print its SHA-1, SHA-256 and SHA-512 fingerprints. *-key-type*
+	defaults to _rsa_; *-bits* sets the RSA key size (default 3072).
+
+*api cert fingerprint* <user> <id>
+	Print the fingerprints of the network's stored client certificate.
+
+*api device-cert list* <user>
+	List the client certificates _user_ can log in to Nubbe with: ID, label,
+	SHA-512 fingerprint, last use and last IP address.
+
+*api device-cert delete* <user> <id>
+	Delete login certificate _id_ of _user_.
+
 *api channel list* <user> <network-id>
 	List the saved channels of a network with their live state (joined,
 	detached, member count, topic). Channel keys are never shown, only
@@ -224,6 +255,55 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 	*-level* <level>
 		Minimum log level: _debug_, _info_ (default), _warn_ or _error_.
+
+*api server info*
+	Show the server configuration: hostname, title, listeners, network limit,
+	upstream TLS policy, database driver, message store and *nubbe-engine*(1)
+	status.
+
+*api server plugins*
+	List the running plugins with their state, hooks and commands.
+
+*api server plugin list*
+	List every bundled plugin with its state (_loaded_, _unloaded_ or
+	_disabled_), where it was loaded from (_config_ or _admin_) and a
+	description.
+
+*api server plugin load* <name> [-config <file>]
+	Load a plugin for the whole server and store it in the database.
+	*-config* reads plugin options from a file in the configuration file
+	syntax, one _key value..._ directive per line (the body of a _plugin_
+	block in *nubbed*(1)).
+
+*api server plugin config* <name> -config <file>
+	Replace the options of a plugin loaded with *server plugin load*.
+
+*api server plugin unload* <name>
+	Unload a plugin loaded with *server plugin load*.
+
+	Plugins loaded by a _plugin_ directive in the configuration file take
+	precedence and cannot be changed with these commands.
+
+*api server settings show*
+	Show the run-time server settings (_title_, _motd_, _max-user-networks_),
+	their values and where each comes from (_config_ or _override_).
+
+*api server settings set* <key> <value>
+	Override a server setting. Lines of a multi-line _motd_ are separated by
+	newlines in the argument; _max-user-networks_ takes _-1_ for no limit.
+	Overrides are stored in the database.
+
+*api server settings reset* <key>
+	Remove an override, restoring the configuration file value.
+
+*api server traffic* [-user <name>]
+	Show per-network upstream traffic counters, for all users or one user.
+
+*api server broadcast* <message...>
+	Send a notice from BouncerServ to every connected client of every user.
+
+*api help*
+	Print a summary of every *api* subcommand.
 
 # AUTHORS
 
