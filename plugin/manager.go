@@ -157,7 +157,7 @@ func NewManager(configs []PluginConfig, opts Options) (*Manager, error) {
 		var entry *pluginEntry
 		if opts.Reuse != nil && opts.Reuse.registry == reg {
 			old := opts.Reuse.byName[pc.Name]
-			if old != nil && maps.EqualFunc(old.config, pc.Config, slices.Equal[[]string]) {
+			if old != nil && !old.disabled.Load() && maps.EqualFunc(old.config, pc.Config, slices.Equal[[]string]) {
 				entry = old
 				m.reused[pc.Name] = true
 			}

@@ -90,3 +90,87 @@ func TestNormalizeServerConfig(t *testing.T) {
 		}
 	}
 }
+
+type panicReusePlugin struct {
+	reuseTestPlugin
+	shouldPanic bool
+}
+
+func (p *panicReusePlugin) OnUpstreamMessage(ctx context.Context, ev *MessageEvent) Verdict {
+	if p.shouldPanic {
+		panic("boom")
+	}
+	return p.reuseTestPlugin.OnUpstreamMessage(ctx, ev)
+}
+
+func TestManagerReuseReplacesPanicDisabledPlugin(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(func() Plugin {
+		return &panicReusePlugin{reuseTestPlugin: reuseTestPlugin{name: "flaky"}}
+	})
+	backend := new(struct{ Backend })
+	configs := []PluginConfig{{Name: "flaky"}}
+
+	m1, err := NewManager(configs, Options{Registry: reg, MaxPanics: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1.SetBackend(backend)
+	if err := m1.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	oldInst := m1.byName["flaky"].plugin.(*panicReusePlugin)
+	oldInst.shouldPanic = true
+	m1.UpstreamMessage(t.Context(), &MessageEvent{})
+	if !m1.IsDisabled("flaky") {
+		t.Fatal("expected plugin to be disabled after panic")
+	}
+
+	m2, err := NewManager(configs, Options{Registry: reg, Reuse: m1, MaxPanics: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2.SetBackend(backend)
+	if err := m2.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m1.CancelExcept(m2)
+
+	if m2.IsDisabled("flaky") {
+		t.Fatal("reload reused panic-disabled plugin entry")
+	}
+	if oldInst.ctx.Err() == nil {
+		t.Fatal("old disabled plugin context was not cancelled")
+	}
+	newInst := m2.byName["flaky"].plugin.(*panicReusePlugin)
+	if newInst == oldInst {
+		t.Fatal("expected a fresh plugin instance after reload")
+	}
+	m2.UpstreamMessage(t.Context(), &MessageEvent{})
+	if newInst.hooks != 1 {
+		t.Fatalf("new instance hooks = %d, want 1", newInst.hooks)
+	}
+}
+
+type metaTestPlugin struct{}
+
+func (metaTestPlugin) Name() string { return "meta" }
+func (metaTestPlugin) OptIn() bool  { return true }
+func (metaTestPlugin) Settings() []Setting {
+	return []Setting{{Key: "nick", Type: SettingText, Scope: ScopeNetwork}}
+}
+
+func TestServerMetadataIncludesSettingsAndOptIn(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(func() Plugin { return metaTestPlugin{} })
+	meta, err := reg.ServerMetadata("meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !meta.OptIn {
+		t.Error("ServerMetadata.OptIn = false, want true")
+	}
+	if len(meta.Settings) != 1 || meta.Settings[0].Key != "nick" {
+		t.Fatalf("ServerMetadata.Settings = %+v, want [nick]", meta.Settings)
+	}
+}

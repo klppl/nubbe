@@ -124,8 +124,13 @@ func (e *pluginEntry) serverMetadata() ServerMetadata {
 	_, configurable := e.plugin.(Configurable)
 	return ServerMetadata{
 		Info: Info{
-			Name: e.name, Description: e.description, Hooks: slices.Clone(e.hooks),
-			Commands: slices.Clone(e.commands), Disabled: e.disabled.Load(),
+			Name:        e.name,
+			Description: e.description,
+			Hooks:       slices.Clone(e.hooks),
+			Commands:    slices.Clone(e.commands),
+			Settings:    slices.Clone(e.settings),
+			OptIn:       e.optIn,
+			Disabled:    e.disabled.Load(),
 		},
 		Typed: e.typedServerSettings, Configurable: configurable,
 		ServerSettings: slices.Clone(e.serverSettings),

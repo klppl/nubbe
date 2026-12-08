@@ -83,20 +83,37 @@ func TestPluginUI(t *testing.T) {
 	}
 }
 
-type badActionPlugin struct{}
+type badActionPlugin struct {
+	name    string
+	actions []plugin.Action
+}
 
-func (badActionPlugin) Name() string { return "badaction" }
-func (badActionPlugin) Actions() []plugin.Action {
-	return []plugin.Action{{Key: "a b"}}
+func (p badActionPlugin) Name() string { return p.name }
+func (p badActionPlugin) Actions() []plugin.Action {
+	return p.actions
 }
 func (badActionPlugin) RunAction(context.Context, string, *plugin.UIRequest) (*plugin.ActionResult, error) {
 	return nil, nil
 }
 
 func TestInvalidActionDeclarations(t *testing.T) {
-	reg := plugin.NewRegistry()
-	reg.Register(func() plugin.Plugin { return badActionPlugin{} })
-	if _, err := plugin.NewManager([]plugin.PluginConfig{{Name: "badaction"}}, plugin.Options{Registry: reg}); err == nil {
-		t.Fatal("invalid action key accepted")
+	cases := []struct {
+		name    string
+		actions []plugin.Action
+	}{
+		{"space in action key", []plugin.Action{{Key: "a b"}}},
+		{"space in field key", []plugin.Action{{Key: "ok", Fields: []plugin.Setting{{Key: "bad key"}}}}},
+		{"invalid number default", []plugin.Action{{Key: "ok", Fields: []plugin.Setting{{Key: "n", Type: plugin.SettingNumber, Default: "not-a-number"}}}}},
+		{"invalid select default", []plugin.Action{{Key: "ok", Fields: []plugin.Setting{{Key: "s", Type: plugin.SettingSelect, Options: []string{"a", "b"}, Default: "c"}}}}},
+		{"multiline text default", []plugin.Action{{Key: "ok", Fields: []plugin.Setting{{Key: "t", Default: "line1\nline2"}}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := plugin.NewRegistry()
+			reg.Register(func() plugin.Plugin { return badActionPlugin{name: "badaction", actions: tc.actions} })
+			if _, err := plugin.NewManager([]plugin.PluginConfig{{Name: "badaction"}}, plugin.Options{Registry: reg}); err == nil {
+				t.Fatalf("%s: invalid action declaration accepted", tc.name)
+			}
+		})
 	}
 }

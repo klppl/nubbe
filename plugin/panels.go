@@ -252,17 +252,23 @@ func validateActions(e *pluginEntry) error {
 		}
 		fields := make(map[string]bool)
 		for _, f := range a.Fields {
-			if f.Key == "" || fields[f.Key] {
+			if f.Key == "" || strings.ContainsAny(f.Key, " \t\r\n") || fields[f.Key] {
 				return fmt.Errorf("action %q: invalid or duplicate field %q", a.Key, f.Key)
 			}
 			fields[f.Key] = true
-			if f.Type == "" {
-				f.Type = SettingText
+			field := f
+			if field.Type == "" {
+				field.Type = SettingText
 			}
-			switch f.Type {
+			switch field.Type {
 			case SettingText, SettingNumber, SettingBool, SettingSelect, SettingSecret, SettingList:
 			default:
-				return fmt.Errorf("action %q field %q: unknown type %q", a.Key, f.Key, f.Type)
+				return fmt.Errorf("action %q field %q: unknown type %q", a.Key, field.Key, field.Type)
+			}
+			if field.Default != "" {
+				if _, err := normalizeSettingValue(field, field.Default); err != nil {
+					return fmt.Errorf("action %q field %q: invalid default: %w", a.Key, field.Key, err)
+				}
 			}
 		}
 	}
