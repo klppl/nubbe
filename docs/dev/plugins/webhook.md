@@ -49,8 +49,8 @@ UI, `BouncerServ` (`plugin set webhook <key> <value>`), or `nubbectl api plugin`
 
 - **`generic`** (`application/json`):
   `{"network": "...", "target": "...", "sender": "...", "text": "...", "time": "RFC3339", "kind": "highlight|private|test|summary"}`
-- **`discord`** (`application/json`): `{"content": "..."}`
-- **`slack`** (`application/json`): `{"text": "..."}`
+- **`discord`** (`application/json`): `{"content": "...", "allowed_mentions": {"parse": []}}`
+- **`slack`** (`application/json`): `{"text": "..."}` (with `&`, `<`, and `>` escaped)
 - **`ntfy`** (`text/plain; charset=utf-8`): message text in the body with a `Title` HTTP header.
 
 ## BouncerServ commands

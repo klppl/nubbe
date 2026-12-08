@@ -179,6 +179,74 @@ func TestPayloadFormats(t *testing.T) {
 	}
 }
 
+func TestDiscordAllowedMentionsAndSlackEscaping(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	// Discord must disable all mention parsing via allowed_mentions.parse: [].
+	discordBody, _, _, err := formatPayload(deliveryJob{
+		network: "libera",
+		target:  "#ops",
+		sender:  "bob",
+		text:    "alice: @everyone @here <@&12345>",
+		kind:    "highlight",
+		at:      now,
+		format:  "discord",
+	})
+	if err != nil {
+		t.Fatalf("formatPayload(discord): %v", err)
+	}
+	var dp map[string]any
+	if err := json.Unmarshal(discordBody, &dp); err != nil {
+		t.Fatalf("unmarshal discord: %v", err)
+	}
+	am, ok := dp["allowed_mentions"].(map[string]any)
+	if !ok {
+		t.Fatalf("discord payload missing allowed_mentions: %s", discordBody)
+	}
+	parseVal, exists := am["parse"]
+	if !exists {
+		t.Fatalf("discord allowed_mentions missing parse: %s", discordBody)
+	}
+	parseSlice, ok := parseVal.([]any)
+	if !ok || len(parseSlice) != 0 {
+		t.Fatalf("discord allowed_mentions.parse = %#v, want empty JSON array []", parseVal)
+	}
+
+	// Slack must escape &, <, > so IRC text cannot inject <!channel> or spoofed links.
+	slackBody, _, _, err := formatPayload(deliveryJob{
+		network: "libera",
+		target:  "#ops",
+		sender:  "bob",
+		text:    "alice: <!channel> <!here> <https://evil.example|click> a & b",
+		kind:    "highlight",
+		at:      now,
+		format:  "slack",
+	})
+	if err != nil {
+		t.Fatalf("formatPayload(slack): %v", err)
+	}
+	var sp struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(slackBody, &sp); err != nil {
+		t.Fatalf("unmarshal slack: %v", err)
+	}
+	if strings.ContainsAny(sp.Text, "<>") {
+		t.Fatalf("slack text still contains raw angle brackets: %q", sp.Text)
+	}
+	for _, want := range []string{
+		"&lt;bob&gt;",
+		"&lt;!channel&gt;",
+		"&lt;!here&gt;",
+		"&lt;https://evil.example|click&gt;",
+		"a &amp; b",
+	} {
+		if !strings.Contains(sp.Text, want) {
+			t.Fatalf("slack text %q missing escaped %q", sp.Text, want)
+		}
+	}
+}
+
 func TestHighlightAndFilteringSemantics(t *testing.T) {
 	srv, reqs := newCaptureServer(t, http.StatusOK)
 	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})

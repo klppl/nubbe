@@ -961,6 +961,16 @@ type genericPayload struct {
 	Kind    string `json:"kind"`
 }
 
+var slackTextEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
+)
+
+type discordAllowedMentions struct {
+	Parse []string `json:"parse"`
+}
+
 func formatPayload(job deliveryJob) (body []byte, contentType string, headers map[string]string, err error) {
 	switch strings.ToLower(job.format) {
 	case "discord":
@@ -969,12 +979,16 @@ func formatPayload(job deliveryJob) (body []byte, contentType string, headers ma
 			content = truncateUTF8(content, discordMaxLen-3) + "..."
 		}
 		b, err := json.Marshal(struct {
-			Content string `json:"content"`
-		}{Content: content})
+			Content         string                 `json:"content"`
+			AllowedMentions discordAllowedMentions `json:"allowed_mentions"`
+		}{
+			Content:         content,
+			AllowedMentions: discordAllowedMentions{Parse: []string{}},
+		})
 		return b, "application/json", nil, err
 
 	case "slack":
-		text := formatChatLine(job, "*")
+		text := slackTextEscaper.Replace(formatChatLine(job, "*"))
 		b, err := json.Marshal(struct {
 			Text string `json:"text"`
 		}{Text: text})
