@@ -374,6 +374,41 @@ func TestSSRFDNSResolutionRefusal(t *testing.T) {
 	}
 }
 
+func TestSSRFExtendedPrefixesAndHeaderSanitization(t *testing.T) {
+	blocked := []string{
+		"0.1.2.3",
+		"0.255.255.254",
+		"64:ff9b::169.254.169.254",
+		"64:ff9b::127.0.0.1",
+		"64:ff9b:1::10.0.0.1",
+		"2002:7f00:0001::1",
+		"2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+		"192.0.2.1",
+		"198.51.100.42",
+		"203.0.113.9",
+		"2001:db8::1",
+		"3fff::1",
+	}
+	for _, s := range blocked {
+		ip := netip.MustParseAddr(s)
+		if !isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = false, want true", s)
+		}
+	}
+
+	// sanitizeHeader must strip all C0 controls (0x00..0x1f) and 0x7f.
+	raw := "Highlight in #\x02bold\x0304chan\x00\x07\x1b\x7f\r\n(libera)\t!"
+	got := sanitizeHeader(raw)
+	for i := 0; i < len(got); i++ {
+		if got[i] < 0x20 || got[i] == 0x7f {
+			t.Fatalf("sanitizeHeader(%q) left control byte 0x%02x in %q", raw, got[i], got)
+		}
+	}
+	if !strings.Contains(got, "#bold04chan") || !strings.Contains(got, "(libera)") {
+		t.Fatalf("sanitizeHeader(%q) = %q, unexpected text", raw, got)
+	}
+}
+
 func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	var logBuf bytes.Buffer
 	var statusCode atomic.Int32
