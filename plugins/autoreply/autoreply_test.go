@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
@@ -265,5 +267,41 @@ func TestPanelsAndActions(t *testing.T) {
 	// Unknown action fails.
 	if _, err := env.Manager.RunAction(ctx, pluginName, "bogus", netReq); err == nil {
 		t.Fatal("unknown action succeeded")
+	}
+}
+
+func TestLiveLoadedWithoutReconnect(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+	_ = env.Host.SetSetting(ctx, "alice", "", "default-message", "Away right now")
+
+	// Intentionally no env.Connected call: simulate plugin loaded/enabled while connected.
+	env.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User:    "alice",
+		Network: "libera",
+		Nick:    "alice",
+		Msg:     irc.MustParseMessage(":alice!a@host PRIVMSG alice :self echo"),
+	})
+	if sent := env.Backend.Sent(); len(sent) != 0 {
+		t.Fatalf("replied to self-echo: %+v", sent)
+	}
+
+	env.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User:    "alice",
+		Network: "libera",
+		Nick:    "alice",
+		Msg:     irc.MustParseMessage(":bob!b@host PRIVMSG alice :are you there?"),
+	})
+	sent := env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Msg.Command != "NOTICE" || sent[0].Msg.Params[0] != "bob" {
+		t.Fatalf("expected auto-reply via ev.Nick, got %+v", sent)
+	}
+
+	// Also works via Host.UpstreamNick when ev.Nick is empty.
+	env.Backend.UpstreamNicks["alice/oftc"] = "alice2"
+	env.Upstream("alice", "oftc", ":carol!c@host PRIVMSG alice2 :ping")
+	sent = env.Backend.Sent()
+	if len(sent) != 1 || sent[0].Network != "oftc" || sent[0].Msg.Params[0] != "carol" {
+		t.Fatalf("expected auto-reply via Host.UpstreamNick, got %+v", sent)
 	}
 }

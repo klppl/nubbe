@@ -39,6 +39,9 @@ type Backend struct {
 	// ClientCounts maps "user/network" (network may be empty) to the value
 	// returned by ClientCount.
 	ClientCounts map[string]int
+	// UpstreamNicks maps "user/network" to the current nick of an already
+	// connected upstream returned by UpstreamNick.
+	UpstreamNicks map[string]string
 	// NetworkNames maps users to the value returned by Networks.
 	NetworkNames map[string][]string
 	// SendErr, if set, is returned by the send methods.
@@ -51,10 +54,11 @@ var _ plugin.Backend = (*Backend)(nil)
 // NewBackend returns an empty Backend.
 func NewBackend() *Backend {
 	return &Backend{
-		values:       make(map[valueKey]string),
-		ClientCounts: make(map[string]int),
-		NetworkNames: make(map[string][]string),
-		Log:          slog.New(slog.DiscardHandler),
+		values:        make(map[valueKey]string),
+		ClientCounts:  make(map[string]int),
+		UpstreamNicks: make(map[string]string),
+		NetworkNames:  make(map[string][]string),
+		Log:           slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -127,6 +131,13 @@ func (b *Backend) ClientCount(user, network string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.ClientCounts[user+"/"+network]
+}
+
+func (b *Backend) UpstreamNick(user, network string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	nick, ok := b.UpstreamNicks[user+"/"+network]
+	return nick, ok && nick != ""
 }
 
 func (b *Backend) Networks(user string) []string {

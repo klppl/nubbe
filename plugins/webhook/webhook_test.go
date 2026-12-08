@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
@@ -887,4 +889,59 @@ func TestServerSettings(t *testing.T) {
 		t.Fatalf("typed options = %v, %v", cfg, err)
 	}
 	plugintest.New(t, New, cfg)
+}
+
+func TestLiveLoadedWithoutReconnect(t *testing.T) {
+	srv, reqs := newCaptureServer(t, http.StatusOK)
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL+"/hook")
+	// Note: intentionally no env.Connected call to simulate a live-loaded/reconfigured plugin.
+
+	dispatch := func(nick, line string) {
+		ev := &plugin.MessageEvent{
+			User:    "alice",
+			Network: "libera",
+			Nick:    nick,
+			Msg:     irc.MustParseMessage(line),
+		}
+		env.Manager.UpstreamMessage(ctx, ev)
+	}
+
+	// Self-echo must be filtered using ev.Nick.
+	dispatch("alice", ":alice!a@host PRIVMSG #ops :hey alice")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+
+	// Private message must be classified as private using ev.Nick.
+	dispatch("alice", ":bob!b@host PRIVMSG alice :hello pm")
+	req := waitReq(t, reqs)
+	var gp genericPayload
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal pm: %v", err)
+	}
+	if gp.Kind != "private" || gp.Text != "hello pm" {
+		t.Fatalf("pm payload = %+v, want kind=private", gp)
+	}
+
+	// Channel highlight must match ev.Nick.
+	dispatch("alice", ":bob!b@host PRIVMSG #ops :ping alice")
+	req = waitReq(t, reqs)
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal highlight: %v", err)
+	}
+	if gp.Kind != "highlight" || gp.Text != "ping alice" {
+		t.Fatalf("highlight payload = %+v, want kind=highlight", gp)
+	}
+
+	// Fallback to Host.UpstreamNick when ev.Nick is empty.
+	env.Backend.UpstreamNicks["alice/oftc"] = "alice_oftc"
+	env.Upstream("alice", "oftc", ":bob!b@host PRIVMSG alice_oftc :pm via host")
+	req = waitReq(t, reqs)
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal host pm: %v", err)
+	}
+	if gp.Kind != "private" || gp.Network != "oftc" {
+		t.Fatalf("host pm payload = %+v, want kind=private network=oftc", gp)
+	}
 }

@@ -340,12 +340,35 @@ func isQ(prefix *irc.Prefix) bool {
 	return prefix.Host == "" || strings.EqualFold(prefix.Host, qHost)
 }
 
+func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) *session {
+	key := sessionKey(user, network)
+	if s := p.sessions[key]; s != nil {
+		if s.nick == "" && nick != "" {
+			s.nick = nick
+		}
+		return s
+	}
+	if h == nil {
+		return nil
+	}
+	if nick == "" {
+		var ok bool
+		nick, ok = h.UpstreamNick(user, network)
+		if !ok {
+			return nil
+		}
+	}
+	s := &session{host: h, nick: nick, echoes: make(map[string]int)}
+	p.sessions[key] = s
+	return s
+}
+
 // OnUpstreamMessage drives the login and hides it from clients and history.
 func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(ev.User, ev.Network)]
+	s := p.ensureSessionLocked(ev.Host, ev.User, ev.Network, ev.Nick)
 	if s == nil {
 		return plugin.Continue
 	}
@@ -526,20 +549,24 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 
 	p.mu.Lock()
 	s := p.sessions[sessionKey(cc.User, network)]
+	connected := s != nil
+	if !connected {
+		_, connected = h.UpstreamNick(cc.User, network)
+	}
 	var state string
 	switch {
-	case s == nil:
+	case !connected:
 		state = "not connected"
-	case s.phase == phaseChallenge || s.phase == phaseAuth:
+	case s != nil && (s.phase == phaseChallenge || s.phase == phaseAuth):
 		state = "logging in"
-	case s.phase == phaseHide:
+	case s != nil && s.phase == phaseHide:
 		state = "logged in as " + s.account + ", waiting for +x"
-	case s.phase == phaseDone && s.account != "":
+	case s != nil && s.phase == phaseDone && s.account != "":
 		state = "logged in as " + s.account
 		if s.hidden {
 			state += " (host hidden)"
 		}
-	case s.phase == phaseFailed:
+	case s != nil && s.phase == phaseFailed:
 		state = "login failed: " + s.lastError
 	default:
 		state = "not logged in"
@@ -555,7 +582,7 @@ func (p *Plugin) authNow(h plugin.Host, user, network string) (string, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(user, network)]
+	s := p.ensureSessionLocked(h, user, network, "")
 	if s == nil {
 		return "", fmt.Errorf("%s is not connected", network)
 	}
@@ -628,6 +655,10 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 
 	p.mu.Lock()
 	s := p.sessions[sessionKey(req.User, req.Network)]
+	connected := s != nil
+	if !connected {
+		_, connected = h.UpstreamNick(req.User, req.Network)
+	}
 	account := configuredAccount
 	loggedIn := "No"
 	var lastResult string
@@ -638,18 +669,18 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		return " (" + t.UTC().Format(time.RFC3339) + ")"
 	}
 	switch {
-	case s == nil:
+	case !connected:
 		lastResult = "Not connected"
-	case s.phase == phaseChallenge || s.phase == phaseAuth:
+	case s != nil && (s.phase == phaseChallenge || s.phase == phaseAuth):
 		loggedIn = "In progress"
 		lastResult = "Logging in" + formatAt(s.lastAuth)
-	case s.phase == phaseHide:
+	case s != nil && s.phase == phaseHide:
 		if s.account != "" {
 			account = s.account
 		}
 		loggedIn = "Yes"
 		lastResult = "Logged in, waiting for +x" + formatAt(s.lastResultAt)
-	case s.phase == phaseDone && s.account != "":
+	case s != nil && s.phase == phaseDone && s.account != "":
 		account = s.account
 		loggedIn = "Yes"
 		if s.hidden {
@@ -658,7 +689,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		} else {
 			lastResult = "Logged in" + formatAt(s.lastResultAt)
 		}
-	case s.phase == phaseFailed:
+	case s != nil && s.phase == phaseFailed:
 		lastResult = "Failed: " + s.lastError + formatAt(s.lastResultAt)
 	default:
 		lastResult = "Not logged in"

@@ -397,12 +397,40 @@ func containsAny(s string, subs []string) bool {
 	return false
 }
 
+func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) *session {
+	key := sessionKey(user, network)
+	if s := p.sessions[key]; s != nil {
+		if s.nick == "" && nick != "" {
+			s.nick = nick
+		}
+		return s
+	}
+	if h == nil {
+		return nil
+	}
+	if nick == "" {
+		var ok bool
+		nick, ok = h.UpstreamNick(user, network)
+		if !ok {
+			return nil
+		}
+	}
+	s := &session{
+		host:    h,
+		nick:    nick,
+		desired: desiredNick(h, user, network, nick),
+		echoes:  make(map[string]int),
+	}
+	p.sessions[key] = s
+	return s
+}
+
 // OnUpstreamMessage tracks the identification, the nick and its holder.
 func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(ev.User, ev.Network)]
+	s := p.ensureSessionLocked(ev.Host, ev.User, ev.Network, ev.Nick)
 	if s == nil {
 		return plugin.Continue
 	}
@@ -548,6 +576,13 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 
 	p.mu.Lock()
 	s := p.sessions[sessionKey(cc.User, network)]
+	liveNick := ""
+	connected := s != nil
+	if !connected {
+		liveNick, connected = h.UpstreamNick(cc.User, network)
+	} else {
+		liveNick = s.nick
+	}
 	desired := h.Setting(cc.User, network, keyNick)
 	if desired == "" && s != nil {
 		desired = s.desired
@@ -555,25 +590,28 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	if desired == "" {
 		desired, _ = h.Store().Get(cc.User, network, storeNick)
 	}
+	if desired == "" {
+		desired = liveNick
+	}
 	account := h.Setting(cc.User, network, keyAccount)
 	if account == "" {
 		account = desired
 	}
 	var state string
 	switch {
-	case s == nil:
+	case !connected:
 		state = "not connected"
-	case s.phase == phaseIdentifying:
+	case s != nil && s.phase == phaseIdentifying:
 		state = "identifying"
-	case s.phase == phaseIdentified:
+	case s != nil && s.phase == phaseIdentified:
 		state = "identified"
-	case s.phase == phaseFailed:
+	case s != nil && s.phase == phaseFailed:
 		state = "identification failed: " + s.lastError
 	default:
 		state = "not identified"
 	}
-	if s != nil {
-		state += ", nick " + s.nick
+	if connected {
+		state += ", nick " + liveNick
 	}
 	p.mu.Unlock()
 
@@ -596,7 +634,7 @@ func (p *Plugin) identifyNow(h plugin.Host, user, network string) (string, error
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(user, network)]
+	s := p.ensureSessionLocked(h, user, network, "")
 	if s == nil {
 		return "", fmt.Errorf("%s is not connected", network)
 	}
@@ -607,7 +645,7 @@ func (p *Plugin) identifyNow(h plugin.Host, user, network string) (string, error
 func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := p.sessions[sessionKey(user, network)]
+	s := p.ensureSessionLocked(h, user, network, "")
 	if s == nil {
 		return "", fmt.Errorf("%s is not connected", network)
 	}
@@ -690,12 +728,22 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 
 	p.mu.Lock()
 	s := p.sessions[sessionKey(req.User, req.Network)]
+	liveNick := ""
+	connected := s != nil
+	if !connected {
+		liveNick, connected = h.UpstreamNick(req.User, req.Network)
+	} else {
+		liveNick = s.nick
+	}
 	desired := h.Setting(req.User, req.Network, keyNick)
 	if desired == "" && s != nil {
 		desired = s.desired
 	}
 	if desired == "" {
 		desired, _ = h.Store().Get(req.User, req.Network, storeNick)
+	}
+	if desired == "" {
+		desired = liveNick
 	}
 	account := h.Setting(req.User, req.Network, keyAccount)
 	if account == "" {
@@ -710,20 +758,20 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		}
 		return " (" + t.UTC().Format(time.RFC3339) + ")"
 	}
-	if s == nil {
+	if !connected {
 		lastResult = "Not connected"
 	} else {
-		if s.nick != "" {
-			currentNick = s.nick
+		if liveNick != "" {
+			currentNick = liveNick
 		}
-		switch s.phase {
-		case phaseIdentifying:
+		switch {
+		case s != nil && s.phase == phaseIdentifying:
 			identified = "In progress"
 			lastResult = "Identifying"
-		case phaseIdentified:
+		case s != nil && s.phase == phaseIdentified:
 			identified = "Yes"
 			lastResult = "Identified" + formatAt(s.lastResultAt)
-		case phaseFailed:
+		case s != nil && s.phase == phaseFailed:
 			lastResult = "Failed: " + s.lastError + formatAt(s.lastResultAt)
 		default:
 			lastResult = "Not identified"

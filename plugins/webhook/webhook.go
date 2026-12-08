@@ -587,7 +587,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	}
 
-	curNick := p.currentNick(ev.User, ev.Network)
+	curNick := ev.Nick
+	if curNick == "" {
+		curNick = p.currentNick(ev.User, ev.Network)
+	}
+	if curNick == "" {
+		curNick, _ = ev.Host.UpstreamNick(ev.User, ev.Network)
+	}
 	if curNick != "" && strings.EqualFold(sender, curNick) {
 		return plugin.Continue
 	}
@@ -666,7 +672,11 @@ func (p *Plugin) handleNickChange(ev *plugin.MessageEvent) {
 	}
 	key := userNet{ev.User, ev.Network}
 	p.mu.Lock()
-	if cur, ok := p.nicks[key]; ok && strings.EqualFold(cur, ev.Msg.Prefix.Name) {
+	cur := p.nicks[key]
+	if cur == "" {
+		cur = ev.Nick
+	}
+	if cur != "" && strings.EqualFold(cur, ev.Msg.Prefix.Name) {
 		p.nicks[key] = ev.Msg.Params[0]
 	}
 	p.mu.Unlock()

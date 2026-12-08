@@ -246,6 +246,19 @@ func (h *serverPluginHost) ClientCount(username, network string) int {
 	return (*counts)[network]
 }
 
+func (h *serverPluginHost) UpstreamNick(username, network string) (string, bool) {
+	u := h.srv.getUser(username)
+	if u == nil {
+		return "", false
+	}
+	nicks := u.pluginUpstreamNicks.Load()
+	if nicks == nil {
+		return "", false
+	}
+	nick, ok := (*nicks)[network]
+	return nick, ok
+}
+
 func (h *serverPluginHost) Networks(username string) []string {
 	return h.srv.pluginData.networks(username)
 }
@@ -268,4 +281,16 @@ func (u *user) updatePluginClientCounts() {
 		}
 	}
 	u.pluginClientCounts.Store(&counts)
+}
+
+// updatePluginUpstreamNicks recomputes the per-network registered upstream
+// nicks exposed to plugins. It must be called on the user goroutine.
+func (u *user) updatePluginUpstreamNicks() {
+	nicks := make(map[string]string, len(u.networks))
+	for _, n := range u.networks {
+		if n.conn != nil && n.conn.registered && n.conn.nick != "" {
+			nicks[n.GetName()] = n.conn.nick
+		}
+	}
+	u.pluginUpstreamNicks.Store(&nicks)
 }

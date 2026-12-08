@@ -175,9 +175,15 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   no-op on a resumed event. Lines the server sent while nubbed was away are
   then dispatched to `OnUpstreamMessage` like live traffic, with their
   original `time` tag.
-- **Client state.** `Host.ClientCount(user, network)` returns the number of
-  connected clients (e.g. to notify only when nobody is attached);
-  `Host.Networks(user)` and `Host.Users()` enumerate users and networks.
+- **Client and upstream state.** `Host.ClientCount(user, network)` returns the
+  number of connected clients (e.g. to notify only when nobody is attached);
+  `Host.UpstreamNick(user, network)` returns the user's current nickname and
+  `true` when that network's upstream connection is registered (or `"", false`
+  when disconnected); `Host.Networks(user)` and `Host.Users()` enumerate users
+  and networks. Plugins can be loaded, reconfigured, or enabled while networks
+  are already connected, so message hooks should prefer `ev.Nick` and stateful
+  commands, panels, or hooks should consult `Host.UpstreamNick` rather than
+  relying only on `OnUpstreamConnected`.
 - **Auth hooks.** `AuthHook` observes client connections
   (`OnConnectionAttempt`, return `Drop` to refuse by IP) and login results
   (`OnAuthResult`). Nubbe calls `OnConnectionAttempt` on accept, before
@@ -217,6 +223,9 @@ storage and settings never leak between plugins.
   per-downstream capabilities) and rewrites `NOTICE` target `*` to each
   downstream's current nick.
 - `Host.Logger()` returns the server logger tagged with `component=plugin`.
+- `Host.UpstreamNick(user, network)` reads a lock-free per-user snapshot
+  updated on the user goroutine when an upstream registers, changes nick, or
+  disconnects.
 
 ## Core choke points
 

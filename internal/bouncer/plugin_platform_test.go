@@ -191,3 +191,62 @@ func TestPluginDataCache(t *testing.T) {
 		t.Fatalf("rows left after deletes: %v", rows)
 	}
 }
+
+func TestServer_pluginUpstreamNickAndLiveLoad(t *testing.T) {
+	db := createTempSqliteDB(t)
+	user := createTestUser(t, db)
+	network, upstream := createTestUpstream(t, db, user)
+	defer upstream.Close()
+
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("failed to start server: %v", err)
+	}
+	defer srv.Shutdown()
+
+	uc := mustAccept(t, upstream)
+	defer uc.Close()
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+	roundtrip(t, uc)
+
+	// Live-load a plugin after the upstream network is already connected.
+	admin := srv.AdminService()
+	if err := admin.LoadServerPlugin(context.Background(), joinHoldTestPluginName, nil); err != nil {
+		t.Fatalf("LoadServerPlugin: %v", err)
+	}
+	host := srv.pluginManager().HostFor(joinHoldTestPluginName)
+	if host == nil {
+		t.Fatal("HostFor returned nil after live load")
+	}
+
+	nick, ok := host.UpstreamNick(testUsername, network.Name)
+	if !ok || nick != testUsername {
+		t.Fatalf("UpstreamNick after live load = (%q, %v), want (%q, true)", nick, ok, testUsername)
+	}
+
+	// Upstream NICK change updates UpstreamNick.
+	uc.WriteMessage(&irc.Message{
+		Prefix:  &irc.Prefix{Name: testUsername, User: "u", Host: "host"},
+		Command: "NICK",
+		Params:  []string{"new_nick"},
+	})
+	roundtrip(t, uc)
+
+	nick, ok = host.UpstreamNick(testUsername, network.Name)
+	if !ok || nick != "new_nick" {
+		t.Fatalf("UpstreamNick after NICK = (%q, %v), want (\"new_nick\", true)", nick, ok)
+	}
+
+	// Closing upstream clears UpstreamNick.
+	uc.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := host.UpstreamNick(testUsername, network.Name); !ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("UpstreamNick still reported connected after upstream disconnect")
+}

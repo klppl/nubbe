@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
@@ -453,5 +455,68 @@ func TestResumedDoesNotIdentify(t *testing.T) {
 	p.mu.Unlock()
 	if s == nil || s.phase != phaseIdle || s.nick != "alice_" || s.release != nil {
 		t.Fatalf("session = %+v, want idle and tracking the nick", s)
+	}
+}
+
+func TestLiveLoadedWithoutReconnect(t *testing.T) {
+	env, _ := newEnv(t)
+	ctx := context.Background()
+	set(t, env, keyPassword, secret)
+	set(t, env, keyNick, "alice")
+	set(t, env, keyKeepnick, "true")
+
+	// Simulate an already-connected upstream without OnUpstreamConnected.
+	env.Backend.UpstreamNicks[user+"/"+network] = "alice_"
+
+	// Status command and Web UI panel must reflect the live connection.
+	replies, err := env.Command(user, network, false, "nickserv", "status")
+	if err != nil {
+		t.Fatalf("nickserv status: %v", err)
+	}
+	if joined := strings.Join(replies, "\n"); strings.Contains(joined, "not connected") || !strings.Contains(joined, "alice_") {
+		t.Fatalf("status replies = %q, want connected with nick alice_", joined)
+	}
+
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
+	panels, _, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if got := panels[0].Rows[0].Cells; got[2] != "alice_" || got[4] == "Not connected" {
+		t.Fatalf("panel row = %v, want connected nick alice_", got)
+	}
+
+	// Identify command must work without reconnect.
+	if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
+		t.Fatalf("nickserv identify: %v", err)
+	}
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG NickServ :IDENTIFY alice " + secret}) {
+		t.Fatalf("identify sent = %v", got)
+	}
+
+	// Regain action must work on a fresh plugin instance without prior commands.
+	env2, _ := newEnv(t)
+	set(t, env2, keyNick, "alice")
+	set(t, env2, keyKeepnick, "true")
+	env2.Backend.UpstreamNicks[user+"/"+network] = "alice_"
+	if _, err := env2.Manager.RunAction(ctx, pluginName, "regain", netReq); err != nil {
+		t.Fatalf("regain action: %v", err)
+	}
+	if got := lines(env2.Backend.Sent()); !slices.Equal(got, []string{"up NICK alice"}) {
+		t.Fatalf("regain sent = %v", got)
+	}
+
+	// Keepnick on QUIT works on a fresh plugin instance without prior commands.
+	env3, _ := newEnv(t)
+	set(t, env3, keyNick, "alice")
+	set(t, env3, keyKeepnick, "true")
+	env3.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User:    user,
+		Network: network,
+		Nick:    "alice_",
+		Msg:     irc.MustParseMessage(":alice!u@h QUIT :gone"),
+	})
+	if got := lines(env3.Backend.Sent()); !slices.Equal(got, []string{"up NICK alice"}) {
+		t.Fatalf("keepnick sent = %v", got)
 	}
 }

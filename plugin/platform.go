@@ -161,6 +161,10 @@ type Backend interface {
 	// ClientCount returns the number of connected downstream clients of the
 	// user bound to network ("" counts all of the user's clients).
 	ClientCount(user, network string) int
+	// UpstreamNick returns the user's current nickname on the named network
+	// and true if its upstream connection is registered, or ("", false) when
+	// disconnected or unknown.
+	UpstreamNick(user, network string) (string, bool)
 	// Networks returns the names of the user's networks.
 	Networks(user string) []string
 	// Users returns the usernames of all loaded users.

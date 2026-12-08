@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
@@ -518,5 +520,67 @@ func TestResumedDoesNotLogIn(t *testing.T) {
 	p.mu.Unlock()
 	if s == nil || s.phase != phaseIdle || s.nick != "alice" {
 		t.Fatalf("session = %+v, want idle and tracking the nick", s)
+	}
+}
+
+func TestLiveLoadedWithoutReconnect(t *testing.T) {
+	env, _ := newEnv(t)
+	ctx := context.Background()
+	set(t, env, keyUsername, account)
+	set(t, env, keyPassword, secret)
+
+	// Simulate an already-connected upstream without OnUpstreamConnected.
+	env.Backend.UpstreamNicks[user+"/"+network] = "alice"
+
+	// Status command and Web UI panel must reflect the live connection.
+	replies, err := env.Command(user, network, false, "qauth", "status")
+	if err != nil {
+		t.Fatalf("qauth status: %v", err)
+	}
+	if joined := strings.Join(replies, "\n"); strings.Contains(joined, "not connected") {
+		t.Fatalf("status replies = %q, want connected", joined)
+	}
+
+	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
+	panels, _, err := env.Manager.PluginUI(ctx, pluginName, netReq)
+	if err != nil {
+		t.Fatalf("PluginUI: %v", err)
+	}
+	if got := panels[0].Rows[0].Cells; got[3] == "Not connected" {
+		t.Fatalf("panel row = %v, want connected", got)
+	}
+
+	// qauth auth command must initiate login without reconnect.
+	if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
+		t.Fatalf("qauth auth: %v", err)
+	}
+	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG Q@CServe.quakenet.org CHALLENGE"}) {
+		t.Fatalf("auth sent = %v", got)
+	}
+
+	// Login action on a fresh plugin instance also works without reconnect.
+	env2, _ := newEnv(t)
+	set(t, env2, keyUsername, account)
+	set(t, env2, keyPassword, secret)
+	env2.Backend.UpstreamNicks[user+"/"+network] = "alice"
+	if _, err := env2.Manager.RunAction(ctx, pluginName, "login", netReq); err != nil {
+		t.Fatalf("login action: %v", err)
+	}
+	if got := lines(env2.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG Q@CServe.quakenet.org CHALLENGE"}) {
+		t.Fatalf("login action sent = %v", got)
+	}
+
+	// Upstream Q notice on a fresh instance creates session and triggers re-auth.
+	env3, _ := newEnv(t)
+	set(t, env3, keyUsername, account)
+	set(t, env3, keyPassword, secret)
+	env3.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
+		User:    user,
+		Network: network,
+		Nick:    "alice",
+		Msg:     irc.MustParseMessage(qPrefix + " NOTICE alice :You are not authed."),
+	})
+	if got := lines(env3.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG Q@CServe.quakenet.org CHALLENGE"}) {
+		t.Fatalf("re-auth sent = %v", got)
 	}
 }
