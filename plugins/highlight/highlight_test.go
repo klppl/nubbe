@@ -156,6 +156,68 @@ func TestHighlightIgnoresNonMatchingAndNonPrivmsg(t *testing.T) {
 	}
 }
 
+func TestHighlightSkipsOwnEchoAndHandlesCTCP(t *testing.T) {
+	m, err := plugin.NewManager([]plugin.PluginConfig{
+		{
+			Name:   "highlight",
+			Config: map[string][]string{"keyword": {"urgent", "version", "action"}},
+		},
+	}, plugin.Options{})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	host := &fakeHost{logger: slog.Default()}
+	ctx := context.Background()
+
+	// Own echoed message (case-insensitive nick match), non-ACTION CTCP, and
+	// CTCP ACTION verb itself must not trigger highlights.
+	skipped := []string{
+		":Alice!a@host PRIVMSG #ops :this is urgent",
+		":alice!a@host PRIVMSG #ops :\x01ACTION flags urgent issue\x01",
+		":bob!b@host PRIVMSG alice :\x01VERSION\x01",
+		":bob!b@host PRIVMSG #ops :\x01PING urgent\x01",
+		":bob!b@host PRIVMSG #ops :\x01ACTION waves hello\x01",
+	}
+	for _, raw := range skipped {
+		ev := &plugin.MessageEvent{
+			User:    "alice",
+			Network: "libera",
+			Nick:    "alice",
+			Msg:     irc.MustParseMessage(raw),
+			Host:    host,
+		}
+		if got := m.UpstreamMessage(ctx, ev); got != plugin.Continue {
+			t.Fatalf("%q: got %v, want Continue", raw, got)
+		}
+	}
+	if len(host.downstream) != 0 {
+		t.Fatalf("expected 0 downstream notices for own echo and non-ACTION CTCP, got %d: %+v", len(host.downstream), host.downstream)
+	}
+
+	// CTCP ACTION from another user matches on its text and strips \x01 framing.
+	ev := &plugin.MessageEvent{
+		User:    "alice",
+		Network: "libera",
+		Nick:    "alice",
+		Msg:     irc.MustParseMessage(":bob!b@host PRIVMSG #ops :\x01ACTION reports an urgent outage\x01"),
+		Host:    host,
+	}
+	if got := m.UpstreamMessage(ctx, ev); got != plugin.Continue {
+		t.Fatalf("ACTION: got %v, want Continue", got)
+	}
+	if len(host.downstream) != 1 {
+		t.Fatalf("downstream sends = %d, want 1", len(host.downstream))
+	}
+	body := host.downstream[0].msg.Trailing()
+	if strings.Contains(body, "\x01") {
+		t.Fatalf("ACTION notice leaked raw CTCP bytes: %q", body)
+	}
+	if !strings.Contains(body, "bob") || !strings.Contains(body, "reports an urgent outage") {
+		t.Fatalf("unexpected ACTION notice text: %q", body)
+	}
+}
+
 func TestHighlightConfigureValidation(t *testing.T) {
 	p := highlight.New().(*highlight.Plugin)
 

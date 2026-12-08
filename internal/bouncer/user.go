@@ -689,6 +689,8 @@ type user struct {
 	numDownstreamConns atomic.Int64
 	// pluginClientCounts maps network names ("" for all) to client counts.
 	pluginClientCounts atomic.Pointer[map[string]int]
+	// pluginUpstreamNicks maps connected, registered network names to their current nick.
+	pluginUpstreamNicks atomic.Pointer[map[string]string]
 	// isAdmin mirrors User.Admin for goroutines other than the user
 	// goroutine (e.g. network connection goroutines).
 	isAdmin atomic.Bool
@@ -825,6 +827,7 @@ func (u *user) run() {
 
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
+			u.updatePluginUpstreamNicks()
 
 			uc.updateAway(ctx)
 			uc.updateMonitor(ctx)
@@ -1075,6 +1078,7 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 	}()
 
 	uc.network.conn = nil
+	u.updatePluginUpstreamNicks()
 
 	uc.stopRegainNickTimer()
 	uc.abortPendingCommands()
@@ -1158,6 +1162,7 @@ func (u *user) removeNetwork(network *network) {
 	for i, net := range u.networks {
 		if net == network {
 			u.networks = append(u.networks[:i], u.networks[i+1:]...)
+			u.updatePluginUpstreamNicks()
 			return
 		}
 	}

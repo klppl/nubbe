@@ -26,7 +26,11 @@ Run these commands in BouncerServ on the relevant network.
 The per-network `mark` setting adds a prefix to successfully decrypted text
 and defaults to empty. Set it to `"[enc] "` to mark decrypted messages.
 `encrypt-outgoing` defaults to `true`. Turning it off keeps incoming decryption
-active. Both settings are available through the generic plugin controls.
+active. `accept-keyx` controls unsolicited `DH1080_INIT` notices and defaults
+to `new-cbc` (accept only CBC exchanges for peers without an existing key);
+other values are `replace-cbc` (allow CBC re-keying), `any` (allow replacing
+keys and ECB mode), and `off` (only answer exchanges you start with
+`fish keyx`). All settings are available through the generic plugin controls.
 
 ## Web UI
 
@@ -50,11 +54,12 @@ Nubbe decrypts before delivering messages to clients and recording chat history.
 Keys are stored in the bouncer database. Avoid issuing key commands while IRC
 traffic debug logging or client transcript recording is active.
 
-Nubbe answers valid DH1080 INIT notices addressed to its nick and stores the
-resulting key, replacing any previous key for that peer. Exchange messages are
-hidden from clients and history, and BouncerServ sends a confirmation. DH1080
-is unauthenticated, so an intermediary can substitute a key. FiSH's Blowfish
-formats also lack message authentication.
+By default (`accept-keyx = new-cbc`), Nubbe answers valid CBC `DH1080_INIT`
+notices addressed to its nick only when no key is stored for that peer, refusing
+key overwrites and ECB downgrades. Incoming exchanges are rate-limited per user
+and per peer. Exchange messages are hidden from clients and history, and
+BouncerServ sends a confirmation. DH1080 is unauthenticated, so an intermediary
+can substitute a key. FiSH's Blowfish formats also lack message authentication.
 
 This implementation uses the requested random bytes after the NUL terminator.
 Peers that only strip trailing NULs may display those padding bytes. Nubbe can

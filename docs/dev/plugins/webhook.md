@@ -49,14 +49,15 @@ UI, `BouncerServ` (`plugin set webhook <key> <value>`), or `nubbectl api plugin`
 
 - **`generic`** (`application/json`):
   `{"network": "...", "target": "...", "sender": "...", "text": "...", "time": "RFC3339", "kind": "highlight|private|test|summary"}`
-- **`discord`** (`application/json`): `{"content": "..."}`
-- **`slack`** (`application/json`): `{"text": "..."}`
+- **`discord`** (`application/json`): `{"content": "...", "allowed_mentions": {"parse": []}}`
+- **`slack`** (`application/json`): `{"text": "..."}` (with `&`, `<`, and `>` escaped)
 - **`ntfy`** (`text/plain; charset=utf-8`): message text in the body with a `Title` HTTP header.
 
 ## BouncerServ commands
 
-- `webhook test`: sends a single test notification to your configured webhook
-  and reports success (HTTP status) or failure without ever printing the URL.
+- `webhook test`: queues a single test notification to your configured webhook
+  in the background and reports success (HTTP status) or failure via a
+  `BouncerServ` notice without blocking the event loop or printing the URL.
 
 ## Web UI
 

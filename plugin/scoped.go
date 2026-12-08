@@ -189,6 +189,10 @@ func (h *scopedHost) ClientCount(user, network string) int {
 	return h.backend.ClientCount(user, network)
 }
 
+func (h *scopedHost) UpstreamNick(user, network string) (string, bool) {
+	return h.backend.UpstreamNick(user, network)
+}
+
 func (h *scopedHost) Networks(user string) []string {
 	return h.backend.Networks(user)
 }

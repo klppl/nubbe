@@ -13,11 +13,22 @@ import (
 )
 
 var (
+	thisNetV4       = netip.MustParsePrefix("0.0.0.0/8")
 	cgnatPrefix     = netip.MustParsePrefix("100.64.0.0/10")
 	ietfProtoPrefix = netip.MustParsePrefix("192.0.0.0/24")
+	docTestNet1V4   = netip.MustParsePrefix("192.0.2.0/24")
 	benchPrefix     = netip.MustParsePrefix("198.18.0.0/15")
+	docTestNet2V4   = netip.MustParsePrefix("198.51.100.0/24")
+	docTestNet3V4   = netip.MustParsePrefix("203.0.113.0/24")
 	reservedV4      = netip.MustParsePrefix("240.0.0.0/4")
-	discardV6       = netip.MustParsePrefix("100::/64")
+
+	nat64WellKnownV6 = netip.MustParsePrefix("64:ff9b::/96")
+	nat64LocalV6     = netip.MustParsePrefix("64:ff9b:1::/48")
+	discardV6        = netip.MustParsePrefix("100::/64")
+	teredoV6         = netip.MustParsePrefix("2001::/32")
+	docV6            = netip.MustParsePrefix("2001:db8::/32")
+	sixToFourV6      = netip.MustParsePrefix("2002::/16")
+	doc3fffV6        = netip.MustParsePrefix("3fff::/20")
 )
 
 type ipResolver interface {
@@ -55,13 +66,23 @@ func isBlockedIP(addr netip.Addr) bool {
 		return true
 	}
 	if addr.Is4() {
-		if cgnatPrefix.Contains(addr) ||
+		if thisNetV4.Contains(addr) ||
+			cgnatPrefix.Contains(addr) ||
 			ietfProtoPrefix.Contains(addr) ||
+			docTestNet1V4.Contains(addr) ||
 			benchPrefix.Contains(addr) ||
+			docTestNet2V4.Contains(addr) ||
+			docTestNet3V4.Contains(addr) ||
 			reservedV4.Contains(addr) {
 			return true
 		}
-	} else if discardV6.Contains(addr) {
+	} else if nat64WellKnownV6.Contains(addr) ||
+		nat64LocalV6.Contains(addr) ||
+		discardV6.Contains(addr) ||
+		teredoV6.Contains(addr) ||
+		docV6.Contains(addr) ||
+		sixToFourV6.Contains(addr) ||
+		doc3fffV6.Contains(addr) {
 		return true
 	}
 	return false

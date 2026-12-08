@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/irc.v4"
+
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
@@ -51,6 +53,21 @@ func waitReq(t *testing.T, ch <-chan capturedReq) capturedReq {
 		t.Fatal("timed out waiting for webhook HTTP request")
 		return capturedReq{}
 	}
+}
+
+func waitTestNotice(t *testing.T, env *plugintest.Env, user, network string) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range env.Backend.Sent() {
+			if !s.Upstream && s.User == user && s.Network == network && s.Msg.Command == "NOTICE" {
+				return s.Msg.Trailing()
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for async webhook test notice for %s/%s", user, network)
+	return ""
 }
 
 func assertNoReq(t *testing.T, ch <-chan capturedReq, wait time.Duration) {
@@ -176,6 +193,74 @@ func TestPayloadFormats(t *testing.T) {
 	}
 	if string(req.Body) != "<bob> alice: deploy done" {
 		t.Fatalf("ntfy body = %q", string(req.Body))
+	}
+}
+
+func TestDiscordAllowedMentionsAndSlackEscaping(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	// Discord must disable all mention parsing via allowed_mentions.parse: [].
+	discordBody, _, _, err := formatPayload(deliveryJob{
+		network: "libera",
+		target:  "#ops",
+		sender:  "bob",
+		text:    "alice: @everyone @here <@&12345>",
+		kind:    "highlight",
+		at:      now,
+		format:  "discord",
+	})
+	if err != nil {
+		t.Fatalf("formatPayload(discord): %v", err)
+	}
+	var dp map[string]any
+	if err := json.Unmarshal(discordBody, &dp); err != nil {
+		t.Fatalf("unmarshal discord: %v", err)
+	}
+	am, ok := dp["allowed_mentions"].(map[string]any)
+	if !ok {
+		t.Fatalf("discord payload missing allowed_mentions: %s", discordBody)
+	}
+	parseVal, exists := am["parse"]
+	if !exists {
+		t.Fatalf("discord allowed_mentions missing parse: %s", discordBody)
+	}
+	parseSlice, ok := parseVal.([]any)
+	if !ok || len(parseSlice) != 0 {
+		t.Fatalf("discord allowed_mentions.parse = %#v, want empty JSON array []", parseVal)
+	}
+
+	// Slack must escape &, <, > so IRC text cannot inject <!channel> or spoofed links.
+	slackBody, _, _, err := formatPayload(deliveryJob{
+		network: "libera",
+		target:  "#ops",
+		sender:  "bob",
+		text:    "alice: <!channel> <!here> <https://evil.example|click> a & b",
+		kind:    "highlight",
+		at:      now,
+		format:  "slack",
+	})
+	if err != nil {
+		t.Fatalf("formatPayload(slack): %v", err)
+	}
+	var sp struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(slackBody, &sp); err != nil {
+		t.Fatalf("unmarshal slack: %v", err)
+	}
+	if strings.ContainsAny(sp.Text, "<>") {
+		t.Fatalf("slack text still contains raw angle brackets: %q", sp.Text)
+	}
+	for _, want := range []string{
+		"&lt;bob&gt;",
+		"&lt;!channel&gt;",
+		"&lt;!here&gt;",
+		"&lt;https://evil.example|click&gt;",
+		"a &amp; b",
+	} {
+		if !strings.Contains(sp.Text, want) {
+			t.Fatalf("slack text %q missing escaped %q", sp.Text, want)
+		}
 	}
 }
 
@@ -327,9 +412,10 @@ func TestSSRFProtection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("webhook test returned error: %v", err)
 	}
-	joined := strings.Join(replies, "\n")
-	if !strings.Contains(joined, "disallowed") {
-		t.Fatalf("expected SSRF refusal reply, got: %q", joined)
+	notice := waitTestNotice(t, env, "alice", "libera")
+	joined := strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "disallowed") {
+		t.Fatalf("expected SSRF refusal notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "super-secret-token-xyz") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("reply leaked secret URL: %q", joined)
@@ -374,6 +460,41 @@ func TestSSRFDNSResolutionRefusal(t *testing.T) {
 	}
 }
 
+func TestSSRFExtendedPrefixesAndHeaderSanitization(t *testing.T) {
+	blocked := []string{
+		"0.1.2.3",
+		"0.255.255.254",
+		"64:ff9b::169.254.169.254",
+		"64:ff9b::127.0.0.1",
+		"64:ff9b:1::10.0.0.1",
+		"2002:7f00:0001::1",
+		"2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+		"192.0.2.1",
+		"198.51.100.42",
+		"203.0.113.9",
+		"2001:db8::1",
+		"3fff::1",
+	}
+	for _, s := range blocked {
+		ip := netip.MustParseAddr(s)
+		if !isBlockedIP(ip) {
+			t.Errorf("isBlockedIP(%s) = false, want true", s)
+		}
+	}
+
+	// sanitizeHeader must strip all C0 controls (0x00..0x1f) and 0x7f.
+	raw := "Highlight in #\x02bold\x0304chan\x00\x07\x1b\x7f\r\n(libera)\t!"
+	got := sanitizeHeader(raw)
+	for i := 0; i < len(got); i++ {
+		if got[i] < 0x20 || got[i] == 0x7f {
+			t.Fatalf("sanitizeHeader(%q) left control byte 0x%02x in %q", raw, got[i], got)
+		}
+	}
+	if !strings.Contains(got, "#bold04chan") || !strings.Contains(got, "(libera)") {
+		t.Fatalf("sanitizeHeader(%q) = %q, unexpected text", raw, got)
+	}
+}
+
 func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	var logBuf bytes.Buffer
 	var statusCode atomic.Int32
@@ -405,9 +526,10 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	if err != nil {
 		t.Fatalf("command err: %v", err)
 	}
-	joined := strings.Join(replies, "\n")
-	if !strings.Contains(joined, "delivered (HTTP 200)") {
-		t.Fatalf("expected success reply, got: %q", joined)
+	notice := waitTestNotice(t, env, "alice", "libera")
+	joined := strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "delivered (HTTP 200)") {
+		t.Fatalf("expected success notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("success reply leaked URL: %q", joined)
@@ -416,9 +538,10 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	// Failure (HTTP 502).
 	statusCode.Store(http.StatusBadGateway)
 	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
-	joined = strings.Join(replies, "\n")
-	if !strings.Contains(joined, "failed") || !strings.Contains(joined, "502") {
-		t.Fatalf("expected 502 failure reply, got: %q", joined)
+	notice = waitTestNotice(t, env, "alice", "libera")
+	joined = strings.Join(append(replies, notice), "\n")
+	if !strings.Contains(notice, "failed") || !strings.Contains(notice, "502") {
+		t.Fatalf("expected 502 failure notice, got: %q", notice)
 	}
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("failure reply leaked URL: %q", joined)
@@ -430,13 +553,74 @@ func TestWebhookTestCommandSuccessAndNoSecretLeak(t *testing.T) {
 	// Give worker a moment to try; closed server causes fast transport error too.
 	srv.Close()
 	replies, _ = env.Command("alice", "libera", false, "webhook", "test")
-	joined = strings.Join(replies, "\n")
+	notice = waitTestNotice(t, env, "alice", "libera")
+	joined = strings.Join(append(replies, notice), "\n")
 	if strings.Contains(joined, "TOP_SECRET_TOKEN") || strings.Contains(joined, "MY_SECRET") || strings.Contains(joined, srv.URL) {
 		t.Fatalf("transport error reply leaked URL: %q", joined)
 	}
 	if strings.Contains(logBuf.String(), "TOP_SECRET_TOKEN") || strings.Contains(logBuf.String(), "MY_SECRET") {
 		t.Fatalf("logs leaked secret URL: %s", logBuf.String())
 	}
+}
+
+func TestWebhookTestCommandIsNonBlocking(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		srv.Close()
+	}()
+
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	_ = env.Host.SetSetting(context.Background(), "alice", "", "url", srv.URL+"/hook")
+
+	cmdDone := make(chan []string, 1)
+	go func() {
+		replies, err := env.Command("alice", "libera", false, "webhook", "test")
+		if err != nil {
+			t.Errorf("webhook test error: %v", err)
+		}
+		cmdDone <- replies
+	}()
+
+	select {
+	case <-cmdDone:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("webhook test blocked the command handler waiting for HTTP delivery")
+	}
+
+	// Wait until the background request reaches the server, then let it finish.
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background webhook test request never started")
+	}
+	close(release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range env.Backend.Sent() {
+			if !s.Upstream && s.User == "alice" && s.Network == "libera" &&
+				s.Msg.Command == "NOTICE" && strings.Contains(s.Msg.Trailing(), "delivered (HTTP 200)") {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for async webhook test completion notice")
 }
 
 func TestRetriesWithBackoff(t *testing.T) {
@@ -705,4 +889,59 @@ func TestServerSettings(t *testing.T) {
 		t.Fatalf("typed options = %v, %v", cfg, err)
 	}
 	plugintest.New(t, New, cfg)
+}
+
+func TestLiveLoadedWithoutReconnect(t *testing.T) {
+	srv, reqs := newCaptureServer(t, http.StatusOK)
+	env := plugintest.New(t, New, map[string][]string{"allow-private-targets": {"true"}})
+	ctx := context.Background()
+
+	_ = env.Host.SetSetting(ctx, "alice", "", "url", srv.URL+"/hook")
+	// Note: intentionally no env.Connected call to simulate a live-loaded/reconfigured plugin.
+
+	dispatch := func(nick, line string) {
+		ev := &plugin.MessageEvent{
+			User:    "alice",
+			Network: "libera",
+			Nick:    nick,
+			Msg:     irc.MustParseMessage(line),
+		}
+		env.Manager.UpstreamMessage(ctx, ev)
+	}
+
+	// Self-echo must be filtered using ev.Nick.
+	dispatch("alice", ":alice!a@host PRIVMSG #ops :hey alice")
+	assertNoReq(t, reqs, 60*time.Millisecond)
+
+	// Private message must be classified as private using ev.Nick.
+	dispatch("alice", ":bob!b@host PRIVMSG alice :hello pm")
+	req := waitReq(t, reqs)
+	var gp genericPayload
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal pm: %v", err)
+	}
+	if gp.Kind != "private" || gp.Text != "hello pm" {
+		t.Fatalf("pm payload = %+v, want kind=private", gp)
+	}
+
+	// Channel highlight must match ev.Nick.
+	dispatch("alice", ":bob!b@host PRIVMSG #ops :ping alice")
+	req = waitReq(t, reqs)
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal highlight: %v", err)
+	}
+	if gp.Kind != "highlight" || gp.Text != "ping alice" {
+		t.Fatalf("highlight payload = %+v, want kind=highlight", gp)
+	}
+
+	// Fallback to Host.UpstreamNick when ev.Nick is empty.
+	env.Backend.UpstreamNicks["alice/oftc"] = "alice_oftc"
+	env.Upstream("alice", "oftc", ":bob!b@host PRIVMSG alice_oftc :pm via host")
+	req = waitReq(t, reqs)
+	if err := json.Unmarshal(req.Body, &gp); err != nil {
+		t.Fatalf("unmarshal host pm: %v", err)
+	}
+	if gp.Kind != "private" || gp.Network != "oftc" {
+		t.Fatalf("host pm payload = %+v, want kind=private network=oftc", gp)
+	}
 }

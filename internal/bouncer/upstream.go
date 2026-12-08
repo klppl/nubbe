@@ -1346,6 +1346,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			uc.logger.Info("changed nick", "from", uc.nick, "to", newNick)
 			me = true
 			uc.nick = newNick
+			uc.user.updatePluginUpstreamNicks()
 
 			if uc.network.equalCasemap(uc.pendingRegainNick, newNick) {
 				uc.pendingRegainNick = ""

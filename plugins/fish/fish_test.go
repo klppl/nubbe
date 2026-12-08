@@ -314,3 +314,157 @@ func TestPanelsAndActions(t *testing.T) {
 		}
 	}
 }
+
+func TestDH1080RejectsOverwriteAndDowngradeByDefault(t *testing.T) {
+	env := plugintest.New(t, New, nil)
+	ctx := context.Background()
+
+	const preshared = "preshared-cbc-secret"
+	if err := setKey(ctx, env.Host, "alice", "net", "bob", "cbc", preshared); err != nil {
+		t.Fatal(err)
+	}
+
+	_, pub := dhPair()
+	pubStr := dhEncode(pub.Bytes())
+
+	waitNotice := func(substr string) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+			for _, sent := range env.Backend.Sent() {
+				if !sent.Upstream && sent.Msg.Command == "NOTICE" && strings.Contains(sent.Msg.Trailing(), substr) {
+					return
+				}
+				if sent.Upstream && strings.HasPrefix(sent.Msg.Params[1], "DH1080_FINISH") {
+					t.Fatalf("unexpected DH1080_FINISH sent upstream: %q", sent.Msg.Params[1])
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for notice containing %q", substr)
+	}
+
+	// 1. Unsolicited CBC DH1080_INIT must not overwrite existing key by default.
+	if env.Upstream("alice", "net", fmt.Sprintf(":bob!u@host NOTICE alice :DH1080_INIT %s CBC", pubStr)) != nil {
+		t.Fatal("DH1080_INIT leaked to clients")
+	}
+	waitNotice("already exists")
+	if mode, key := lookup(env.Host, "alice", "net", "bob"); mode != "cbc" || key != preshared {
+		t.Fatalf("existing key overwritten: mode=%q key=%q", mode, key)
+	}
+
+	// 2. Unsolicited ECB DH1080_INIT must not overwrite or downgrade CBC to ECB.
+	env.Upstream("alice", "net", fmt.Sprintf(":bob!u@host NOTICE alice :DH1080_INIT %s", pubStr))
+	waitNotice("CBC required")
+	if mode, key := lookup(env.Host, "alice", "net", "bob"); mode != "cbc" || key != preshared {
+		t.Fatalf("existing key downgraded: mode=%q key=%q", mode, key)
+	}
+
+	// 3. Unsolicited ECB DH1080_INIT from a new peer is also rejected by default.
+	env.Upstream("alice", "net", fmt.Sprintf(":carol!u@host NOTICE alice :DH1080_INIT %s", pubStr))
+	waitNotice("CBC required")
+	if _, key := lookup(env.Host, "alice", "net", "carol"); key != "" {
+		t.Fatalf("unexpected ECB key stored for carol: %q", key)
+	}
+
+	// 4. Setting accept-keyx=replace-cbc allows CBC re-keying, still rejects ECB.
+	if err := env.Host.SetSetting(ctx, "alice", "net", "accept-keyx", "replace-cbc"); err != nil {
+		t.Fatalf("set accept-keyx=replace-cbc: %v", err)
+	}
+	env.Upstream("alice", "net", fmt.Sprintf(":bob!u@host NOTICE alice :DH1080_INIT %s CBC", pubStr))
+	gotBobFinish := false
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		for _, sent := range env.Backend.Sent() {
+			if sent.Upstream && sent.Msg.Params[0] == "bob" && strings.HasPrefix(sent.Msg.Params[1], "DH1080_FINISH ") {
+				gotBobFinish = true
+			}
+		}
+		if gotBobFinish {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !gotBobFinish {
+		t.Fatal("replace-cbc did not send DH1080_FINISH to bob")
+	}
+	if mode, key := lookup(env.Host, "alice", "net", "bob"); key == preshared || mode != "cbc" {
+		t.Fatalf("replace-cbc key = (%q, %q), want new cbc key", mode, key)
+	}
+
+	// Still rejects ECB under replace-cbc.
+	env.Upstream("alice", "net", fmt.Sprintf(":carol!u@host NOTICE alice :DH1080_INIT %s", pubStr))
+	waitNotice("CBC required")
+
+	// 5. Setting accept-keyx=off rejects all unsolicited DH1080_INIT even for new peers.
+	if err := env.Host.SetSetting(ctx, "alice", "net", "accept-keyx", "off"); err != nil {
+		t.Fatalf("set accept-keyx=off: %v", err)
+	}
+	env.Upstream("alice", "net", fmt.Sprintf(":dave!u@host NOTICE alice :DH1080_INIT %s CBC", pubStr))
+	waitNotice("accept-keyx is off")
+	if _, key := lookup(env.Host, "alice", "net", "dave"); key != "" {
+		t.Fatalf("accept-keyx=off stored key for dave")
+	}
+
+	// 6. Setting accept-keyx=any allows ECB.
+	if err := env.Host.SetSetting(ctx, "alice", "net", "accept-keyx", "any"); err != nil {
+		t.Fatalf("set accept-keyx=any: %v", err)
+	}
+	env.Upstream("alice", "net", fmt.Sprintf(":dave!u@host NOTICE alice :DH1080_INIT %s", pubStr))
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		if mode, key := lookup(env.Host, "alice", "net", "dave"); key != "" {
+			if mode != "ecb" {
+				t.Fatalf("dave mode = %q, want ecb", mode)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("accept-keyx=any did not store ECB key for dave")
+}
+
+func TestDH1080IncomingRateLimitProtectsSharedQueue(t *testing.T) {
+	// Instantiate fish directly without starting runExchanges so every queued
+	// exchange remains in f.exchanges and we can observe exact queue occupancy.
+	f := New().(*fish)
+	b := plugintest.NewBackend()
+	reg := plugin.NewRegistry()
+	reg.Register(func() plugin.Plugin { return f })
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: "fish"}}, plugin.Options{Registry: reg})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	mgr.SetBackend(b)
+
+	_, pub := dhPair()
+	pubStr := dhEncode(pub.Bytes())
+
+	// Flood 20 incoming DH1080_INIT notices from a single peer: per-peer cap applies.
+	for i := 0; i < 20; i++ {
+		msg := irc.MustParseMessage(fmt.Sprintf(":spammer!u@host NOTICE alice :DH1080_INIT %s CBC", pubStr))
+		ev := &plugin.MessageEvent{User: "alice", Network: "net", Nick: "alice", Msg: msg}
+		if got := mgr.UpstreamMessage(context.Background(), ev); got != plugin.Drop {
+			t.Fatalf("single-peer flood %d: got %v, want Drop", i, got)
+		}
+	}
+	if queued := len(f.exchanges); queued != defaultIncomingPeerLimit {
+		t.Fatalf("single-peer flood queued %d, want %d", queued, defaultIncomingPeerLimit)
+	}
+
+	// Flood 80 incoming DH1080_INIT notices to alice from rotating peers: per-user cap applies.
+	for i := 0; i < 80; i++ {
+		msg := irc.MustParseMessage(fmt.Sprintf(":flood%d!u@host NOTICE alice :DH1080_INIT %s CBC", i, pubStr))
+		ev := &plugin.MessageEvent{User: "alice", Network: "net", Nick: "alice", Msg: msg}
+		if got := mgr.UpstreamMessage(context.Background(), ev); got != plugin.Drop {
+			t.Fatalf("flood %d: got %v, want Drop", i, got)
+		}
+	}
+
+	// The shared queue must not be saturated by one user's incoming exchanges.
+	if queued := len(f.exchanges); queued != defaultIncomingUserLimit {
+		t.Fatalf("incoming flood queued %d, want per-user limit %d", queued, defaultIncomingUserLimit)
+	}
+
+	// Another user's legitimate fish keyx must still succeed immediately.
+	if _, err := f.startKeyExchange("bob", "net", "carol"); err != nil {
+		t.Fatalf("bob startKeyExchange failed due to alice flood: %v", err)
+	}
+}

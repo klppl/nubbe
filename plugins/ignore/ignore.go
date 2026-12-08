@@ -2,9 +2,9 @@
 // ignore.lua.
 //
 // IRC has no native ignore, so the plugin drops PRIVMSG, NOTICE (including
-// CTCP and ACTION) and INVITE messages from ignored senders in the upstream
-// hook, before the bouncer core handles them: ignored messages never reach
-// clients, chat history, highlights or detached-channel relaying.
+// CTCP and ACTION), INVITE and TAGMSG messages from ignored senders in the
+// upstream hook, before the bouncer core handles them: ignored messages never
+// reach clients, chat history, highlights or detached-channel relaying.
 //
 // Ignore masks are nicknames or nick!user@host globs ("*" and "?"), stored
 // in the per-network list setting "masks"; the user-wide list setting
@@ -158,7 +158,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	case "NICK":
 		p.trackNick(ev)
 		return plugin.Continue
-	case "PRIVMSG", "NOTICE", "INVITE":
+	case "PRIVMSG", "NOTICE", "INVITE", "TAGMSG":
 	default:
 		return plugin.Continue
 	}
