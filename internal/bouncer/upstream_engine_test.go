@@ -122,6 +122,10 @@ type engineTestEnv struct {
 	network *database.Network
 	srv     *Server
 	engine  *fakeEngine
+
+	// pingInterval and pingTimeout, if set, replace the liveness check
+	// defaults.
+	pingInterval, pingTimeout time.Duration
 }
 
 func newEngineTestEnv(t *testing.T, setup func(*engineTestEnv), mgr *plugin.Manager) *engineTestEnv {
@@ -137,6 +141,10 @@ func newEngineTestEnv(t *testing.T, setup func(*engineTestEnv), mgr *plugin.Mana
 
 	srv := NewServer(db)
 	srv.Logger = newDebugLogger(t)
+	if env.pingInterval != 0 {
+		srv.upstreamPingInterval = env.pingInterval
+		srv.upstreamPingTimeout = env.pingTimeout
+	}
 	cfg := *srv.Config()
 	cfg.UpstreamEngine = env.engine.path
 	cfg.MsgStore = config.MsgStore{Driver: msgstore.DriverDB}

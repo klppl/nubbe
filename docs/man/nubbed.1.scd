@@ -54,6 +54,13 @@ valid hostname, the network will be automatically added.
 When all clients are disconnected from the bouncer, the user is automatically
 marked as away by default.
 
+nubbed checks that each upstream server is still alive: after two minutes
+without a line from the server, it sends a PING, and if nothing arrives
+within one more minute it closes the connection and reconnects (the network
+error reads "ping timeout"). Through *nubbe-engine*(1), the engine session is
+closed too, so the reconnect dials the server again instead of resuming the
+dead session.
+
 nubbed will reload the configuration file, the TLS certificate/key and the MOTD
 file when it receives the HUP signal. The configuration options _listen_, _db_,
 _message-store_ and the path of _log-file_ cannot be reloaded. On HUP,
@@ -237,11 +244,13 @@ The following directives are supported:
 	  are discarded. History lines get message IDs local to the store, so
 	  _chathistory_ requests can use _msgid=_ references to them, but not to
 	  the IDs of live messages, and multiline messages are replayed as separate
-	  lines. Use a dedicated, case-sensitive directory. Retention
-	  matches regular files under _user/network/target/YYYY-MM-DD.log_.
-	  User deletion quarantines history outside automatic retention in a
-	  private directory whose name starts with _.nubbe-deleted@_. A network
-	  rename fails if the destination already contains history.
+	  lines. Use a dedicated directory. Retention matches regular
+	  logs under _.nubbe-history@v2/<account-id>/<network-id>/_. Network
+	  renames preserve history independently of the display name. Account
+	  deletion quarantines history in a private directory prefixed _.nubbe-deleted@_
+	  outside retention. Back up the database and history directory together
+	  before upgrading. The first startup moves unambiguous legacy histories
+	  using the current database mapping and logs warnings for leftovers.
 	- _memory_ stores messages in memory. For each channel/user, only the
 	  latest 4K messages are kept in memory, older messages are discarded. This
 	  driver is very basic and doesn't support features such as the
@@ -301,6 +310,19 @@ The following directives are supported:
 
 	By default, only the request host is authorized. Use this directive to
 	enable cross-origin WebSockets.
+
+*file-upload-user-quota* <bytes>
+	Limit stored filesystem upload bytes per account. Default 0 (unlimited).
+
+*file-upload-global-quota* <bytes>
+	Limit total stored filesystem upload bytes, including legacy files.
+	Default 0 (unlimited). Active uploads reserve capacity before writing.
+
+*file-upload-expiry* <days>d
+	Expire filesystem uploads after the given time since modification. The
+	daemon removes expired uploads at startup and every minute. Default 0d
+	(off). Anyone with an upload URL can download the file until deletion or
+	expiry.
 
 *http-ingress* <url>
 	External URL on which HTTPS listeners are exposed.
@@ -465,6 +487,21 @@ The following directives are supported:
 
 	Keep the socket private (mode 0600, owned by the same user as nubbed):
 	anyone able to open it controls every upstream IRC connection.
+
+*upstream-flood* <delay> <burst>
+	Pace the lines nubbed sends to each upstream IRC server, so that a client
+	paste or a plugin burst does not get the connection closed for flooding.
+	Each connection has a token bucket: _burst_ lines may be sent at once,
+	then one line per _delay_ (a duration such as _2s_). A _delay_ of _0_
+	disables pacing. Defaults to _2s 10_.
+
+	Up to 512 lines wait in each connection's queue without blocking the
+	user's other networks and clients. Replies to the server's PING are sent
+	ahead of the queue. Pacing is turned off for servers that advertise the
+	_soju.im/SAFERATE_ ISUPPORT token.
+
+	The directive is reloaded on HUP and applies to each network's next
+	connection.
 
 *plugin* <name> [{ ... }]
 	Enable a compiled-in plugin. Can be specified multiple times; plugins are
@@ -636,6 +673,19 @@ character.
 		server administrator may forbid it with the _upstream-insecure_
 		directive.
 
+	*-proxy* <url>
+		Connect through a SOCKS5 proxy, given as
+		_socks5://[user:pass@]host:port_ (_socks5h://_ is accepted as an
+		alias; the port defaults to 1080). The proxy resolves the server's
+		host name, so DNS lookups for the IRC server go through the proxy
+		too and Tor _.onion_ addresses work. An empty string connects
+		directly. Not allowed with _irc+unix://_ addresses; _upstream-user-ip_
+		does not apply. With _upstream-engine_, *nubbe-engine*(1) dials the
+		proxy.
+
+		Commands and the admin interfaces show the proxy password as
+		_xxxxx_. Sending that redacted value back keeps the stored password.
+
 	*-nick* <nickname>
 		Connect with the specified nickname. By default, the account's username
 		is used.
@@ -691,6 +741,7 @@ character.
 	Show a list of saved networks and their current status. Networks not using
 	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
 	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
+	Networks with a proxy are tagged "via proxy <host:port>".
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.
@@ -927,6 +978,23 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*user uploads* [username]
+	List the account's filesystem uploads and storage usage.
+
+*user delete-upload* <upload-id> [username]
+	Delete a filesystem upload. Only administrators can target other accounts.
+
+*server uploads*
+	Show total filesystem upload usage and quota. Administrators only.
+
+*user sessions* [username]
+	List active IRC clients and browser sessions, with the session ID, client
+	name, IP and start time.
+
+*user revoke-session* <session-id|all> [username]
+	Revoke the specified session, or all sessions for the account.
+	Only administrators can target other accounts.
+
 *user status* [username]
 	Show a list of users on this server. Only admins can query this information.
 
@@ -974,6 +1042,9 @@ character.
 
 	If _username_ is omitted, the current user is updated. Only admins can
 	update other users.
+
+	A password change invalidates browser sessions and disconnects other IRC
+	clients. Pass *-revoke-all-sessions* to also disconnect the issuing client.
 
 	Not all flags are valid in all contexts:
 
@@ -1055,6 +1126,12 @@ character.
 Nubbe is an independent fork of soju, originally written by Simon Ser and the
 soju contributors. For more information about Nubbe development, see
 <https://github.com/klppl/nubbe>.
+
+# BACKUP AND RESTORE
+
+Stop nubbed and other writers before taking a coordinated snapshot of the
+database, filesystem history, uploads and configuration. See
+https://klppl.github.io/nubbe/backup for SQLite and PostgreSQL procedures.
 
 # SEE ALSO
 

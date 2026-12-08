@@ -172,6 +172,9 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	if n.TLSInsecureSkipVerify {
 		fmt.Fprintf(tw, "TLSInsecureSkipVerify:\ttrue\n")
 	}
+	if n.Proxy != "" {
+		fmt.Fprintf(tw, "Proxy:\t%s\n", n.Proxy)
+	}
 	if n.HasConnectCommands {
 		fmt.Fprintln(tw, "ConnectCommands:\t(set)")
 	}

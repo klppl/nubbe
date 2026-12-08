@@ -43,6 +43,7 @@
 					{{if .AutoAway}}<span class="badge badge-info">auto-away</span>{{end}}
 					{{if not .Enabled}}<span class="badge badge-disabled">disabled</span>{{end}}
 					{{if .TLSInsecureSkipVerify}}<span class="badge badge-warn">TLS unverified</span>{{end}}
+					{{if .Proxy}}<span class="badge badge-info">proxy</span>{{end}}
 					{{if .CertFP}}<div class="muted mono">CertFP set</div>{{end}}
 				</td>
 				<td>

@@ -1,5 +1,6 @@
 CREATE TABLE "User" (
 	id SERIAL PRIMARY KEY,
+ history_id TEXT NOT NULL DEFAULT '',
 	username VARCHAR(255) NOT NULL UNIQUE,
 	password VARCHAR(255),
 	admin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -15,6 +16,7 @@ CREATE TYPE sasl_mechanism AS ENUM ('PLAIN', 'EXTERNAL');
 
 CREATE TABLE "Network" (
 	id SERIAL PRIMARY KEY,
+ history_id TEXT NOT NULL DEFAULT '',
 	name VARCHAR(255),
 	"user" INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
 	addr VARCHAR(255) NOT NULL,
@@ -32,6 +34,7 @@ CREATE TABLE "Network" (
 	auto_away BOOLEAN NOT NULL DEFAULT TRUE,
 	enabled BOOLEAN NOT NULL DEFAULT TRUE,
 	tls_insecure_skip_verify BOOLEAN NOT NULL DEFAULT FALSE,
+	proxy TEXT,
 	UNIQUE("user", addr, nick),
 	UNIQUE("user", name)
 );
@@ -165,3 +168,7 @@ CREATE TABLE server_setting (
 	key TEXT PRIMARY KEY NOT NULL,
 	value TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX User_history_id ON "User"(history_id) WHERE history_id <> '';
+
+CREATE UNIQUE INDEX Network_history_id ON "Network"(history_id) WHERE history_id <> '';

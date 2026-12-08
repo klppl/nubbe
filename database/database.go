@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -129,7 +131,14 @@ type DatabaseStats struct {
 	Channels int64
 }
 
+func newHistoryID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
 type User struct {
+	HistoryID              string // immutable filesystem identity
 	ID                     int64
 	Username               string
 	Password               string // hashed
@@ -198,6 +207,7 @@ type SASL struct {
 }
 
 type Network struct {
+	HistoryID       string // immutable filesystem identity
 	ID              int64
 	Name            string
 	Addr            string
@@ -211,8 +221,11 @@ type Network struct {
 	// TLSInsecureSkipVerify disables upstream TLS certificate verification.
 	// Ignored when CertFP is set (pinning takes precedence).
 	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	Enabled               bool
+	// Proxy is an optional SOCKS5 proxy URL for the upstream connection
+	// ("socks5://[user:pass@]host:port"). Empty means a direct connection.
+	Proxy    string
+	AutoAway bool
+	Enabled  bool
 }
 
 func NewNetwork(addr string) *Network {

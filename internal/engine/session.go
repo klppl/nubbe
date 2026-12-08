@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/klppl/nubbe/internal/engineproto"
@@ -50,6 +51,9 @@ type session struct {
 	connectedAt           time.Time
 	done                  chan struct{}
 	writeMu               sync.Mutex
+	// lastRead is when a line was last read from the server (Unix
+	// nanoseconds), for the liveness check.
+	lastRead atomic.Int64
 
 	// mu protects the attachment, state and queues. Socket I/O runs outside it.
 	mu          sync.Mutex
@@ -90,7 +94,7 @@ func (s *session) expired(cutoff time.Time) bool {
 	return !s.dead && !s.closing && s.attached == nil && !s.detachedAt.IsZero() && !s.detachedAt.After(cutoff)
 }
 
-func (s *session) attach(conn net.Conn) *stream {
+func (s *session) attach(conn net.Conn, version int) *stream {
 	s.mu.Lock()
 	if old := s.attached; old != nil {
 		old.stop()
@@ -117,6 +121,7 @@ func (s *session) attach(conn net.Conn) *stream {
 		gapUntilReply: s.gap,
 	}
 	reply := &engineproto.Reply{
+		Version:    version,
 		OK:         true,
 		LocalAddr:  s.upstream.LocalAddr().String(),
 		RemoteAddr: s.upstream.RemoteAddr().String(),
@@ -371,6 +376,7 @@ func (s *session) readUpstream() (err error) {
 		if err != nil {
 			return err
 		}
+		s.lastRead.Store(time.Now().UnixNano())
 		msg := parseMessage(line)
 		if msg == nil {
 			// Blank, whitespace-only and command-less lines carry nothing
@@ -381,8 +387,77 @@ func (s *session) readUpstream() (err error) {
 			}
 			continue
 		}
+		if isLivenessPong(msg) {
+			continue
+		}
 		s.receive(frame{raw: line, at: s.engine.options.Now(), msg: msg})
 	}
+}
+
+// livenessToken is the PING token of the engine's liveness check. The
+// matching PONG is neither relayed to nubbed nor buffered.
+const livenessToken = "nubbe-engine-liveness"
+
+func isLivenessPong(msg *irc.Message) bool {
+	return msg.Command == "PONG" && len(msg.Params) > 0 && msg.Params[len(msg.Params)-1] == livenessToken
+}
+
+// watchLiveness detects a server that keeps the connection open but stopped
+// sending, whether nubbed is attached or not: after interval without a line
+// it sends a PING, and if nothing arrives within timeout it closes the
+// connection. An attached nubbed then sees EOF and reconnects; a detached
+// session is forgotten. A non-positive interval disables the check.
+func (s *session) watchLiveness(interval, timeout time.Duration) {
+	if interval <= 0 || timeout <= 0 {
+		return
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	var pingedAt int64 // lastRead value when the PING was sent
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-timer.C:
+		}
+		last := s.lastRead.Load()
+		idle := time.Since(time.Unix(0, last))
+		switch {
+		case idle < interval:
+			pingedAt = 0
+			timer.Reset(interval - idle)
+		case idle >= interval+timeout && pingedAt == last:
+			s.engine.options.Logger.Warn("IRC upstream ping timeout, closing connection", "session", s.id, "addr", s.addr)
+			s.abortUpstream()
+			return
+		case pingedAt != last:
+			pingedAt = last
+			if !s.sendPing() {
+				return
+			}
+			timer.Reset(timeout)
+		default:
+			timer.Reset(interval + timeout - idle)
+		}
+	}
+}
+
+// sendPing sends a liveness PING. It returns false if the session is closing
+// or the write failed.
+func (s *session) sendPing() bool {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	closing := s.closing || s.dead
+	s.mu.Unlock()
+	if closing {
+		return false
+	}
+	if err := s.writeUpstream("PING :"+livenessToken+"\r\n", time.Now().Add(closeTimeout)); err != nil {
+		s.abortUpstream()
+		return false
+	}
+	return true
 }
 
 func (s *session) receive(f frame) {

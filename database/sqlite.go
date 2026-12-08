@@ -239,7 +239,7 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx,
-		`SELECT id, username, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, username, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, created_at
 		FROM User`)
 	if err != nil {
@@ -252,7 +252,7 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 		var user User
 		var password, nick, realname sql.NullString
 		var downstreamInteractedAt, createdAt sqliteTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
 			return nil, err
 		}
 		user.CreatedAt = createdAt.Time
@@ -278,12 +278,12 @@ func (db *SqliteDB) GetUser(ctx context.Context, username string) (*User, error)
 	var password, nick, realname sql.NullString
 	var downstreamInteractedAt, createdAt sqliteTime
 	row := db.db.QueryRowContext(ctx,
-		`SELECT id, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, created_at
 		FROM User
 		WHERE username = ?`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
+	if err := row.Scan(&user.ID, &user.HistoryID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &createdAt); err != nil {
 		return nil, err
 	}
 	user.CreatedAt = createdAt.Time
@@ -365,19 +365,22 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 			WHERE username = :username`,
 			args...)
 	} else {
+		historyID := newHistoryID()
+		args = append(args, sql.Named("history_id", historyID))
 		var res sql.Result
 		res, err = db.db.ExecContext(ctx, `
 			INSERT INTO
 			User(username, password, admin, nick, realname, created_at,
-				enabled, downstream_interacted_at, max_networks)
+				enabled, downstream_interacted_at, max_networks, history_id)
 			VALUES (:username, :password, :admin, :nick, :realname, :now,
-				:enabled, :downstream_interacted_at, :max_networks)`,
+				:enabled, :downstream_interacted_at, :max_networks, :history_id)`,
 			args...)
 		if err != nil {
 			return err
 		}
 		user.ID, err = res.LastInsertId()
 		user.CreatedAt = now
+		user.HistoryID = historyID
 	}
 
 	return err
@@ -510,10 +513,10 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, name, addr, nick, username, realname, certfp, pass,
+		SELECT id, history_id, name, addr, nick, username, realname, certfp, pass,
 			connect_commands, sasl_mechanism, sasl_plain_username, sasl_plain_password,
 			sasl_external_cert, sasl_external_key, auto_away, enabled,
-			tls_insecure_skip_verify
+			tls_insecure_skip_verify, proxy
 		FROM Network
 		WHERE user = ?`,
 		userID)
@@ -526,11 +529,11 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	for rows.Next() {
 		var net Network
 		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
-		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
-		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
+		var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
+		err := rows.Scan(&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
 			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
-			&net.TLSInsecureSkipVerify)
+			&net.TLSInsecureSkipVerify, &proxy)
 		if err != nil {
 			return nil, err
 		}
@@ -540,6 +543,7 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 		net.Realname = realname.String
 		net.CertFP = certfp.String
 		net.Pass = pass.String
+		net.Proxy = proxy.String
 		if connectCommands.Valid {
 			net.ConnectCommands = strings.Split(connectCommands.String, "\r\n")
 		}
@@ -592,6 +596,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		sql.Named("auto_away", network.AutoAway),
 		sql.Named("enabled", network.Enabled),
 		sql.Named("tls_insecure_skip_verify", network.TLSInsecureSkipVerify),
+		sql.Named("proxy", toNullString(network.Proxy)),
 
 		sql.Named("id", network.ID), // only for UPDATE
 		sql.Named("user", userID),   // only for INSERT
@@ -606,24 +611,27 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 				sasl_mechanism = :sasl_mechanism, sasl_plain_username = :sasl_plain_username, sasl_plain_password = :sasl_plain_password,
 				sasl_external_cert = :sasl_external_cert, sasl_external_key = :sasl_external_key,
 				auto_away = :auto_away, enabled = :enabled,
-				tls_insecure_skip_verify = :tls_insecure_skip_verify
+				tls_insecure_skip_verify = :tls_insecure_skip_verify, proxy = :proxy
 			WHERE id = :id`, args...)
 	} else {
+		historyID := newHistoryID()
+		args = append(args, sql.Named("history_id", historyID))
 		var res sql.Result
 		res, err = db.db.ExecContext(ctx, `
 			INSERT INTO Network(user, name, addr, nick, username, realname, certfp, pass,
 				connect_commands, sasl_mechanism, sasl_plain_username,
 				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
-				tls_insecure_skip_verify)
+				tls_insecure_skip_verify, proxy, history_id)
 			VALUES (:user, :name, :addr, :nick, :username, :realname, :certfp, :pass,
 				:connect_commands, :sasl_mechanism, :sasl_plain_username,
 				:sasl_plain_password, :sasl_external_cert, :sasl_external_key, :auto_away, :enabled,
-				:tls_insecure_skip_verify)`,
+				:tls_insecure_skip_verify, :proxy, :history_id)`,
 			args...)
 		if err != nil {
 			return err
 		}
 		network.ID, err = res.LastInsertId()
+		network.HistoryID = historyID
 	}
 	return err
 }

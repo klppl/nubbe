@@ -3,6 +3,7 @@ package fileupload
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -17,12 +18,16 @@ import (
 )
 
 type fileuploadFS struct {
-	dir string
+	dir    string
+	limits Limits
 }
 
 var _ Uploader = (*fileuploadFS)(nil)
 
 func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error) {
+	if strings.EqualFold(strings.SplitN(filename, "/", 2)[0], stagingDir) {
+		return "", time.Time{}, nil, os.ErrNotExist
+	}
 	root, err := os.OpenRoot(fs.dir)
 	var f *os.File
 	if err == nil {
@@ -40,11 +45,15 @@ func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename str
 	if err != nil {
 		f.Close()
 		return "", time.Time{}, nil, err
-	} else if fi.IsDir() {
+	} else if !fi.Mode().IsRegular() {
 		f.Close()
-		return "", time.Time{}, nil, fmt.Errorf("file is a directory")
+		return "", time.Time{}, nil, fmt.Errorf("upload is not a regular file")
 	}
 
+	if isManagedUpload(filename) && fs.expired(fi.ModTime(), time.Now()) {
+		f.Close()
+		return "", time.Time{}, nil, os.ErrNotExist
+	}
 	basename = filepath.Base(filename)
 	if i := strings.IndexByte(basename, '-'); i >= 0 {
 		basename = basename[i+1:]
@@ -53,12 +62,16 @@ func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename str
 	return basename, fi.ModTime(), f, nil
 }
 
-func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string) (string, error) {
+func uploadAccountDir(user *database.User) string {
 	key := sha256.Sum256(fmt.Appendf(nil, "%d:%d", user.ID, user.CreatedAt.UnixNano()))
-	return fs.storeFile(r, fmt.Sprintf("accounts/%x", key), mimeType, origBasename)
+	return fmt.Sprintf("accounts/%x", key)
 }
 
-func (fs *fileuploadFS) storeFile(r io.Reader, accountDir, mimeType, origBasename string) (out string, err error) {
+func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string, size int64) (string, error) {
+	return fs.storeFile(ctx, r, uploadAccountDir(user), mimeType, origBasename, size)
+}
+
+func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, mimeType, origBasename string, size int64) (string, error) {
 	var suffix string
 	if filepath.Ext(origBasename) == "" && mimeType != "" {
 		if ext, ok := primaryExts[mimeType]; ok {
@@ -92,47 +105,64 @@ func (fs *fileuploadFS) storeFile(r io.Reader, accountDir, mimeType, origBasenam
 	if err := root.MkdirAll(accountDir, 0700); err != nil {
 		return "", fmt.Errorf("failed to create user upload directory: %w", err)
 	}
-
-	var f *os.File
-	var filename string
-	for i := 0; i < 100; i++ {
-		tokenLen := 8
-		if origBasename != "" && i == 0 {
-			tokenLen = 4
-		}
-		prefix, err := generateToken(tokenLen)
+	for _, directory := range []string{filepath.Dir(accountDir), accountDir} {
+		info, err := root.Lstat(directory)
 		if err != nil {
-			return "", fmt.Errorf("failed to generate file base: %w", err)
+			return "", err
 		}
-
-		basename := prefix
-		if origBasename != "" {
-			basename += "-" + origBasename
-		}
-		basename += suffix
-
-		filename = accountDir + string(filepath.Separator) + basename
-		f, err = root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err == nil {
-			break
-		} else if !os.IsExist(err) {
-			return "", fmt.Errorf("failed to open file: %w", err)
+		if !info.IsDir() {
+			return "", fmt.Errorf("upload directory %q is not a directory", directory)
 		}
 	}
-	if f == nil {
-		return "", fmt.Errorf("failed to pick filename")
+
+	reservation, err := fs.reserve(ctx, root, accountDir, size)
+	if err != nil {
+		return "", err
 	}
+	defer reservation.release()
+	if err := root.MkdirAll(stagingDir, 0700); err != nil {
+		return "", err
+	}
+	token, err := generateToken(16)
+	if err != nil {
+		return "", err
+	}
+	temp := filepath.Join(stagingDir, token)
+	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer root.Remove(temp)
 	defer f.Close()
 
-	if _, err := io.Copy(f, r); err != nil {
-		root.Remove(filename)
-		return "", fmt.Errorf("failed to write file: %w", err)
+	if _, err := io.CopyN(f, r, reservation.bytes); err != nil && (!errors.Is(err, io.EOF) || size >= 0) {
+		return "", fmt.Errorf("write upload: %w", err)
+	} else if err == nil {
+		var extra [1]byte
+		if _, err := io.ReadFull(r, extra[:]); err == nil {
+			return "", quotaError()
+		} else if !errors.Is(err, io.EOF) {
+			return "", err
+		}
 	}
 	if err := f.Close(); err != nil {
-		root.Remove(filename)
-		return "", fmt.Errorf("failed to close file: %w", err)
+		return "", err
 	}
 
+	basename := token
+	if origBasename != "" {
+		basename += "-" + origBasename
+	}
+	filename := filepath.Join(accountDir, basename+suffix)
+	reservations.Lock()
+	defer reservations.Unlock()
+	// Link publishes the completed file without replacing an existing upload.
+	if err := root.Link(temp, filename); err != nil {
+		return "", err
+	}
+	// Remove the staged name before releasing the quota reservation.
+	root.Remove(temp)
+	reservation.releaseLocked()
 	link := url.URL{Path: filepath.ToSlash(filename)}
 	return link.EscapedPath(), nil
 }

@@ -27,12 +27,16 @@ API subcommands:
   api users
   api user show <name>
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
-  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
+  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]
   api user delete <name>
+  api user uploads <name>
+  api user delete-upload <name> <upload-id>
+  api user sessions <name>
+  api user revoke-session <name> <session-id|all>
   api networks <user>
   api network show <user> <id>
-  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
-  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
+  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-proxy URL] [-auto-away] [-enabled]
+  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-proxy URL] [-auto-away] [-enabled]
   api network delete <user> <id>
   api network reconnect <user> <id>
   api sasl status <user> <id>
@@ -58,6 +62,7 @@ API subcommands:
   api server plugins
   api server plugin list|load|unload|config
   api server settings show|set|reset
+  api server uploads
   api server traffic [-user <name>]
   api server broadcast <message...>
 `

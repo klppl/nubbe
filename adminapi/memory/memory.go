@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/plugin"
 )
 
@@ -46,6 +47,7 @@ type userEntry struct {
 
 // Service is a concurrency-safe in-memory adminapi.Service.
 type Service struct {
+	adminapi.BrowserSessionRegistry
 	mu         sync.RWMutex
 	hostname   string
 	version    string
@@ -278,6 +280,9 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 }
 
 func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.UserParams) error {
+	if err := adminapi.CheckRevokeOnPasswordChange(p); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -613,6 +618,9 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
 	if p.TLSInsecureSkipVerify != nil {
 		n.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
 	}
+	if p.Proxy != nil && *p.Proxy != n.Proxy {
+		n.Proxy = upstreamproxy.Redact(strings.TrimSpace(*p.Proxy))
+	}
 	if p.AutoAway != nil {
 		n.AutoAway = *p.AutoAway
 	}
@@ -651,4 +659,22 @@ func cloneLogRecord(rec adminapi.LogRecord) adminapi.LogRecord {
 		rec.Attrs = maps.Clone(rec.Attrs)
 	}
 	return rec
+}
+
+func (s *Service) ListSessions(ctx context.Context, username string) ([]adminapi.AccountSession, error) {
+	user, err := s.GetUser(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	return s.Sessions(user.Session, username, "", false), nil
+}
+func (s *Service) RevokeSessions(ctx context.Context, username, id string) (int, error) {
+	return s.RevokeBrowserSessions(ctx, s, username, id)
+}
+
+func (*Service) Uploads(context.Context, string) (adminapi.UploadUsage, error) {
+	return adminapi.UploadUsage{}, adminapi.ErrUploadsUnavailable
+}
+func (*Service) DeleteUpload(context.Context, string, string) error {
+	return adminapi.ErrUploadsUnavailable
 }

@@ -96,11 +96,10 @@ type fsMessageStore struct {
 }
 
 var (
-	_ Store              = (*fsMessageStore)(nil)
-	_ ChatHistoryStore   = (*fsMessageStore)(nil)
-	_ SearchStore        = (*fsMessageStore)(nil)
-	_ RenameNetworkStore = (*fsMessageStore)(nil)
-	_ MsgIDStore         = (*fsMessageStore)(nil)
+	_ Store            = (*fsMessageStore)(nil)
+	_ ChatHistoryStore = (*fsMessageStore)(nil)
+	_ SearchStore      = (*fsMessageStore)(nil)
+	_ MsgIDStore       = (*fsMessageStore)(nil)
 )
 
 func IsFSStore(store Store) bool {
@@ -110,7 +109,7 @@ func IsFSStore(store Store) bool {
 
 func NewFSStore(root string, user *database.User) *fsMessageStore {
 	return &fsMessageStore{
-		root:  filepath.Join(root, EscapeFilename(user.Username)),
+		root:  filepath.Join(FSHistoryRoot(root), user.HistoryID),
 		user:  user,
 		files: make(map[string]*fsMessageStoreFile),
 	}
@@ -119,7 +118,7 @@ func NewFSStore(root string, user *database.User) *fsMessageStore {
 func (ms *fsMessageStore) logPath(network *database.Network, entity string, t time.Time) string {
 	year, month, day := t.Date()
 	filename := fmt.Sprintf("%04d-%02d-%02d.log", year, month, day)
-	return filepath.Join(ms.root, EscapeFilename(network.GetName()), EscapeFilename(entity), filename)
+	return filepath.Join(ms.root, network.HistoryID, EscapeFilename(entity), filename)
 }
 
 // nextMsgID queries the message ID for the next message to be written to f.
@@ -462,7 +461,7 @@ func (ms *fsMessageStore) LoadLatestID(ctx context.Context, id string, options *
 func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Network, start, end time.Time, limit int, events bool) ([]ChatHistoryTarget, error) {
 	start = start.In(time.Local)
 	end = end.In(time.Local)
-	rootPath := filepath.Join(ms.root, EscapeFilename(network.GetName()))
+	rootPath := filepath.Join(ms.root, network.HistoryID)
 	root, err := os.Open(rootPath)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -598,39 +597,17 @@ func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network,
 	}
 }
 
-func (ms *fsMessageStore) RenameNetwork(oldNet, newNet *database.Network) error {
-	oldDir := filepath.Join(ms.root, EscapeFilename(oldNet.GetName()))
-	newDir := filepath.Join(ms.root, EscapeFilename(newNet.GetName()))
-	if oldDir == newDir {
-		return nil
-	}
-	// A destination without a current network may still contain old history.
-	if _, err := os.Lstat(newDir); err == nil {
-		return fmt.Errorf("destination %q already exists", newDir)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if _, err := os.Lstat(oldDir); errors.Is(err, os.ErrNotExist) {
-		return nil // No history to move.
-	} else if err != nil {
-		return err
-	}
-	for entity, f := range ms.files {
-		if strings.HasPrefix(f.Name(), oldDir+string(filepath.Separator)) {
-			f.Close()
-			delete(ms.files, entity)
-		}
-	}
-	return os.Rename(oldDir, newDir)
+func isHistoryArchive(name string) bool {
+	return strings.HasPrefix(name, fsQuarantinePrefix)
 }
 
 // QuarantineUserHistory moves a deleted users logs out of the active layout.
 // The returned function restores the directory if database deletion fails.
-func QuarantineUserHistory(root, username string) (restore func() error, err error) {
-	if username == "" {
-		return nil, fmt.Errorf("missing history account name")
+func QuarantineUserHistory(root, historyID string) (restore func() error, err error) {
+	if historyID == "" {
+		return nil, fmt.Errorf("missing history account ID")
 	}
-	source := filepath.Join(root, EscapeFilename(username))
+	source := filepath.Join(FSHistoryRoot(root), historyID)
 	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 		return func() error { return nil }, nil
 	} else if err != nil {
@@ -679,7 +656,7 @@ func DeleteMessagesBefore(root string, before time.Time) error {
 			return err
 		}
 
-		if d.IsDir() && filepath.Dir(path) == filepath.Clean(root) && strings.HasPrefix(d.Name(), fsQuarantinePrefix) {
+		if d.IsDir() && filepath.Dir(path) == filepath.Clean(root) && isHistoryArchive(d.Name()) {
 			return filepath.SkipDir
 		}
 		if !d.Type().IsRegular() {
@@ -743,7 +720,7 @@ func cleanupEmptyDirsRecursively(dir string, keep bool) (bool, error) {
 		}
 
 		for _, entry := range entries {
-			if !entry.IsDir() || (keep && strings.HasPrefix(entry.Name(), fsQuarantinePrefix)) {
+			if !entry.IsDir() || (keep && isHistoryArchive(entry.Name())) {
 				empty = false
 				continue
 			}

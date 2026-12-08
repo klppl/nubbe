@@ -15,7 +15,7 @@ import (
 func TestFSFindMsgID(t *testing.T) {
 	ctx := context.Background()
 	user := &database.User{Username: "alice"}
-	network := &database.Network{ID: 1, Name: "net"}
+	network := &database.Network{ID: 1, Name: "net", HistoryID: "h1"}
 	ms := NewFSStore(t.TempDir(), user)
 	defer ms.Close()
 
@@ -47,6 +47,13 @@ func TestFSFindMsgID(t *testing.T) {
 		if err != nil || got.Params[1] != msg.Params[1] {
 			t.Errorf("FindMsgID(%d) = %v, %v", i, got, err)
 		}
+	}
+
+	// IDs follow the network's history directory, not its name.
+	renamed := *network
+	renamed.Name = "renamed"
+	if got, err := ms.FindMsgID(ctx, &renamed, "#c", ids[1]); err != nil || got.Params[1] != "two" {
+		t.Errorf("FindMsgID after rename = %v, %v", got, err)
 	}
 
 	bad := formatFSMsgID(network.ID, "#c", base, 3) // not a line start

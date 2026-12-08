@@ -7,6 +7,7 @@ import (
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/config"
+	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
 )
 
@@ -28,9 +29,9 @@ func startFSHistoryTest(t *testing.T) (*Server, string) {
 	return srv, root
 }
 
-func writeHistoryFixture(t *testing.T, root, network string) string {
+func writeHistoryFixture(t *testing.T, root, account, network string) string {
 	t.Helper()
-	path := filepath.Join(root, "alice", network, "channel", "2026-01-01.log")
+	path := filepath.Join(root, account, network, "channel", "2026-01-01.log")
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		t.Fatal(err)
 	}
@@ -40,41 +41,63 @@ func writeHistoryFixture(t *testing.T, root, network string) string {
 	return path
 }
 
-func TestFSNetworkRenameKeepsMappingOnHistoryConflict(t *testing.T) {
-	srv, root := startFSHistoryTest(t)
-	svc := srv.AdminService()
+func TestFSHistoryMigrationAndNetworkRename(t *testing.T) {
 	ctx := t.Context()
-	n, err := svc.CreateNetwork(ctx, "alice", adminapi.NetworkParams{Name: ptr("old"), Addr: ptr("ircs://upstream.invalid"), Enabled: ptr(false)})
-	if err != nil {
+	db := createTempSqliteDB(t)
+	account := database.NewUser("alice")
+	if err := db.StoreUser(ctx, account); err != nil {
 		t.Fatal(err)
 	}
-	oldPath := writeHistoryFixture(t, root, "old")
-	destination := writeHistoryFixture(t, root, "conflict")
-	if err := svc.UpdateNetwork(ctx, "alice", n.ID, adminapi.NetworkParams{Name: ptr("conflict")}); err == nil {
-		t.Fatal("rename accepted an occupied history destination")
+	network := database.NewNetwork("ircs://upstream.invalid")
+	network.Name, network.Enabled = "old", false
+	if err := db.StoreNetwork(ctx, account.ID, network); err != nil {
+		t.Fatal(err)
 	}
-	got, err := svc.ListNetworks(ctx, "alice")
-	if err != nil || len(got) != 1 || got[0].Name != "old" {
-		t.Fatalf("network mapping changed: %+v, %v", got, err)
+	root := t.TempDir()
+	legacy := writeHistoryFixture(t, root, account.Username, network.Name)
+	orphan := writeHistoryFixture(t, root, account.Username, "orphan")
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	cfg := *srv.Config()
+	cfg.MsgStore = config.MsgStore{Driver: msgstore.DriverFS, Source: root}
+	srv.SetConfig(&cfg)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
 	}
-	for path, want := range map[string]string{oldPath: "old", destination: "conflict"} {
+	t.Cleanup(srv.Shutdown)
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy history still present: %v", err)
+	}
+	active := filepath.Join(msgstore.FSHistoryRoot(root), account.HistoryID, network.HistoryID, "channel", "2026-01-01.log")
+	if err := srv.AdminService().UpdateNetwork(ctx, account.Username, network.ID, adminapi.NetworkParams{Name: ptr("orphan")}); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{active: "old", orphan: "orphan"} {
 		content, err := os.ReadFile(path)
 		if err != nil || string(content) != want {
-			t.Fatalf("%s changed: %q, %v", path, content, err)
+			t.Fatalf("%s = %q, %v", path, content, err)
 		}
 	}
-	if err := svc.UpdateNetwork(ctx, "alice", n.ID, adminapi.NetworkParams{Name: ptr("new")}); err != nil {
+	if err := srv.AdminService().DeleteNetwork(ctx, account.Username, network.ID); err != nil {
 		t.Fatal(err)
 	}
-	if content, err := os.ReadFile(filepath.Join(root, "alice", "new", "channel", "2026-01-01.log")); err != nil || string(content) != "old" {
-		t.Fatalf("history did not follow rename: %q, %v", content, err)
+	if _, err := srv.AdminService().CreateNetwork(ctx, account.Username, adminapi.NetworkParams{Name: ptr("orphan"), Addr: ptr(network.Addr), Enabled: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	networks, err := db.ListNetworks(ctx, account.ID)
+	if err != nil || len(networks) != 1 || networks[0].HistoryID == network.HistoryID {
+		t.Fatalf("recreated network retained its history ID: %+v, %v", networks, err)
 	}
 }
 
 func TestDeletingUserQuarantinesFilesystemHistory(t *testing.T) {
 	srv, root := startFSHistoryTest(t)
 	svc := srv.AdminService()
-	original := writeHistoryFixture(t, root, "old")
+	user, err := srv.db.GetUser(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := writeHistoryFixture(t, msgstore.FSHistoryRoot(root), user.HistoryID, "old")
 	if err := svc.DeleteUser(t.Context(), "alice"); err != nil {
 		t.Fatal(err)
 	}

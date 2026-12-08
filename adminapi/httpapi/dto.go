@@ -72,8 +72,10 @@ type Network struct {
 	HasConnectCommands    bool   `json:"has_connect_commands"`
 	CertFP                string `json:"certfp"`
 	TLSInsecureSkipVerify bool   `json:"tls_insecure_skip_verify"`
-	AutoAway              bool   `json:"auto_away"`
-	Enabled               bool   `json:"enabled"`
+	// Proxy has its password redacted.
+	Proxy    string `json:"proxy"`
+	AutoAway bool   `json:"auto_away"`
+	Enabled  bool   `json:"enabled"`
 }
 
 // NetworkStatus is the JSON representation of adminapi.NetworkStatus.
@@ -102,7 +104,8 @@ type UserParams struct {
 	Realname    *string `json:"realname,omitempty"`
 	MaxNetworks *int    `json:"max_networks,omitempty"`
 	// DisablePassword clears the password (password-less login only).
-	DisablePassword bool `json:"disable_password,omitempty"`
+	DisablePassword   bool `json:"disable_password,omitempty"`
+	RevokeAllSessions bool `json:"revoke_all_sessions,omitempty"`
 }
 
 // CreateUserRequest is the JSON body for POST /v1/users.
@@ -128,6 +131,7 @@ type NetworkParams struct {
 	ConnectCommands       *[]string `json:"connect_commands,omitempty"`
 	CertFP                *string   `json:"certfp,omitempty"`
 	TLSInsecureSkipVerify *bool     `json:"tls_insecure_skip_verify,omitempty"`
+	Proxy                 *string   `json:"proxy,omitempty"`
 	AutoAway              *bool     `json:"auto_away,omitempty"`
 	Enabled               *bool     `json:"enabled,omitempty"`
 	// IgnoreLimit skips the max-networks check for this request.
@@ -220,6 +224,7 @@ func FromNetwork(n adminapi.Network) Network {
 		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
+		Proxy:                 n.Proxy,
 		AutoAway:              n.AutoAway,
 		Enabled:               n.Enabled,
 	}
@@ -237,6 +242,7 @@ func (n Network) toAPI() adminapi.Network {
 		HasConnectCommands:    n.HasConnectCommands,
 		CertFP:                n.CertFP,
 		TLSInsecureSkipVerify: n.TLSInsecureSkipVerify,
+		Proxy:                 n.Proxy,
 		AutoAway:              n.AutoAway,
 		Enabled:               n.Enabled,
 	}
@@ -291,7 +297,8 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 
@@ -304,7 +311,8 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 
@@ -319,6 +327,7 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
@@ -336,6 +345,7 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,

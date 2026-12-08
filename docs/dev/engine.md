@@ -23,8 +23,16 @@ for the complete specification.
 
 `nubbed` opens a new Unix socket connection to `nubbe-engine` for each
 operation. Control messages are single-line JSON objects terminated by `\n`
-(max `MaxLineLength`, 1 MiB) carrying protocol version `Version = 1`; both
-sides reject mismatched versions with `CodeVersion`.
+(max `MaxLineLength`, 1 MiB) carrying a protocol version `v`. The engine
+speaks `MinVersion = 1` to `Version = 2`. A request carries the lowest version
+that can express it (`Request.MinVersion`: 2 only when `dial.proxy` is set),
+and the reply echoes it, so releases mix unless a proxy is used. The client
+rejects a reply below the request's minimum or above its version with
+`CodeVersion`: a version 1 engine answering a proxied request fails instead of
+dialing directly. Version 2 adds `DialOptions.Proxy` (SOCKS5 URL, part of the
+fingerprint; `omitempty`, so existing fingerprints are unchanged). Both
+`nubbed` and the engine dial proxies with `internal/upstreamproxy`, which
+sends host names unresolved to the proxy.
 
 | Op | Request fields | Reply / behavior |
 |---|---|---|
@@ -36,6 +44,15 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 `dial_failed`, `not_found`, `internal`) and human-readable `error`. A
 `connect` that loses a race with engine shutdown (dialed, but quit before it
 attached) fails with `internal`, not `dial_failed`.
+
+## Peer check
+
+`Engine.handle` first calls `checkPeer`: for a `*net.UnixConn` it reads the
+peer uid (`peercred_linux.go`: `SO_PEERCRED`; `peercred_bsd.go`:
+`LOCAL_PEERCRED` on darwin and freebsd) and drops the connection without a
+reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
+`Options.AllowedUIDs` (`-allow-uid`). `peercred_other.go` returns
+`errPeerCredUnsupported`, which allows the connection; `Serve` warns once.
 
 ## Session lifecycle
 
@@ -71,7 +88,12 @@ attached) fails with `internal`, not `dial_failed`.
    before monitoring its current targets again.
 5. **Teardown.** `OpClose` sends `QUIT` and removes the session. An EOF
    from the IRC server closes the attached stream (so `nubbed` reconnects
-   normally) or drops a detached session. Detached sessions older than
+   normally) or drops a detached session. A per-session liveness goroutine
+   sends `PING :nubbe-engine-liveness` after `-ping-interval` without a
+   server line and aborts the connection after `-ping-timeout` more; the
+   matching `PONG` is dropped (neither relayed nor buffered). `nubbed`'s own
+   check (`upstreamConn.watchLiveness`, token `nubbe-liveness`) sends
+   `OpClose` on timeout so it doesn't resume the dead session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
 6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
    on the session's reader goroutine, outside the session lock. Locked

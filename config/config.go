@@ -95,6 +95,7 @@ type Auth struct {
 type FileUpload struct {
 	Driver fileupload.Driver
 	Source string
+	Limits fileupload.Limits
 }
 
 // UpstreamInsecurePolicy controls whether networks may use insecure upstream
@@ -156,7 +157,20 @@ type BasicServer struct {
 	// UpstreamEngine is the Unix socket path of a nubbe-engine that holds
 	// upstream connections, or empty to connect directly.
 	UpstreamEngine string
+	// UpstreamFloodDelay and UpstreamFloodBurst configure the token bucket
+	// that paces lines sent to each IRC server: UpstreamFloodBurst lines at
+	// once, then one per UpstreamFloodDelay. A zero delay disables it.
+	UpstreamFloodDelay time.Duration
+	UpstreamFloodBurst int
 }
+
+// Defaults of the upstream-flood directive: a burst of 10 lines, then one
+// line every two seconds, which stays under the flood limits of common IRC
+// servers.
+const (
+	DefaultUpstreamFloodDelay = 2 * time.Second
+	DefaultUpstreamFloodBurst = 10
+)
 
 type Server struct {
 	BasicServer
@@ -197,6 +211,8 @@ func Defaults() *Server {
 			// one host from piling up unauthenticated connections.
 			MaxUnauthConnsPerIP: DefaultMaxUnauthConnsPerIP,
 			MaxConnRatePerIP:    DefaultMaxConnRatePerIP,
+			UpstreamFloodDelay:  DefaultUpstreamFloodDelay,
+			UpstreamFloodBurst:  DefaultUpstreamFloodBurst,
 		},
 		DB: DB{
 			Driver: database.DriverSQLite3,
@@ -233,21 +249,25 @@ func Load(filename string) (*Server, error) {
 		Auth         []struct {
 			Params []string `scfg:",param"`
 		} `scfg:"auth"`
-		FileUpload          []string `scfg:"file-upload"`
-		HTTPOrigin          []string `scfg:"http-origin"`
-		HTTPIngress         string   `scfg:"http-ingress"`
-		AcceptProxyIP       []string `scfg:"accept-proxy-ip"`
-		AcceptProxyUnix     string   `scfg:"accept-proxy-unix"`
-		MaxUserNetworks     int      `scfg:"max-user-networks"`
-		MaxUnauthConnsPerIP string   `scfg:"max-unauth-conns-per-ip"`
-		MaxConnRatePerIP    string   `scfg:"max-conn-rate-per-ip"`
-		UpstreamUserIP      []string `scfg:"upstream-user-ip"`
-		DisableInactiveUser string   `scfg:"disable-inactive-user"`
-		MessageExpiry       string   `scfg:"message-expiry"`
-		EnableUserOnAuth    string   `scfg:"enable-user-on-auth"`
-		ClientCertAuth      string   `scfg:"client-cert-auth"`
-		UpstreamInsecure    string   `scfg:"upstream-insecure"`
-		UpstreamEngine      string   `scfg:"upstream-engine"`
+		FileUpload            []string `scfg:"file-upload"`
+		FileUploadUserQuota   string   `scfg:"file-upload-user-quota"`
+		FileUploadGlobalQuota string   `scfg:"file-upload-global-quota"`
+		FileUploadExpiry      string   `scfg:"file-upload-expiry"`
+		HTTPOrigin            []string `scfg:"http-origin"`
+		HTTPIngress           string   `scfg:"http-ingress"`
+		AcceptProxyIP         []string `scfg:"accept-proxy-ip"`
+		AcceptProxyUnix       string   `scfg:"accept-proxy-unix"`
+		MaxUserNetworks       int      `scfg:"max-user-networks"`
+		MaxUnauthConnsPerIP   string   `scfg:"max-unauth-conns-per-ip"`
+		MaxConnRatePerIP      string   `scfg:"max-conn-rate-per-ip"`
+		UpstreamUserIP        []string `scfg:"upstream-user-ip"`
+		DisableInactiveUser   string   `scfg:"disable-inactive-user"`
+		MessageExpiry         string   `scfg:"message-expiry"`
+		EnableUserOnAuth      string   `scfg:"enable-user-on-auth"`
+		ClientCertAuth        string   `scfg:"client-cert-auth"`
+		UpstreamInsecure      string   `scfg:"upstream-insecure"`
+		UpstreamEngine        string   `scfg:"upstream-engine"`
+		UpstreamFlood         []string `scfg:"upstream-flood"`
 	}
 
 	raw.MaxUserNetworks = -1
@@ -365,6 +385,36 @@ func Load(filename string) (*Server, error) {
 		}
 		srv.FileUpload = &FileUpload{Driver: fileupload.Driver(driver), Source: source}
 	}
+	if raw.FileUploadUserQuota != "" || raw.FileUploadGlobalQuota != "" || raw.FileUploadExpiry != "" {
+		if srv.FileUpload == nil || srv.FileUpload.Driver != fileupload.DriverFS {
+			return nil, fmt.Errorf("file-upload quotas and expiry require the fs driver")
+		}
+		limits := &srv.FileUpload.Limits
+		for _, quota := range []struct {
+			directive, value string
+			target           *int64
+		}{
+			{"file-upload-user-quota", raw.FileUploadUserQuota, &limits.UserBytes},
+			{"file-upload-global-quota", raw.FileUploadGlobalQuota, &limits.GlobalBytes},
+		} {
+			if quota.value == "" {
+				continue
+			}
+			bytes, err := strconv.ParseInt(quota.value, 10, 64)
+			if err != nil || bytes < 0 {
+				return nil, fmt.Errorf("directive %s: expected a non-negative number of bytes", quota.directive)
+			}
+			*quota.target = bytes
+		}
+		if raw.FileUploadExpiry != "" {
+			expiry, err := parseDuration(raw.FileUploadExpiry)
+			if err != nil || expiry < 0 {
+				return nil, fmt.Errorf("directive file-upload-expiry: expected a non-negative duration")
+			}
+			limits.Expiry = expiry
+		}
+	}
+
 	for _, origin := range raw.HTTPOrigin {
 		if _, err := path.Match(origin, origin); err != nil {
 			return nil, fmt.Errorf("directive http-origin: %v", err)
@@ -477,6 +527,22 @@ func Load(filename string) (*Server, error) {
 			return nil, fmt.Errorf("directive upstream-engine: %q is not an absolute socket path", raw.UpstreamEngine)
 		}
 		srv.UpstreamEngine = path
+	}
+
+	if raw.UpstreamFlood != nil {
+		if len(raw.UpstreamFlood) != 2 {
+			return nil, fmt.Errorf("directive upstream-flood: expected 2 parameters (delay burst)")
+		}
+		delay, err := time.ParseDuration(raw.UpstreamFlood[0])
+		if err != nil || delay < 0 {
+			return nil, fmt.Errorf("directive upstream-flood: invalid delay %q (a duration such as 2s, or 0 to disable)", raw.UpstreamFlood[0])
+		}
+		burst, err := strconv.Atoi(raw.UpstreamFlood[1])
+		if err != nil || burst < 1 {
+			return nil, fmt.Errorf("directive upstream-flood: invalid burst %q (a positive number of lines)", raw.UpstreamFlood[1])
+		}
+		srv.UpstreamFloodDelay = delay
+		srv.UpstreamFloodBurst = burst
 	}
 
 	if raw.LogLevel != "" {

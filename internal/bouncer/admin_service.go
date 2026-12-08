@@ -17,6 +17,7 @@ import (
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -351,6 +352,9 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 }
 
 func (s *adminService) UpdateUser(ctx context.Context, username string, p adminapi.UserParams) error {
+	if err := adminapi.CheckRevokeOnPasswordChange(p); err != nil {
+		return err
+	}
 	if p.MaxNetworks != nil && *p.MaxNetworks < -1 {
 		return adminapi.InvalidError("max networks must be -1 or greater")
 	}
@@ -393,7 +397,7 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
 				for _, dc := range u.downstreamConns {
-					if dc != s.selfDC {
+					if dc != s.selfDC || p.RevokeAllSessions {
 						dc.Close()
 					}
 				}
@@ -443,7 +447,7 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 		}
 	}
 
-	if err := s.srv.deleteUserRecord(ctx, record.ID, record.Username); err != nil {
+	if err := s.srv.deleteUserRecord(ctx, record.ID, record.HistoryID); err != nil {
 		return fmt.Errorf("failed to delete user: %w", err)
 	}
 	s.srv.forgetDebugTargets(username)
@@ -467,7 +471,7 @@ func (s *adminService) deleteSelf(id int64, release func()) {
 			logger.Error("failed to stop user", "user", u.Username, "err", err)
 			return
 		}
-		if err := s.srv.deleteUserRecord(ctx, id, u.Username); err != nil {
+		if err := s.srv.deleteUserRecord(ctx, id, u.HistoryID); err != nil {
 			logger.Error("failed to delete user", "user", u.Username, "err", err)
 			return
 		}
@@ -747,6 +751,7 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 		HasConnectCommands:    len(record.ConnectCommands) > 0,
 		CertFP:                record.CertFP,
 		TLSInsecureSkipVerify: record.TLSInsecureSkipVerify,
+		Proxy:                 upstreamproxy.Redact(record.Proxy),
 		AutoAway:              record.AutoAway,
 		Enabled:               record.Enabled,
 	}
@@ -813,6 +818,22 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 	}
 	if p.TLSInsecureSkipVerify != nil {
 		record.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
+	}
+	if p.Proxy != nil {
+		// The redacted value shown by the interfaces keeps the stored
+		// password when it is sent back unchanged.
+		if record.Proxy == "" || strings.TrimSpace(*p.Proxy) != upstreamproxy.Redact(record.Proxy) {
+			proxyURL, err := upstreamproxy.Parse(*p.Proxy)
+			if err != nil {
+				return adminapi.InvalidError(err.Error())
+			}
+			record.Proxy = proxyURL
+		}
+	}
+	if record.Proxy != "" {
+		if scheme, _, _ := strings.Cut(record.Addr, "://"); scheme == "irc+unix" || scheme == "unix" {
+			return adminapi.InvalidError("a proxy cannot be used with a Unix socket address")
+		}
 	}
 	if p.AutoAway != nil {
 		record.AutoAway = *p.AutoAway

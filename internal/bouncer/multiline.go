@@ -30,9 +30,9 @@ const (
 
 	// multilineDefaultMaxBytes applies when the server omits max-bytes.
 	multilineDefaultMaxBytes = 4096
-	// multilineHardMaxLines bounds what a client may buffer when the server
-	// omits max-lines.
-	multilineHardMaxLines = 1000
+	// multilineHardMaxLines bounds the lines of one multiline message, so
+	// that a batch fits in the paced upstream queue (upstreamQueueSize).
+	multilineHardMaxLines = 100
 )
 
 type multilineLimits struct {
@@ -55,6 +55,10 @@ func parseMultilineLimits(v string) multilineLimits {
 		}
 	}
 	return l
+}
+
+func (l multilineLimits) String() string {
+	return fmt.Sprintf("max-bytes=%d,max-lines=%d", l.maxBytes, l.maxLines)
 }
 
 func newMultilineGroupID() string {
@@ -121,7 +125,8 @@ func (dc *downstreamConn) multilineEnabled() bool {
 // limits when the server has it.
 func (dc *downstreamConn) updateMultilineCap(ctx context.Context) {
 	if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled(multilineCap) && uc.caps.IsEnabled("batch") {
-		dc.setSupportedCap(ctx, multilineCap, uc.caps.Available[multilineCap])
+		// Advertise the limits Nubbe enforces: the server's, capped.
+		dc.setSupportedCap(ctx, multilineCap, parseMultilineLimits(uc.caps.Available[multilineCap]).String())
 	} else {
 		dc.unsetSupportedCap(ctx, multilineCap)
 	}
@@ -562,6 +567,13 @@ func (dc *downstreamConn) flushMultilineInput(ctx context.Context, b *downstream
 			return nil
 		}
 		b.lines = kept
+	}
+
+	// Lines go through the paced upstream queue in order. Refuse a batch
+	// that would block on a full queue: a timeout would drop its end.
+	if len(b.lines)+2 > uc.conn.queueRoom() {
+		dc.failMultiline(ctx, b, "MULTILINE_INVALID", "Too many lines waiting for the IRC server, try again later")
+		return nil
 	}
 
 	labelCtx := &downstreamLabelContext{label: b.label}

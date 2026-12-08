@@ -373,7 +373,8 @@ func serverSASLMechanisms(srv *Server) []string {
 type downstreamConn struct {
 	*conn
 
-	id uint64
+	id          uint64
+	connectedAt time.Time
 
 	// These don't change after connection registration
 	registered    bool
@@ -414,6 +415,7 @@ func newDownstreamConn(srv *Server, ic ircConn, id uint64) *downstreamConn {
 	dc := &downstreamConn{
 		conn:         newConn(srv, ic, &options),
 		id:           id,
+		connectedAt:  time.Now(),
 		nick:         "*",
 		nickCM:       "*",
 		username:     "~u",

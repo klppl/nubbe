@@ -15,7 +15,7 @@ import (
 )
 
 func TestParseMultilineLimits(t *testing.T) {
-	if got := parseMultilineLimits("max-bytes=40000,max-lines=10"); got != (multilineLimits{40000, 10}) {
+	if got := parseMultilineLimits("max-bytes=40000,max-lines=10"); got != (multilineLimits{40000, 10}) || got.String() != "max-bytes=40000,max-lines=10" {
 		t.Errorf("got %+v", got)
 	}
 	if got := parseMultilineLimits(""); got != (multilineLimits{multilineDefaultMaxBytes, multilineHardMaxLines}) {
@@ -215,7 +215,7 @@ func TestMultilineToUpstream(t *testing.T) {
 	if open[0].Params[1] != "draft/multiline" || open[0].Params[2] != "bar" || open[0].Tags["+draft/reply"] != "x" || open[0].Tags["label"] == "" {
 		t.Fatalf("opening BATCH = %v", open[0])
 	}
-	got := describeAll(roundtripNoAway(t, uc))
+	got := describeAll(readBatchEnd(t, uc))
 	want := []string{
 		"batch=" + ref + " PRIVMSG bar one",
 		"batch=" + ref + ";draft/multiline-concat= PRIVMSG bar two",
@@ -323,7 +323,7 @@ func TestMultilineToUpstreamLocalEcho(t *testing.T) {
 	if !reflect.DeepEqual(texts, []string{"PRIVMSG one", "PRIVMSG two"}) {
 		t.Errorf("other client got %q", texts)
 	}
-	if got := len(roundtripNoAway(t, uc)); got != 4 {
+	if got := len(readBatchEnd(t, uc)); got != 4 {
 		t.Errorf("server got %d messages, want 4", got)
 	}
 
@@ -365,6 +365,22 @@ func roundtripNoAway(t *testing.T, c ircConn) []*irc.Message {
 	t.Helper()
 	var out []*irc.Message
 	for _, msg := range roundtrip(t, c) {
+		if msg.Command != "AWAY" {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+// readBatchEnd reads from the fake IRC server's side until a closing BATCH,
+// skipping AWAY. Batch lines are paced, so a roundtrip PING (answered on the
+// priority lane) can overtake them.
+func readBatchEnd(t *testing.T, c ircConn) []*irc.Message {
+	t.Helper()
+	var out []*irc.Message
+	for _, msg := range readAllUntil(t, c, "closing BATCH", func(msg *irc.Message) bool {
+		return msg.Command == "BATCH" && strings.HasPrefix(msg.Params[0], "-")
+	}) {
 		if msg.Command != "AWAY" {
 			out = append(out, msg)
 		}

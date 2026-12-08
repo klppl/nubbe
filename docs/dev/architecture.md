@@ -15,6 +15,29 @@ Nubbe manages two types of connections:
 On startup, Nubbe will iterate over the list of networks stored in the database
 and try to open an upstream connection for each network.
 
+## Outgoing queues and flood protection
+
+Each `conn` has a writer goroutine fed by two channels. `SendMessage` queues on
+the normal channel (64 lines for clients, `upstreamQueueSize` = 512 for
+servers); `SendPriority` queues on a small priority channel that the writer
+drains first and that skips rate limiting. For upstream connections the normal
+queue is paced by a `rate.Limiter` built from `upstream-flood` (the
+`soju.im/SAFERATE` ISUPPORT token clears `conn.rateLimit`, an `atomic.Bool`,
+and ends a pending wait). While waiting for a token, the writer still sends
+priority messages: replies to server `PING` and the liveness `PING` use it, so
+a long paste can't make the server time the connection out. Priority messages
+bypass `UpstreamSendHook`.
+
+## Upstream liveness
+
+Each upstream connection has a watchdog goroutine
+(`upstreamConn.watchLiveness`). It tracks when a line was last read; after
+two minutes of silence it writes `PING nubbe-liveness` straight to the
+connection's writer (bypassing plugins and the user goroutine), and if no
+line arrives within one more minute it closes the connection. The reader then
+returns `errPingTimeout`, which becomes the network error. The matching
+`PONG` is not relayed to clients. See the engine docs for the engine side.
+
 ## Ring buffer
 
 In order to correctly send history to each downstream client, Nubbe maintains
@@ -68,15 +91,21 @@ a msgid includes the referenced message. An unknown msgid is
 - `db`: the IRC server's `msgid` tag, found with `MessageOptions.MsgID` (a
   substring match on `raw` scoped to the target, newest first; no index).
 - `fs`: ZNC-format logs have no tags. History lines get a store-local msgid
-  (date and byte offset of the line, the same ID `Append` returns), and only
-  those resolve.
+  (network ID, target, date and byte offset of the line, the same ID
+  `Append` returns), and only those resolve. They are found through the
+  network's `HistoryID` directory, so they survive network renames.
 - `memory`: no chat history.
 
 ## Multiline messages
 
 `internal/bouncer/multiline.go`. `draft/multiline` is requested upstream and
-offered to clients with the upstream's cap value (before registration,
+offered to clients with the limits Nubbe enforces: the upstream's
+`max-bytes`, and its `max-lines` capped at 100 (before registration,
 `max-bytes=4096`, corrected by `CAP NEW`/`DEL` once the network is known).
+A client batch goes upstream through the normal paced queue, in order (a
+priority PONG may come between its lines). A batch that doesn't fit in the
+queue's free room is refused with `FAIL BATCH MULTILINE_INVALID` rather than
+blocking the user goroutine and losing its closing `BATCH`.
 
 - Upstream to clients: lines of an upstream `draft/multiline` batch run the
   normal PRIVMSG path (plugins, highlights, detach; one push per message) up to
@@ -113,3 +142,20 @@ server. `PLAY` lists targets whose latest message is after `from`
 SQLite message IDs are monotonic across retention purges. On upgrade, the
 message table keeps its existing row IDs, and the allocator starts above both
 the retained rows and any higher persisted database replay cursors.
+
+## Backup consistency
+
+The database and external stores have separate write paths. Stop the daemon
+and all other writers before taking a [coordinated snapshot](../backup).
+
+## Filesystem history identity
+
+SQLite and PostgreSQL persist independent history IDs for user and network
+rows. The filesystem store uses these IDs while replay cursors still use
+the database network ID, date and file offset. Startup moves each
+unambiguous legacy directory by rename, preserving file offsets, then
+records completion under the active root.
+
+The offline `contrib/migrate-logs` importer recognizes both layouts. For the
+ID-keyed layout, it needs the account and network IDs from the database used
+with that history directory.
