@@ -163,3 +163,27 @@ func TestPluginDirectivesInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestConnLimitDirectives(t *testing.T) {
+	srv, err := loadString(t, "hostname x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.MaxUnauthConnsPerIP != DefaultMaxUnauthConnsPerIP || srv.MaxConnRatePerIP != DefaultMaxConnRatePerIP {
+		t.Errorf("defaults = %v, %v", srv.MaxUnauthConnsPerIP, srv.MaxConnRatePerIP)
+	}
+
+	srv, err = loadString(t, "max-unauth-conns-per-ip 3\nmax-conn-rate-per-ip 0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.MaxUnauthConnsPerIP != 3 || srv.MaxConnRatePerIP != 0 {
+		t.Errorf("got %v, %v, want 3, 0", srv.MaxUnauthConnsPerIP, srv.MaxConnRatePerIP)
+	}
+
+	for _, cfg := range []string{"max-unauth-conns-per-ip -1", "max-conn-rate-per-ip many"} {
+		if _, err := loadString(t, cfg+"\n"); err == nil || !strings.Contains(err.Error(), strings.Fields(cfg)[0]) {
+			t.Errorf("%q: got error %v", cfg, err)
+		}
+	}
+}

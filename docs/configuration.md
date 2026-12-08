@@ -64,6 +64,8 @@ address unless the scheme ends in `+insecure`.
 | `db sqlite3 <path>` / `db postgres "<dsn>"` | Where users, networks and channels live |
 | `message-store db\|fs <dir>\|memory` | Where chat history lives (default: `db`) |
 | `max-user-networks <n>` | Networks per user, `-1` for unlimited *(editable live)* |
+| `max-unauth-conns-per-ip <n>` | Client connections one IP may hold open before logging in (default `10`, `0` for no limit) |
+| `max-conn-rate-per-ip <n>` | Client connections one IP may open per minute (default `30`, `0` for no limit) |
 | `message-expiry <duration>` | Delete history older than this |
 | `disable-inactive-user <duration>` | Disable users who haven't connected for this long |
 | `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |
@@ -73,6 +75,17 @@ address unless the scheme ends in `+insecure`.
 | `auth internal\|http <url>\|oauth2 <url>\|pam` | How passwords are checked |
 | `log-level`, `log-format text\|json`, `log-file <path>` | Daemon logs |
 | `plugin <name> [{ options }]` | Load a plugin (see [Plugins](plugins/)) |
+
+The per-IP limits count an IPv6 client by its /64. They apply to IRC and
+WebSocket clients, not to Unix sockets. Behind a reverse proxy, set
+`accept-proxy-ip` so that clients are told apart: otherwise they all share the
+proxy's address and its limits.
+
+```
+# allow 20 logins in progress and 60 new connections a minute per address
+max-unauth-conns-per-ip 20
+max-conn-rate-per-ip 60
+```
 
 Settings marked *editable live* can also be changed in the web admin or with
 `/msg *nubbe server set`. Those overrides are stored in the database.

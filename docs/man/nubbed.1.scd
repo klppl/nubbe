@@ -301,6 +301,22 @@ The following directives are supported:
 *max-user-networks* <limit>
 	Maximum number of enabled networks per user. By default, there is no limit.
 
+*max-unauth-conns-per-ip* <limit>
+	Maximum number of client connections from one IP address that have not
+	logged in yet. Further connections from that address get an _ERROR_ and
+	are closed until one of them logs in or disconnects. IPv6 addresses are
+	counted by their /64 prefix. Connections over Unix domain sockets are not
+	limited. 0 means no limit. Defaults to 10.
+
+	Behind a reverse proxy, use _accept-proxy-ip_: otherwise every client
+	has the proxy's address and shares its limits.
+
+*max-conn-rate-per-ip* <limit>
+	Maximum number of client connections one IP address (one /64 for IPv6)
+	may open per minute, logged in or not, with bursts of up to _limit_.
+	Further connections get an _ERROR_ and are closed. Connections over Unix
+	domain sockets are not limited. 0 means no limit. Defaults to 30.
+
 *motd* <path>
 	Path to the MOTD file. The bouncer MOTD is sent to clients which aren't
 	bound to a specific network. By default, no MOTD is sent.

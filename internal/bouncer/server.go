@@ -173,6 +173,7 @@ type Server struct {
 	fileConfig        *Config
 	settingsOverrides map[string]string
 	pluginData        *pluginDataCache
+	connLimiter       *connLimiter
 	// pluginCtx is cancelled on shutdown, see plugin.Initializer.
 	pluginCtx    context.Context
 	pluginCancel context.CancelFunc
@@ -196,12 +197,15 @@ func NewServer(db database.Database) *Server {
 		startedAt: time.Now(),
 	}
 	srv.pluginData = newPluginDataCache(db)
+	srv.connLimiter = newConnLimiter()
 	srv.pluginCtx, srv.pluginCancel = context.WithCancel(context.Background())
 	srv.config.Store(&Config{
 		BasicServer: config.BasicServer{
-			Hostname:         "localhost",
-			MaxUserNetworks:  -1,
-			UpstreamInsecure: config.UpstreamInsecureAllow,
+			Hostname:            "localhost",
+			MaxUserNetworks:     -1,
+			UpstreamInsecure:    config.UpstreamInsecureAllow,
+			MaxUnauthConnsPerIP: config.DefaultMaxUnauthConnsPerIP,
+			MaxConnRatePerIP:    config.DefaultMaxConnRatePerIP,
 		},
 		Auth: auth.NewInternal(),
 	})
@@ -552,6 +556,19 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
+	cfg := s.Config()
+	releaseConnLimit, ok := s.connLimiter.acquire(ic.RemoteAddr(), cfg.MaxUnauthConnsPerIP, cfg.MaxConnRatePerIP)
+	if !ok {
+		dc.logger.Debug("connection refused: too many connections from this address")
+		dc.SendMessage(context.TODO(), &irc.Message{
+			Command: "ERROR",
+			Params:  []string{"Too many connections from your address, try again later"},
+		})
+		return
+	}
+	// Released early once registered, see below
+	defer releaseConnLimit()
+
 	if !s.dispatchConnectionAttempt(context.TODO(), ic.RemoteAddr()) {
 		dc.logger.Info("connection refused by plugin")
 		dc.SendMessage(context.TODO(), &irc.Message{
@@ -561,7 +578,9 @@ func (s *Server) serveConn(ic ircConn) {
 		return
 	}
 
-	if err := dc.runUntilRegistered(); err != nil {
+	err := dc.runUntilRegistered()
+	releaseConnLimit()
+	if err != nil {
 		if !errors.Is(err, io.EOF) {
 			dc.logger.Info("connection error", "err", err)
 		}
