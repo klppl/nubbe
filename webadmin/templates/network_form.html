@@ -118,6 +118,24 @@
 		<summary>Advanced</summary>
 		<div class="advanced-body">
 			<div class="form-group">
+				<label for="away_message">Auto-away message override</label>
+				<input id="away_message" name="away_message" type="text" value="{{.AwayMessage}}" placeholder="{{.DefaultAwayMessage}}">
+				<div class="help">Leave blank to inherit your account default.</div>
+			</div>
+
+			<div class="form-group">
+				<label for="away_delay">Auto-away delay override (seconds)</label>
+				<input id="away_delay" name="away_delay" type="number" min="-1" max="86400" value="{{.AwayDelay}}">
+				<div class="help">Set to -1 to inherit your account default ({{.DefaultAwayDelay}}s), or 0 to go away immediately.</div>
+			</div>
+
+			<div class="form-group">
+				<label for="away_nick">Auto-away nick override</label>
+				<input id="away_nick" name="away_nick" type="text" value="{{.AwayNick}}" placeholder="{{if .DefaultAwayNick}}{{.DefaultAwayNick}}{{else}}%nick%_away{{end}}">
+				<div class="help">Optional away nick for this network (supports <code>%nick%</code>). Leave blank to inherit your account default.</div>
+			</div>
+
+			<div class="form-group">
 				<label for="connect_commands">Commands to send after connecting</label>
 				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE %nick% +x"></textarea>
 				{{if .HasConnectCommands}}

@@ -50,6 +50,9 @@ type User struct {
 	Nick        string    `json:"nick"`
 	Realname    string    `json:"realname"`
 	MaxNetworks int       `json:"max_networks"`
+	AwayMessage string    `json:"away_message,omitempty"`
+	AwayDelay   int       `json:"away_delay"`
+	AwayNick    string    `json:"away_nick,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -74,6 +77,9 @@ type Network struct {
 	CertFP                  string   `json:"certfp"`
 	TLSInsecureSkipVerify   bool     `json:"tls_insecure_skip_verify"`
 	AutoAway                bool     `json:"auto_away"`
+	AwayMessage             string   `json:"away_message,omitempty"`
+	AwayDelay               int      `json:"away_delay"`
+	AwayNick                string   `json:"away_nick,omitempty"`
 	Enabled                 bool     `json:"enabled"`
 }
 
@@ -102,6 +108,9 @@ type UserParams struct {
 	Nick        *string `json:"nick,omitempty"`
 	Realname    *string `json:"realname,omitempty"`
 	MaxNetworks *int    `json:"max_networks,omitempty"`
+	AwayMessage *string `json:"away_message,omitempty"`
+	AwayDelay   *int    `json:"away_delay,omitempty"`
+	AwayNick    *string `json:"away_nick,omitempty"`
 	// DisablePassword clears the password (password-less login only).
 	DisablePassword bool `json:"disable_password,omitempty"`
 }
@@ -130,6 +139,9 @@ type NetworkParams struct {
 	CertFP                *string   `json:"certfp,omitempty"`
 	TLSInsecureSkipVerify *bool     `json:"tls_insecure_skip_verify,omitempty"`
 	AutoAway              *bool     `json:"auto_away,omitempty"`
+	AwayMessage           *string   `json:"away_message,omitempty"`
+	AwayDelay             *int      `json:"away_delay,omitempty"`
+	AwayNick              *string   `json:"away_nick,omitempty"`
 	Enabled               *bool     `json:"enabled,omitempty"`
 	// IgnoreLimit skips the max-networks check for this request.
 	IgnoreLimit bool `json:"ignore_limit,omitempty"`
@@ -167,6 +179,9 @@ func FromUser(u adminapi.User) User {
 		Nick:        u.Nick,
 		Realname:    u.Realname,
 		MaxNetworks: u.MaxNetworks,
+		AwayMessage: u.AwayMessage,
+		AwayDelay:   u.AwayDelay,
+		AwayNick:    u.AwayNick,
 		CreatedAt:   u.CreatedAt,
 	}
 }
@@ -179,6 +194,9 @@ func (u User) toAPI() adminapi.User {
 		Nick:        u.Nick,
 		Realname:    u.Realname,
 		MaxNetworks: u.MaxNetworks,
+		AwayMessage: u.AwayMessage,
+		AwayDelay:   u.AwayDelay,
+		AwayNick:    u.AwayNick,
 		CreatedAt:   u.CreatedAt,
 	}
 }
@@ -223,6 +241,9 @@ func FromNetwork(n adminapi.Network) Network {
 		CertFP:                  n.CertFP,
 		TLSInsecureSkipVerify:   n.TLSInsecureSkipVerify,
 		AutoAway:                n.AutoAway,
+		AwayMessage:             n.AwayMessage,
+		AwayDelay:               n.AwayDelay,
+		AwayNick:                n.AwayNick,
 		Enabled:                 n.Enabled,
 	}
 }
@@ -241,6 +262,9 @@ func (n Network) toAPI() adminapi.Network {
 		CertFP:                  n.CertFP,
 		TLSInsecureSkipVerify:   n.TLSInsecureSkipVerify,
 		AutoAway:                n.AutoAway,
+		AwayMessage:             n.AwayMessage,
+		AwayDelay:               n.AwayDelay,
+		AwayNick:                n.AwayNick,
 		Enabled:                 n.Enabled,
 	}
 }
@@ -293,6 +317,9 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		Nick:        p.Nick,
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
+		AwayMessage: p.AwayMessage,
+		AwayDelay:   p.AwayDelay,
+		AwayNick:    p.AwayNick,
 
 		DisablePassword: p.DisablePassword,
 	}
@@ -306,6 +333,9 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		Nick:        p.Nick,
 		Realname:    p.Realname,
 		MaxNetworks: p.MaxNetworks,
+		AwayMessage: p.AwayMessage,
+		AwayDelay:   p.AwayDelay,
+		AwayNick:    p.AwayNick,
 
 		DisablePassword: p.DisablePassword,
 	}
@@ -323,6 +353,9 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
 		AutoAway:              p.AutoAway,
+		AwayMessage:           p.AwayMessage,
+		AwayDelay:             p.AwayDelay,
+		AwayNick:              p.AwayNick,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
 	}
@@ -340,6 +373,9 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
 		AutoAway:              p.AutoAway,
+		AwayMessage:           p.AwayMessage,
+		AwayDelay:             p.AwayDelay,
+		AwayNick:              p.AwayNick,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
 	}

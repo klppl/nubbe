@@ -98,6 +98,11 @@ type eventTryRegainNick struct {
 	nick string
 }
 
+type eventAwayTimer struct {
+	uc  *upstreamConn
+	gen uint64
+}
+
 type eventUserRun struct {
 	params []string
 	ch     chan userRunMsg
@@ -1006,6 +1011,8 @@ func (u *user) run() {
 			}
 		case eventTryRegainNick:
 			e.uc.tryRegainNick(ctx, e.nick)
+		case eventAwayTimer:
+			e.uc.handleAwayTimer(ctx, e.gen)
 		case eventUserRun:
 			err := handleServiceCommand(&serviceContext{
 				Context: ctx,
@@ -1065,6 +1072,7 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 	u.updatePluginUpstreamNicks()
 
 	uc.stopRegainNickTimer()
+	uc.stopAwayTimer()
 	uc.abortPendingCommands()
 
 	uc.channels.ForEach(func(_ string, uch *upstreamChannel) {

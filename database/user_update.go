@@ -12,6 +12,9 @@ type UserUpdate struct {
 	Password, Nick, Realname *string
 	Admin, Enabled           *bool
 	MaxNetworks              *int
+	AwayMessage              *string
+	AwayDelay                *int
+	AwayNick                 *string
 }
 
 func (update UserUpdate) Apply(u *User) {
@@ -32,6 +35,15 @@ func (update UserUpdate) Apply(u *User) {
 	}
 	if update.MaxNetworks != nil {
 		u.MaxNetworks = *update.MaxNetworks
+	}
+	if update.AwayMessage != nil {
+		u.AwayMessage = *update.AwayMessage
+	}
+	if update.AwayDelay != nil {
+		u.AwayDelay = *update.AwayDelay
+	}
+	if update.AwayNick != nil {
+		u.AwayNick = *update.AwayNick
 	}
 }
 
@@ -59,6 +71,15 @@ func updateUser(ctx context.Context, db *sql.DB, id int64, update UserUpdate) er
 	}
 	if update.MaxNetworks != nil {
 		set("max_networks", *update.MaxNetworks)
+	}
+	if update.AwayMessage != nil {
+		set("away_message", toNullString(*update.AwayMessage))
+	}
+	if update.AwayDelay != nil {
+		set("away_delay", *update.AwayDelay)
+	}
+	if update.AwayNick != nil {
+		set("away_nick", toNullString(*update.AwayNick))
 	}
 	if len(args) == 0 {
 		return nil

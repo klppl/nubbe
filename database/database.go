@@ -135,6 +135,9 @@ type User struct {
 	Enabled                bool
 	DownstreamInteractedAt time.Time
 	MaxNetworks            int
+	AwayMessage            string
+	AwayDelay              int // seconds; 0 means immediate
+	AwayNick               string
 	CreatedAt              time.Time // set by the database, read-only
 }
 
@@ -208,14 +211,18 @@ type Network struct {
 	// Ignored when CertFP is set (pinning takes precedence).
 	TLSInsecureSkipVerify bool
 	AutoAway              bool
+	AwayMessage           string
+	AwayDelay             int // seconds; -1 inherits from user, 0 means immediate
+	AwayNick              string
 	Enabled               bool
 }
 
 func NewNetwork(addr string) *Network {
 	return &Network{
-		Addr:     addr,
-		AutoAway: true,
-		Enabled:  true,
+		Addr:      addr,
+		AutoAway:  true,
+		AwayDelay: -1,
+		Enabled:   true,
 	}
 }
 
@@ -271,6 +278,36 @@ func GetRealname(user *User, net *Network) string {
 		return user.Realname
 	}
 	return GetNick(user, net)
+}
+
+func GetAwayMessage(user *User, net *Network) string {
+	if net != nil && net.AwayMessage != "" {
+		return net.AwayMessage
+	}
+	if user != nil {
+		return user.AwayMessage
+	}
+	return ""
+}
+
+func GetAwayDelay(user *User, net *Network) int {
+	if net != nil && net.AwayDelay >= 0 {
+		return net.AwayDelay
+	}
+	if user != nil && user.AwayDelay > 0 {
+		return user.AwayDelay
+	}
+	return 0
+}
+
+func GetAwayNick(user *User, net *Network) string {
+	if net != nil && net.AwayNick != "" {
+		return net.AwayNick
+	}
+	if user != nil {
+		return user.AwayNick
+	}
+	return ""
 }
 
 type MessageFilter int

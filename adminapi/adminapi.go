@@ -40,6 +40,9 @@ type User struct {
 	Nick        string
 	Realname    string
 	MaxNetworks int // -1 means server default
+	AwayMessage string
+	AwayDelay   int // seconds; 0 means immediate
+	AwayNick    string
 	CreatedAt   time.Time
 }
 
@@ -64,6 +67,9 @@ type Network struct {
 	CertFP                  string
 	TLSInsecureSkipVerify   bool
 	AutoAway                bool
+	AwayMessage             string
+	AwayDelay               int // seconds; -1 inherits from user, 0 means immediate
+	AwayNick                string
 	Enabled                 bool
 }
 
@@ -107,6 +113,9 @@ type UserParams struct {
 	Nick            *string
 	Realname        *string
 	MaxNetworks     *int
+	AwayMessage     *string
+	AwayDelay       *int
+	AwayNick        *string
 }
 
 // NetworkParams holds optional fields for creating or partially updating a
@@ -123,6 +132,9 @@ type NetworkParams struct {
 	CertFP                *string
 	TLSInsecureSkipVerify *bool
 	AutoAway              *bool
+	AwayMessage           *string
+	AwayDelay             *int
+	AwayNick              *string
 	Enabled               *bool
 
 	// IgnoreLimit skips the maximum number of enabled networks check. It is

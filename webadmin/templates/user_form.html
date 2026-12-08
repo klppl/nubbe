@@ -35,6 +35,24 @@
 		</div>
 
 		<div class="form-group">
+			<label for="away_message">Auto-away message</label>
+			<input id="away_message" name="away_message" type="text" value="{{.AwayMessage}}" placeholder="Auto away">
+			<div class="help">Sent when all clients disconnect. Leave blank for the default ("Auto away").</div>
+		</div>
+
+		<div class="form-group">
+			<label for="away_delay">Auto-away delay (seconds)</label>
+			<input id="away_delay" name="away_delay" type="number" min="0" max="86400" value="{{.AwayDelay}}">
+			<div class="help">Seconds to wait after the last client disconnects before going away (0 = immediately).</div>
+		</div>
+
+		<div class="form-group">
+			<label for="away_nick">Auto-away nick</label>
+			<input id="away_nick" name="away_nick" type="text" value="{{.AwayNick}}" placeholder="%nick%_away">
+			<div class="help">Optional nick while away (supports <code>%nick%</code>, e.g. <code>%nick%_away</code>). Restored when a client reconnects.</div>
+		</div>
+
+		<div class="form-group">
 			<label for="password">{{if .IsNew}}Password{{else}}New password{{end}}</label>
 			<input id="password" name="password" type="password" autocomplete="new-password"{{if .IsNew}} required{{end}}>
 			{{if not .IsNew}}

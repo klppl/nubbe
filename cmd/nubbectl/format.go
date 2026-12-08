@@ -98,6 +98,15 @@ func formatUserShow(w io.Writer, format string, st *adminapi.UserStatus) error {
 	} else {
 		fmt.Fprintf(tw, "MaxNetworks:\t%d\n", st.MaxNetworks)
 	}
+	if st.AwayMessage != "" {
+		fmt.Fprintf(tw, "AwayMessage:\t%s\n", st.AwayMessage)
+	}
+	if st.AwayDelay > 0 {
+		fmt.Fprintf(tw, "AwayDelay:\t%ds\n", st.AwayDelay)
+	}
+	if st.AwayNick != "" {
+		fmt.Fprintf(tw, "AwayNick:\t%s\n", st.AwayNick)
+	}
 	if !st.CreatedAt.IsZero() {
 		fmt.Fprintf(tw, "Created:\t%s\n", st.CreatedAt.UTC().Format(time.RFC3339))
 	}
@@ -154,6 +163,15 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	fmt.Fprintf(tw, "State:\t%s\n", n.State)
 	fmt.Fprintf(tw, "Enabled:\t%t\n", n.Enabled)
 	fmt.Fprintf(tw, "AutoAway:\t%t\n", n.AutoAway)
+	if n.AwayMessage != "" {
+		fmt.Fprintf(tw, "AwayMessage:\t%s\n", n.AwayMessage)
+	}
+	if n.AwayDelay >= 0 {
+		fmt.Fprintf(tw, "AwayDelay:\t%ds\n", n.AwayDelay)
+	}
+	if n.AwayNick != "" {
+		fmt.Fprintf(tw, "AwayNick:\t%s\n", n.AwayNick)
+	}
 	if n.Nick != "" {
 		fmt.Fprintf(tw, "Nick:\t%s\n", n.Nick)
 	}

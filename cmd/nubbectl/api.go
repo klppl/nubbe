@@ -390,6 +390,37 @@ func runAPIUserShow(ctx context.Context, opts *apiOptions, args []string) error 
 	return formatUserShow(opts.stdout, opts.output, st)
 }
 
+type optionalAwayDelay struct {
+	set          bool
+	val          int
+	allowInherit bool
+}
+
+func (o *optionalAwayDelay) String() string {
+	if !o.set {
+		return ""
+	}
+	return strconv.Itoa(o.val)
+}
+
+func (o *optionalAwayDelay) Set(s string) error {
+	v, err := adminapi.ParseAwayDelay(s, o.allowInherit)
+	if err != nil {
+		return err
+	}
+	o.val = v
+	o.set = true
+	return nil
+}
+
+func (o *optionalAwayDelay) ptr() *int {
+	if !o.set {
+		return nil
+	}
+	v := o.val
+	return &v
+}
+
 func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) error {
 	var (
 		passwordStdin bool
@@ -398,6 +429,9 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 		nick          optionalString
 		realname      optionalString
 		maxNetworks   optionalInt
+		awayMessage   optionalString
+		awayDelay     optionalAwayDelay
+		awayNick      optionalString
 	)
 	fs := newSubFlagSet("nubbectl api user create", opts.stderr)
 	opts.addCommonFlags(fs)
@@ -407,13 +441,16 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 	fs.Var(&nick, "nick", "default nickname")
 	fs.Var(&realname, "realname", "default realname")
 	fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
+	fs.Var(&awayMessage, "away-message", "default auto-away message")
+	fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
+	fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%, e.g. %nick%_away)")
 
 	pos, err := parseMixedArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user create <name> [-password-stdin] [-admin] [-nick X] [-realname X] [-max-networks N]")
+		return fmt.Errorf("usage: nubbectl api user create <name> [-password-stdin] [-admin] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]")
 	}
 	if err := opts.validateOutput(); err != nil {
 		return err
@@ -437,6 +474,9 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 		Nick:        nick.ptr(),
 		Realname:    realname.ptr(),
 		MaxNetworks: maxNetworks.ptr(),
+		AwayMessage: awayMessage.ptr(),
+		AwayDelay:   awayDelay.ptr(),
+		AwayNick:    awayNick.ptr(),
 	})
 	if err != nil {
 		return err
@@ -454,6 +494,9 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		nick           optionalString
 		realname       optionalString
 		maxNetworks    optionalInt
+		awayMessage    optionalString
+		awayDelay      optionalAwayDelay
+		awayNick       optionalString
 	)
 	fs := newSubFlagSet("nubbectl api user update", opts.stderr)
 	opts.addCommonFlags(fs)
@@ -465,13 +508,16 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 	fs.Var(&nick, "nick", "default nickname")
 	fs.Var(&realname, "realname", "default realname")
 	fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
+	fs.Var(&awayMessage, "away-message", "default auto-away message (empty string resets)")
+	fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
+	fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%; empty string clears)")
 
 	pos, err := parseMixedArgs(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-max-networks N]")
+		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]")
 	}
 	if err := opts.validateOutput(); err != nil {
 		return err
@@ -499,11 +545,15 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		Nick:        nick.ptr(),
 		Realname:    realname.ptr(),
 		MaxNetworks: maxNetworks.ptr(),
+		AwayMessage: awayMessage.ptr(),
+		AwayDelay:   awayDelay.ptr(),
+		AwayNick:    awayNick.ptr(),
 
 		DisablePassword: noPassword,
 	}
 	if params.Password == nil && !params.DisablePassword && params.Admin == nil && params.Enabled == nil &&
-		params.Nick == nil && params.Realname == nil && params.MaxNetworks == nil {
+		params.Nick == nil && params.Realname == nil && params.MaxNetworks == nil &&
+		params.AwayMessage == nil && params.AwayDelay == nil && params.AwayNick == nil {
 		return fmt.Errorf("no fields specified to update")
 	}
 
@@ -645,11 +695,15 @@ type networkFlagValues struct {
 	certfp                optionalString
 	tlsInsecureSkipVerify optionalBool
 	autoAway              optionalBool
+	awayMessage           optionalString
+	awayDelay             optionalAwayDelay
+	awayNick              optionalString
 	enabled               optionalBool
 	ignoreLimit           bool
 }
 
 func (f *networkFlagValues) register(fs *flag.FlagSet) {
+	f.awayDelay.allowInherit = true
 	fs.Var(&f.addr, "addr", "upstream IRC server URL")
 	fs.Var(&f.name, "name", "short network name")
 	fs.Var(&f.nick, "nick", "nickname for this network")
@@ -660,6 +714,9 @@ func (f *networkFlagValues) register(fs *flag.FlagSet) {
 	fs.Var(&f.certfp, "certfp", "pinned SHA-256 or SHA-512 TLS certificate fingerprint (empty string clears)")
 	fs.Var(&f.tlsInsecureSkipVerify, "tls-insecure-skip-verify", "disable TLS certificate verification (true|false)")
 	fs.Var(&f.autoAway, "auto-away", "automatically mark away when detached (true|false)")
+	fs.Var(&f.awayMessage, "away-message", "auto-away message override (empty string inherits user)")
+	fs.Var(&f.awayDelay, "away-delay", "auto-away delay override (seconds, duration like 2m, or inherit/-1)")
+	fs.Var(&f.awayNick, "away-nick", "away nick override (supports %nick%; empty string inherits user)")
 	fs.Var(&f.enabled, "enabled", "enable or disable network (true|false)")
 	fs.BoolVar(&f.ignoreLimit, "ignore-limit", false, "skip the user's maximum enabled networks check")
 }
@@ -676,6 +733,9 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 		CertFP:                f.certfp.ptr(),
 		TLSInsecureSkipVerify: f.tlsInsecureSkipVerify.ptr(),
 		AutoAway:              f.autoAway.ptr(),
+		AwayMessage:           f.awayMessage.ptr(),
+		AwayDelay:             f.awayDelay.ptr(),
+		AwayNick:              f.awayNick.ptr(),
 		Enabled:               f.enabled.ptr(),
 		IgnoreLimit:           f.ignoreLimit,
 	}
@@ -684,7 +744,8 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 func (f *networkFlagValues) anySet() bool {
 	return f.addr.set || f.name.set || f.nick.set || f.username.set ||
 		f.realname.set || f.pass.set || f.connectCommands.set ||
-		f.certfp.set || f.tlsInsecureSkipVerify.set || f.autoAway.set || f.enabled.set
+		f.certfp.set || f.tlsInsecureSkipVerify.set || f.autoAway.set ||
+		f.awayMessage.set || f.awayDelay.set || f.awayNick.set || f.enabled.set
 }
 
 func runAPINetworkCreate(ctx context.Context, opts *apiOptions, args []string) error {

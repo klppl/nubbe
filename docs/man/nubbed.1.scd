@@ -627,6 +627,21 @@ character.
 		user will be marked as away when all clients are disconnected from the
 		bouncer. By default, auto-away is enabled.
 
+	*-away-message* <message>
+		Override the auto-away reason for this network. Leave empty to inherit
+		the user's away message (or the default "Auto away").
+
+	*-away-delay* <duration|seconds|inherit>
+		Override how long to wait after the last client disconnects before
+		marking this network away (for example _2m_, _30s_, _0_ for immediate,
+		or _inherit_ / _-1_ to use the user's setting).
+
+	*-away-nick* <nick>
+		Override the nickname used while auto-away on this network. Supports
+		_%nick%_ expansion (for example _%nick%\_away_), truncated to the
+		server's _NICKLEN_ if advertised, and restores the previous nick when
+		a client reconnects. Leave empty to inherit the user's away nick.
+
 	*-enabled* true|false
 		Enable or disable the network. If the network is disabled, the bouncer
 		won't connect to it. By default, the network is enabled.
@@ -942,6 +957,18 @@ character.
 	*-realname* <realname>
 		Set the user's realname. This is used as a fallback if there is no
 		realname set for a network.
+
+	*-away-message* <message>
+		Set the user's default auto-away reason when all clients disconnect.
+		Empty uses "Auto away".
+
+	*-away-delay* <duration|seconds>
+		Set the default delay after the last client disconnects before marking
+		networks away (for example _2m_, _30s_, or _0_ for immediate).
+
+	*-away-nick* <nick>
+		Set an optional default nickname while auto-away. Supports _%nick%_
+		expansion (for example _%nick%\_away_). Restored when a client attaches.
 
 	*-enabled* true|false
 		Enable or disable the user. If the user is disabled, the bouncer will

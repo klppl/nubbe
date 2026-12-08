@@ -245,12 +245,31 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 	if p.Admin != nil {
 		admin = *p.Admin
 	}
-	var nick, realname string
+	var nick, realname, awayMessage, awayNick string
+	var awayDelay int
 	if p.Nick != nil {
 		nick = strings.TrimSpace(*p.Nick)
 	}
 	if p.Realname != nil {
 		realname = strings.TrimSpace(*p.Realname)
+	}
+	if p.AwayMessage != nil {
+		var err error
+		if awayMessage, err = adminapi.ValidateAwayMessage(*p.AwayMessage); err != nil {
+			return nil, err
+		}
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateUserAwayDelay(*p.AwayDelay); err != nil {
+			return nil, err
+		}
+		awayDelay = *p.AwayDelay
+	}
+	if p.AwayNick != nil {
+		var err error
+		if awayNick, err = adminapi.ValidateAwayNick(*p.AwayNick); err != nil {
+			return nil, err
+		}
 	}
 
 	s.mu.Lock()
@@ -269,6 +288,9 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 		Nick:        nick,
 		Realname:    realname,
 		MaxNetworks: maxNet,
+		AwayMessage: awayMessage,
+		AwayDelay:   awayDelay,
+		AwayNick:    awayNick,
 		CreatedAt:   time.Now().UTC(),
 	}
 	s.users[username] = &userEntry{
@@ -285,6 +307,26 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 	}
 	if p.MaxNetworks != nil && *p.MaxNetworks < -1 {
 		return adminapi.InvalidError("max networks must be -1 or greater")
+	}
+	var awayMsg, awayNick *string
+	if p.AwayMessage != nil {
+		v, err := adminapi.ValidateAwayMessage(*p.AwayMessage)
+		if err != nil {
+			return err
+		}
+		awayMsg = &v
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateUserAwayDelay(*p.AwayDelay); err != nil {
+			return err
+		}
+	}
+	if p.AwayNick != nil {
+		v, err := adminapi.ValidateAwayNick(*p.AwayNick)
+		if err != nil {
+			return err
+		}
+		awayNick = &v
 	}
 
 	if err := checkPasswordParams(p); err != nil {
@@ -330,6 +372,15 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 	}
 	if p.MaxNetworks != nil {
 		entry.user.MaxNetworks = *p.MaxNetworks
+	}
+	if awayMsg != nil {
+		entry.user.AwayMessage = *awayMsg
+	}
+	if p.AwayDelay != nil {
+		entry.user.AwayDelay = *p.AwayDelay
+	}
+	if awayNick != nil {
+		entry.user.AwayNick = *awayNick
 	}
 	return nil
 }
@@ -412,9 +463,10 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 		enabled = *p.Enabled
 	}
 	net := adminapi.Network{
-		ID:      id,
-		Addr:    strings.TrimSpace(*p.Addr),
-		Enabled: enabled,
+		ID:        id,
+		Addr:      strings.TrimSpace(*p.Addr),
+		AwayDelay: -1,
+		Enabled:   enabled,
 	}
 	if p.ConnectCommands != nil {
 		cmds, err := adminapi.ValidateConnectCommands(*p.ConnectCommands)
@@ -428,7 +480,9 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 		net.HasConnectCommands = len(cmds) > 0
 		net.ConnectCommandsRedacted = xirc.RedactLines(cmds)
 	}
-	applyNetworkParams(&net, p)
+	if err := applyNetworkParams(&net, p); err != nil {
+		return nil, err
+	}
 
 	state := adminapi.Disconnected
 	if !net.Enabled {
@@ -465,6 +519,10 @@ func (s *Service) UpdateNetwork(ctx context.Context, username string, id int64, 
 		return adminapi.ErrNotFound
 	}
 
+	cp := ns.Network
+	if err := applyNetworkParams(&cp, p); err != nil {
+		return err
+	}
 	if p.ConnectCommands != nil {
 		cmds, err := adminapi.ValidateConnectCommands(*p.ConnectCommands)
 		if err != nil {
@@ -474,10 +532,10 @@ func (s *Service) UpdateNetwork(ctx context.Context, username string, id int64, 
 			entry.connectCommands = make(map[int64][]string)
 		}
 		entry.connectCommands[id] = cmds
-		ns.HasConnectCommands = len(cmds) > 0
-		ns.ConnectCommandsRedacted = xirc.RedactLines(cmds)
+		cp.HasConnectCommands = len(cmds) > 0
+		cp.ConnectCommandsRedacted = xirc.RedactLines(cmds)
 	}
-	applyNetworkParams(&ns.Network, p)
+	ns.Network = cp
 	if !ns.Enabled {
 		ns.State = adminapi.Disabled
 		ns.ConnectedSince = time.Time{}
@@ -613,7 +671,7 @@ func hashPassword(password string, cost int) ([]byte, error) {
 	return hash, nil
 }
 
-func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
+func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) error {
 	if p.Name != nil {
 		n.Name = strings.TrimSpace(*p.Name)
 	}
@@ -641,9 +699,30 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
 	if p.AutoAway != nil {
 		n.AutoAway = *p.AutoAway
 	}
+	if p.AwayMessage != nil {
+		v, err := adminapi.ValidateAwayMessage(*p.AwayMessage)
+		if err != nil {
+			return err
+		}
+		n.AwayMessage = v
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateNetworkAwayDelay(*p.AwayDelay); err != nil {
+			return err
+		}
+		n.AwayDelay = *p.AwayDelay
+	}
+	if p.AwayNick != nil {
+		v, err := adminapi.ValidateAwayNick(*p.AwayNick)
+		if err != nil {
+			return err
+		}
+		n.AwayNick = v
+	}
 	if p.Enabled != nil {
 		n.Enabled = *p.Enabled
 	}
+	return nil
 }
 
 func snapshotUserStatus(entry *userEntry) adminapi.UserStatus {

@@ -330,6 +330,26 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 	if p.MaxNetworks != nil {
 		record.MaxNetworks = *p.MaxNetworks
 	}
+	if p.AwayMessage != nil {
+		v, err := adminapi.ValidateAwayMessage(*p.AwayMessage)
+		if err != nil {
+			return nil, err
+		}
+		record.AwayMessage = v
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateUserAwayDelay(*p.AwayDelay); err != nil {
+			return nil, err
+		}
+		record.AwayDelay = *p.AwayDelay
+	}
+	if p.AwayNick != nil {
+		v, err := adminapi.ValidateAwayNick(*p.AwayNick)
+		if err != nil {
+			return nil, err
+		}
+		record.AwayNick = v
+	}
 
 	if s.lookupUser(username) != nil {
 		return nil, adminapi.InvalidError("username already exists")
@@ -385,10 +405,39 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		realname := strings.TrimSpace(*p.Realname)
 		update.Realname = &realname
 	}
+	if p.AwayMessage != nil {
+		v, err := adminapi.ValidateAwayMessage(*p.AwayMessage)
+		if err != nil {
+			return err
+		}
+		update.AwayMessage = &v
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateUserAwayDelay(*p.AwayDelay); err != nil {
+			return err
+		}
+		delay := *p.AwayDelay
+		update.AwayDelay = &delay
+	}
+	if p.AwayNick != nil {
+		v, err := adminapi.ValidateAwayNick(*p.AwayNick)
+		if err != nil {
+			return err
+		}
+		update.AwayNick = &v
+	}
 
 	if u := s.lookupUser(username); u != nil {
 		_, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
 			err := u.updateUser(ctx, update)
+			if err == nil && (update.AwayMessage != nil || update.AwayDelay != nil || update.AwayNick != nil) {
+				u.forEachUpstream(func(uc *upstreamConn) {
+					if uc.awayTimer != nil {
+						uc.stopAwayTimer()
+						uc.updateAway(ctx)
+					}
+				})
+			}
 			// Force clients to re-authenticate with the new password. The
 			// connection which issued the change stays open.
 			if err == nil && hashed != nil {
@@ -759,6 +808,9 @@ func userFromRecord(record *database.User) adminapi.User {
 		Nick:        record.Nick,
 		Realname:    record.Realname,
 		MaxNetworks: record.MaxNetworks,
+		AwayMessage: record.AwayMessage,
+		AwayDelay:   record.AwayDelay,
+		AwayNick:    record.AwayNick,
 		CreatedAt:   record.CreatedAt,
 	}
 }
@@ -777,6 +829,9 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 		CertFP:                  record.CertFP,
 		TLSInsecureSkipVerify:   record.TLSInsecureSkipVerify,
 		AutoAway:                record.AutoAway,
+		AwayMessage:             record.AwayMessage,
+		AwayDelay:               record.AwayDelay,
+		AwayNick:                record.AwayNick,
 		Enabled:                 record.Enabled,
 	}
 }
@@ -832,6 +887,26 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 	}
 	if p.AutoAway != nil {
 		record.AutoAway = *p.AutoAway
+	}
+	if p.AwayMessage != nil {
+		v, err := adminapi.ValidateAwayMessage(*p.AwayMessage)
+		if err != nil {
+			return err
+		}
+		record.AwayMessage = v
+	}
+	if p.AwayDelay != nil {
+		if err := adminapi.ValidateNetworkAwayDelay(*p.AwayDelay); err != nil {
+			return err
+		}
+		record.AwayDelay = *p.AwayDelay
+	}
+	if p.AwayNick != nil {
+		v, err := adminapi.ValidateAwayNick(*p.AwayNick)
+		if err != nil {
+			return err
+		}
+		record.AwayNick = v
 	}
 	if p.Enabled != nil {
 		record.Enabled = *p.Enabled

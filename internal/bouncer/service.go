@@ -255,7 +255,7 @@ func init() {
 		"network": {
 			children: serviceCommandSet{
 				"create": {
-					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
 					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
 					handle: handleServiceNetworkCreate,
 				},
@@ -264,7 +264,7 @@ func init() {
 					handle: handleServiceNetworkStatus,
 				},
 				"update": {
-					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
 					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
 					handle: handleServiceNetworkUpdate,
 				},
@@ -352,14 +352,14 @@ func init() {
 					global: true,
 				},
 				"create": {
-					usage:  "-username <username> -password <password> [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-enabled true|false]  [-max-networks <max-networks>]",
+					usage:  "-username <username> -password <password> [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "create a new nubbe user",
 					handle: handleUserCreate,
 					admin:  true,
 					global: true,
 				},
 				"update": {
-					usage:  "[username] [-password <password>] [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-enabled true|false] [-max-networks <max-networks>]",
+					usage:  "[username] [-password <password>] [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "update a user",
 					handle: handleUserUpdate,
 					global: true,
@@ -658,9 +658,32 @@ func getNetworkFromArg(ctx *serviceContext, params []string) (*network, []string
 	}
 }
 
+type awayDelayPtrFlag struct {
+	v            **int
+	allowInherit bool
+}
+
+func (f awayDelayPtrFlag) String() string {
+	if f.v == nil || *f.v == nil {
+		return ""
+	}
+	return strconv.Itoa(**f.v)
+}
+
+func (f awayDelayPtrFlag) Set(s string) error {
+	sec, err := adminapi.ParseAwayDelay(s, f.allowInherit)
+	if err != nil {
+		return err
+	}
+	*f.v = &sec
+	return nil
+}
+
 type networkFlagSet struct {
 	*flag.FlagSet
 	Addr, Name, Nick, Username, Pass, Realname, CertFP *string
+	AwayMessage, AwayNick                              *string
+	AwayDelay                                          *int
 	AutoAway, Enabled, TLSInsecureSkipVerify           *bool
 	IgnoreLimit                                        bool
 	ConnectCommands                                    []string
@@ -676,6 +699,9 @@ func newNetworkFlagSet() *networkFlagSet {
 	fs.Var(stringPtrFlag{&fs.Realname}, "realname", "")
 	fs.Var(stringPtrFlag{&fs.CertFP}, "certfp", "")
 	fs.Var(boolPtrFlag{&fs.AutoAway}, "auto-away", "")
+	fs.Var(stringPtrFlag{&fs.AwayMessage}, "away-message", "")
+	fs.Var(awayDelayPtrFlag{v: &fs.AwayDelay, allowInherit: true}, "away-delay", "")
+	fs.Var(stringPtrFlag{&fs.AwayNick}, "away-nick", "")
 	fs.Var(boolPtrFlag{&fs.Enabled}, "enabled", "")
 	fs.Var(boolPtrFlag{&fs.TLSInsecureSkipVerify}, "tls-insecure-skip-verify", "")
 	fs.BoolVar(&fs.IgnoreLimit, "ignore-limit", false, "")
@@ -695,6 +721,9 @@ func (fs *networkFlagSet) params() adminapi.NetworkParams {
 		CertFP:                fs.CertFP,
 		TLSInsecureSkipVerify: fs.TLSInsecureSkipVerify,
 		AutoAway:              fs.AutoAway,
+		AwayMessage:           fs.AwayMessage,
+		AwayDelay:             fs.AwayDelay,
+		AwayNick:              fs.AwayNick,
 		Enabled:               fs.Enabled,
 		IgnoreLimit:           fs.IgnoreLimit,
 	}
@@ -1280,6 +1309,10 @@ func handleUserCreate(ctx *serviceContext, params []string) error {
 	disablePassword := fs.Bool("disable-password", false, "")
 	nick := fs.String("nick", "", "")
 	realname := fs.String("realname", "", "")
+	awayMessage := fs.String("away-message", "", "")
+	var awayDelay *int
+	fs.Var(awayDelayPtrFlag{v: &awayDelay}, "away-delay", "")
+	awayNick := fs.String("away-nick", "", "")
 	admin := fs.Bool("admin", false, "")
 	enabled := fs.Bool("enabled", true, "")
 	maxNetworks := fs.Int("max-networks", -1, "")
@@ -1307,6 +1340,9 @@ func handleUserCreate(ctx *serviceContext, params []string) error {
 		Nick:            nick,
 		Realname:        realname,
 		MaxNetworks:     maxNetworks,
+		AwayMessage:     awayMessage,
+		AwayDelay:       awayDelay,
+		AwayNick:        awayNick,
 	}
 	if !*disablePassword {
 		p.Password = password
@@ -1327,15 +1363,18 @@ func popArg(params []string) (string, []string) {
 }
 
 func handleUserUpdate(ctx *serviceContext, params []string) error {
-	var password, nick, realname *string
+	var password, nick, realname, awayMessage, awayNick *string
 	var admin, enabled *bool
 	var disablePassword bool
-	var maxNetworks *int
+	var maxNetworks, awayDelay *int
 	fs := newFlagSet()
 	fs.Var(stringPtrFlag{&password}, "password", "")
 	fs.BoolVar(&disablePassword, "disable-password", false, "")
 	fs.Var(stringPtrFlag{&nick}, "nick", "")
 	fs.Var(stringPtrFlag{&realname}, "realname", "")
+	fs.Var(stringPtrFlag{&awayMessage}, "away-message", "")
+	fs.Var(awayDelayPtrFlag{v: &awayDelay}, "away-delay", "")
+	fs.Var(stringPtrFlag{&awayNick}, "away-nick", "")
 	fs.Var(boolPtrFlag{&admin}, "admin", "")
 	fs.Var(boolPtrFlag{&enabled}, "enabled", "")
 	fs.Var(intPtrFlag{&maxNetworks}, "max-networks", "")
@@ -1380,6 +1419,9 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 		Nick:            nick,
 		Realname:        realname,
 		MaxNetworks:     maxNetworks,
+		AwayMessage:     awayMessage,
+		AwayDelay:       awayDelay,
+		AwayNick:        awayNick,
 	})
 	if err != nil {
 		return serviceUserError(err, username)

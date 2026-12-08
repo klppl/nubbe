@@ -25,7 +25,7 @@ nothing is lost or replayed twice across devices.
 | `crypt` | [fish](plugins/fish) |
 | `fail2ban` | [fail2ban](plugins/fail2ban) |
 | `clientnotify` | [clientnotify](plugins/clientnotify) |
-| `away`, `autoreply` | Automatic away when no client is connected, plus [autoreply](plugins/autoreply) |
+| `simple_away`, `awaynick`, `autoreply` | Configurable auto-away (`-away-message`, `-away-delay`, `-away-nick`) per user or network, plus [autoreply](plugins/autoreply) |
 | Restarting ZNC drops every network | [`nubbe-engine`](engine) keeps them connected while Nubbe restarts |
 | `cert` | `certfp generate` (SASL EXTERNAL) |
 

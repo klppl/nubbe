@@ -262,6 +262,12 @@ type upstreamConn struct {
 	awayUnknown bool
 	// awayGraceUntil delays auto-away after a resume, see startAwayGrace.
 	awayGraceUntil time.Time
+	// awayTimer delays auto-away after the last client detaches.
+	awayTimer    *time.Timer
+	awayTimerGen uint64
+	// preAwayNick is the nick held before switching to the configured away
+	// nick, restored when a client attaches again.
+	preAwayNick string
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
@@ -2504,46 +2510,183 @@ func (uc *upstreamConn) produce(ctx context.Context, target string, msg *irc.Mes
 	})
 }
 
-func (uc *upstreamConn) updateAway(ctx context.Context) {
-	if !uc.network.AutoAway {
-		return
+// awayDelayUnit scales the integer second away_delay value; tests override it
+// for fast deterministic delay tests.
+var awayDelayUnit = time.Second
+
+func (uc *upstreamConn) stopAwayTimer() {
+	uc.awayTimerGen++
+	if uc.awayTimer != nil {
+		uc.awayTimer.Stop()
+		uc.awayTimer = nil
 	}
-	// Clients disconnecting because nubbed is shutting down shouldn't mark
-	// the user away: with nubbe-engine the IRC connection outlives the
-	// restart, and without it the connection is about to close anyway.
-	if uc.user.srv.isShuttingDown() {
-		return
+}
+
+func (uc *upstreamConn) nickLenLimit() int {
+	raw, ok := uc.isupport["NICKLEN"]
+	if !ok || raw == nil || *raw == "" {
+		return 0
 	}
+	n, err := strconv.Atoi(*raw)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// expandAwayNick computes the target away nick from template tmpl and current
+// baseNick, respecting ISUPPORT NICKLEN if known.
+func (uc *upstreamConn) expandAwayNick(tmpl, baseNick string) string {
+	tmpl = strings.TrimSpace(tmpl)
+	if tmpl == "" {
+		return ""
+	}
+	nickLen := uc.nickLenLimit()
+	if strings.Contains(tmpl, "%nick%") {
+		if nickLen > 0 {
+			overhead := len(tmpl) - len("%nick%")
+			if overhead >= nickLen {
+				// Template without baseNick already exceeds NICKLEN; truncate whole result.
+				return strings.ReplaceAll(tmpl, "%nick%", baseNick)[:nickLen]
+			}
+			maxBase := nickLen - overhead
+			if len(baseNick) > maxBase {
+				baseNick = baseNick[:maxBase]
+			}
+		}
+		res := strings.ReplaceAll(tmpl, "%nick%", baseNick)
+		if nickLen > 0 && len(res) > nickLen {
+			res = res[:nickLen]
+		}
+		return res
+	}
+	if nickLen > 0 && len(tmpl) > nickLen {
+		return tmpl[:nickLen]
+	}
+	return tmpl
+}
+
+func (uc *upstreamConn) wantAutoAway() bool {
 	away := true
 	uc.forEachDownstream(func(dc *downstreamConn) {
 		if dc.away == nil {
 			away = false
 		}
 	})
+	return away
+}
+
+func (uc *upstreamConn) updateAway(ctx context.Context) {
+	if !uc.network.AutoAway {
+		uc.stopAwayTimer()
+		return
+	}
+	// Clients disconnecting because nubbed is shutting down shouldn't mark
+	// the user away: with nubbe-engine the IRC connection outlives the
+	// restart, and without it the connection is about to close anyway.
+	if uc.user.srv.isShuttingDown() {
+		uc.stopAwayTimer()
+		return
+	}
+	away := uc.wantAutoAway()
+	if !away {
+		uc.stopAwayTimer()
+		if uc.away || uc.awayUnknown {
+			uc.awayUnknown = false
+			uc.SendMessage(ctx, &irc.Message{
+				Command: "AWAY",
+			})
+			uc.away = false
+		}
+		if uc.preAwayNick != "" {
+			restore := uc.preAwayNick
+			uc.preAwayNick = ""
+			if !uc.network.equalCasemap(uc.nick, restore) {
+				uc.SendMessage(ctx, &irc.Message{
+					Command: "NICK",
+					Params:  []string{restore},
+				})
+			}
+		}
+		return
+	}
+
 	// After a resume, give clients time to reconnect before marking the
 	// user away, so a nubbed restart isn't visible as away and back.
-	if away && !uc.away && time.Now().Before(uc.awayGraceUntil) {
+	if !uc.away && time.Now().Before(uc.awayGraceUntil) {
 		return
 	}
-	if away == uc.away && !uc.awayUnknown {
+	if uc.away && !uc.awayUnknown {
+		uc.stopAwayTimer()
 		return
 	}
+
+	delaySec := database.GetAwayDelay(&uc.user.User, &uc.network.Network)
+	if delaySec > 0 && !uc.away && !uc.awayUnknown {
+		if uc.awayTimer != nil {
+			// Delay timer is already counting down.
+			return
+		}
+		uc.awayTimerGen++
+		gen := uc.awayTimerGen
+		uc.awayTimer = time.AfterFunc(time.Duration(delaySec)*awayDelayUnit, func() {
+			uc.user.sendEvent(eventAwayTimer{uc: uc, gen: gen})
+		})
+		return
+	}
+
+	uc.applyAwayNow(ctx)
+}
+
+func (uc *upstreamConn) handleAwayTimer(ctx context.Context, gen uint64) {
+	if gen != uc.awayTimerGen || uc.network.conn != uc || uc.isClosed() {
+		return
+	}
+	uc.awayTimer = nil
+	if !uc.network.AutoAway || uc.user.srv.isShuttingDown() || !uc.wantAutoAway() {
+		return
+	}
+	if !uc.away && time.Now().Before(uc.awayGraceUntil) {
+		return
+	}
+	uc.applyAwayNow(ctx)
+}
+
+func (uc *upstreamConn) applyAwayNow(ctx context.Context) {
+	uc.stopAwayTimer()
 	uc.awayUnknown = false
-	if away {
-		reason := "Auto away"
+
+	reason := database.GetAwayMessage(&uc.user.User, &uc.network.Network)
+	if reason == "" {
 		if uc.caps.IsAvailable("draft/pre-away") {
 			reason = "*"
+		} else {
+			reason = "Auto away"
 		}
-		uc.SendMessage(ctx, &irc.Message{
-			Command: "AWAY",
-			Params:  []string{reason},
-		})
-	} else {
-		uc.SendMessage(ctx, &irc.Message{
-			Command: "AWAY",
-		})
 	}
-	uc.away = away
+	uc.SendMessage(ctx, &irc.Message{
+		Command: "AWAY",
+		Params:  []string{reason},
+	})
+	uc.away = true
+
+	awayNickTmpl := database.GetAwayNick(&uc.user.User, &uc.network.Network)
+	if awayNickTmpl != "" && uc.nick != "" {
+		baseNick := uc.nick
+		if uc.preAwayNick != "" {
+			baseNick = uc.preAwayNick
+		}
+		targetNick := uc.expandAwayNick(awayNickTmpl, baseNick)
+		if targetNick != "" && !uc.network.equalCasemap(targetNick, uc.nick) {
+			if uc.preAwayNick == "" {
+				uc.preAwayNick = uc.nick
+			}
+			uc.SendMessage(ctx, &irc.Message{
+				Command: "NICK",
+				Params:  []string{targetNick},
+			})
+		}
+	}
 }
 
 func (uc *upstreamConn) updateChannelAutoDetach(name string) {
@@ -2664,6 +2807,9 @@ func (uc *upstreamConn) startRegainNickTimer() {
 
 func (uc *upstreamConn) tryRegainNick(ctx context.Context, nick string) {
 	if uc.regainNickTimer == nil {
+		return
+	}
+	if uc.away && uc.preAwayNick != "" {
 		return
 	}
 

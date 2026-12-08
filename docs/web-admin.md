@@ -33,10 +33,10 @@ accepts usernames of up to 256 bytes.
 | Page | What you can do |
 |---|---|
 | **Dashboard** | Version, uptime and live connection state of every network |
-| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; ordered perform commands; SASL, client certificates |
+| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away overrides; ordered perform commands; SASL, client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
-| **Account** | Nick, real name, password and login certificates |
+| **Account** | Nick, real name, auto-away message/delay/nick, password and login certificates |
 | **Users** *(admin)* | Create, edit, disable and delete users |
 | **Logs** *(admin)* | Recent daemon logs, filtered by level |
 | **Server** *(admin)* | Title, MOTD and network limit; [`nubbe-engine`](engine) status and sessions; load and unload plugins; traffic; broadcast |

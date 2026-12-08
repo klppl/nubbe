@@ -52,7 +52,7 @@ See [Plugins](plugins/) for what each plugin offers.
 |---|---|
 | `network status` | List your networks and their connection state |
 | `network create -addr <host> [-name <name>]` | Add a network |
-| `network update [name] -nick <nick> …` | Change a network. With filesystem history, renaming fails if the destination already has history. |
+| `network update [name] -nick <nick> …` | Change a network (including `-auto-away`, `-away-message`, `-away-delay`, `-away-nick`). With filesystem history, renaming fails if the destination already has history. |
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
 | `network perform list\|add\|remove\|move\|clear` | View (redacted) and edit ordered post-auth perform commands (`%nick%`, `%username%`, `%realname%`, `%network%`) |
@@ -75,6 +75,7 @@ See [Plugins](plugins/) for what each plugin offers.
 |---|---|
 | `user update -password <new>` | Change your password |
 | `user update -nick <nick> -realname <name>` | Defaults for new networks |
+| `user update -away-message <msg> -away-delay <dur> -away-nick <nick>` | Auto-away reason, detach delay (e.g. `2m`) and optional away nick (`%nick%_away`) |
 | `device-certificate status` | Certificates that log you in without a password |
 
 ## Server *(admins)*

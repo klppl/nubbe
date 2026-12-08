@@ -79,6 +79,18 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	*-realname* <realname>
 		Default realname for the user.
 
+	*-away-message* <message>
+		Default auto-away reason when all clients disconnect (empty resets to
+		"Auto away").
+
+	*-away-delay* <duration|seconds>
+		Default delay before going away after the last client detaches (for
+		example _2m_, _30s_, or _0_ for immediate).
+
+	*-away-nick* <nick>
+		Optional default away nickname (supports _%nick%_, e.g. _%nick%\_away_;
+		empty clears).
+
 	*-max-networks* <limit>
 		Maximum number of enabled networks (-1 for the server default).
 
@@ -143,6 +155,16 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 	*-auto-away* [true|false]
 		Automatically mark away when all clients disconnect.
+
+	*-away-message* <message>
+		Per-network auto-away reason override (empty string inherits user).
+
+	*-away-delay* <duration|seconds|inherit>
+		Per-network auto-away delay override (_inherit_ or _-1_ inherits user;
+		_0_ goes away immediately).
+
+	*-away-nick* <nick>
+		Per-network away nick override (supports _%nick%_; empty inherits user).
 
 	*-enabled* [true|false]
 		Enable or disable the network.
