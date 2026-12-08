@@ -34,17 +34,52 @@ type pluginUserData struct {
 	values   map[pluginDataKey]string
 }
 
+type userWriteLock struct {
+	mu      sync.Mutex
+	waiters int
+}
+
 // pluginDataCache serves plugin storage and settings from memory, backed by
 // the PluginData table. Users are loaded lazily on first access.
 type pluginDataCache struct {
 	db database.Database
 
-	mu    sync.Mutex
-	users map[string]*pluginUserData
+	mu        sync.Mutex
+	users     map[string]*pluginUserData
+	userLocks map[string]*userWriteLock
+	gen       uint64
 }
 
 func newPluginDataCache(db database.Database) *pluginDataCache {
-	return &pluginDataCache{db: db, users: make(map[string]*pluginUserData)}
+	return &pluginDataCache{
+		db:        db,
+		users:     make(map[string]*pluginUserData),
+		userLocks: make(map[string]*userWriteLock),
+	}
+}
+
+// lockUserWrite serializes DB writes and cache updates for a single user
+// without blocking reads or other users' writes.
+func (c *pluginDataCache) lockUserWrite(username string) func() {
+	c.mu.Lock()
+	l := c.userLocks[username]
+	if l == nil {
+		l = &userWriteLock{}
+		c.userLocks[username] = l
+	}
+	l.waiters++
+	c.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		c.mu.Lock()
+		l.waiters--
+		if l.waiters == 0 && c.userLocks[username] == l {
+			delete(c.userLocks, username)
+		}
+		c.mu.Unlock()
+	}
 }
 
 // invalidate drops cached data for username, e.g. after its networks or the
@@ -52,12 +87,14 @@ func newPluginDataCache(db database.Database) *pluginDataCache {
 func (c *pluginDataCache) invalidate(username string) {
 	c.mu.Lock()
 	delete(c.users, username)
+	c.gen++
 	c.mu.Unlock()
 }
 
 func (c *pluginDataCache) load(username string) (*pluginUserData, error) {
 	c.mu.Lock()
 	d := c.users[username]
+	startGen := c.gen
 	c.mu.Unlock()
 	if d != nil {
 		return d, nil
@@ -96,7 +133,9 @@ func (c *pluginDataCache) load(username string) (*pluginUserData, error) {
 	if cur := c.users[username]; cur != nil {
 		return cur, nil
 	}
-	c.users[username] = d
+	if c.gen == startGen {
+		c.users[username] = d
+	}
 	return d, nil
 }
 
@@ -169,6 +208,9 @@ func (c *pluginDataCache) resolve(user, network string) (*pluginUserData, int64,
 }
 
 func (c *pluginDataCache) set(ctx context.Context, plugin, kind, user, network, key, value string) error {
+	unlock := c.lockUserWrite(user)
+	defer unlock()
+
 	d, netID, err := c.resolve(user, network)
 	if err != nil {
 		return err
@@ -180,12 +222,18 @@ func (c *pluginDataCache) set(ctx context.Context, plugin, kind, user, network, 
 		return err
 	}
 	c.mu.Lock()
-	d.values[pluginDataKey{plugin, kind, netID, key}] = value
+	c.gen++
+	if cur := c.users[user]; cur != nil && cur.userID == d.userID {
+		cur.values[pluginDataKey{plugin, kind, netID, key}] = value
+	}
 	c.mu.Unlock()
 	return nil
 }
 
 func (c *pluginDataCache) delete(ctx context.Context, plugin, kind, user, network, key string) error {
+	unlock := c.lockUserWrite(user)
+	defer unlock()
+
 	d, netID, err := c.resolve(user, network)
 	if err != nil {
 		return err
@@ -197,7 +245,10 @@ func (c *pluginDataCache) delete(ctx context.Context, plugin, kind, user, networ
 		return err
 	}
 	c.mu.Lock()
-	delete(d.values, pluginDataKey{plugin, kind, netID, key})
+	c.gen++
+	if cur := c.users[user]; cur != nil && cur.userID == d.userID {
+		delete(cur.values, pluginDataKey{plugin, kind, netID, key})
+	}
 	c.mu.Unlock()
 	return nil
 }
