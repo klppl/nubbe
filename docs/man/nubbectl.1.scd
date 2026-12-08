@@ -118,11 +118,15 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		IRC realname for this network.
 
 	*-pass* <pass>
-		Upstream IRC server password.
+		Upstream IRC server password. Pass an empty string on update to clear it.
 
 	*-connect-command* <command>
-		Raw IRC command to send after connecting. May be specified multiple
-		times. Pass an empty string on update to clear all commands.
+		Raw IRC command to send after connecting. Repeat for each command in
+		the replacement list. Pass an empty string on update to clear all commands.
+
+	Network output reports only whether the password and connect commands are
+	set. JSON responses use *has_pass* and *has_connect_commands*. Omit both
+	flags on update to keep saved values.
 
 	*-certfp* <fingerprint>
 		Pinned SHA-256 or SHA-512 TLS certificate fingerprint. An empty value

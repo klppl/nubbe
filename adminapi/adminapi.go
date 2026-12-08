@@ -58,8 +58,8 @@ type Network struct {
 	Nick                  string
 	Username              string
 	Realname              string
-	Pass                  string
-	ConnectCommands       []string
+	HasPass               bool
+	HasConnectCommands    bool
 	CertFP                string
 	TLSInsecureSkipVerify bool
 	AutoAway              bool

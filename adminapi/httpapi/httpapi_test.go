@@ -158,9 +158,18 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatalf("CreateNetwork: %v", err)
 	}
 	if netCreated.ID == 0 || netCreated.Name != "libera" || netCreated.Addr != "ircs://irc.libera.chat:6697" ||
-		netCreated.Nick != "al_irc" || netCreated.Pass != "netpass" || len(netCreated.ConnectCommands) != 2 ||
+		netCreated.Nick != "al_irc" || !netCreated.HasPass || !netCreated.HasConnectCommands ||
 		!netCreated.AutoAway || !netCreated.Enabled {
 		t.Fatalf("unexpected CreateNetwork: %+v", netCreated)
+	}
+
+	raw := httptest.NewRecorder()
+	httpapi.NewHandler(svc, nil).ServeHTTP(raw, httptest.NewRequest(http.MethodGet, "/v1/users/alice/networks", nil))
+	body := raw.Body.String()
+	if raw.Code != http.StatusOK || strings.Contains(body, `"pass":`) || strings.Contains(body, `"connect_commands":`) ||
+		strings.Contains(body, "netpass") || strings.Contains(body, "JOIN #test") ||
+		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) {
+		t.Fatal("network JSON must report credential presence without returning their values")
 	}
 
 	// Set simulated live state and verify GetNetwork + ListNetworks + ServerStatus
@@ -202,7 +211,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetNetwork after update: %v", err)
 	}
-	if gotNet.Name != "libera2" || len(gotNet.ConnectCommands) != 0 || gotNet.Enabled || gotNet.State != adminapi.Disabled {
+	if gotNet.Name != "libera2" || gotNet.HasConnectCommands || gotNet.Enabled || gotNet.State != adminapi.Disabled {
 		t.Fatalf("UpdateNetwork not applied: %+v", gotNet)
 	}
 

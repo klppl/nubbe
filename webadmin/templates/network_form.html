@@ -119,7 +119,14 @@
 		<div class="advanced-body">
 			<div class="form-group">
 				<label for="connect_commands">Commands to send after connecting</label>
-				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE mynick +x">{{.ConnectCommands}}</textarea>
+				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE mynick +x"></textarea>
+				{{if .HasConnectCommands}}
+				<div class="help">Connect commands are set. Leave blank to keep them, or enter the full replacement list.</div>
+				<div class="checkbox-row">
+					<input id="clear_connect_commands" name="clear_connect_commands" type="checkbox">
+					<label for="clear_connect_commands">Clear saved connect commands</label>
+				</div>
+				{{end}}
 				<div class="help">One raw IRC command per line. Channels you join are remembered automatically, so you don't need <code>JOIN</code> here.</div>
 			</div>
 

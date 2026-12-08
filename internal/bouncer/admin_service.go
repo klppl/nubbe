@@ -743,8 +743,8 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 		Nick:                  record.Nick,
 		Username:              record.Username,
 		Realname:              record.Realname,
-		Pass:                  record.Pass,
-		ConnectCommands:       slices.Clone(record.ConnectCommands),
+		HasPass:               record.Pass != "",
+		HasConnectCommands:    len(record.ConnectCommands) > 0,
 		CertFP:                record.CertFP,
 		TLSInsecureSkipVerify: record.TLSInsecureSkipVerify,
 		AutoAway:              record.AutoAway,
@@ -797,9 +797,9 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 		if len(cmds) > maxConnectCommands {
 			return adminapi.InvalidError(fmt.Sprintf("too many connect commands (maximum %d)", maxConnectCommands))
 		}
-		for _, cmd := range cmds {
+		for i, cmd := range cmds {
 			if _, err := xirc.ParseMessage(cmd); err != nil {
-				return adminapi.InvalidError(fmt.Sprintf("connect command must be a valid raw IRC command string: %q: %v", cmd, err))
+				return adminapi.InvalidError(fmt.Sprintf("connect command %d must be a valid raw IRC command string", i+1))
 			}
 		}
 		record.ConnectCommands = cmds

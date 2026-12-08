@@ -85,7 +85,7 @@ func TestAdminService_lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateNetwork: %v", err)
 	}
-	if n.ID == 0 || n.Name != "testnet" || !n.Enabled || !n.AutoAway || len(n.ConnectCommands) != 1 {
+	if n.ID == 0 || n.Name != "testnet" || !n.Enabled || !n.AutoAway || !n.HasConnectCommands {
 		t.Errorf("unexpected network: %+v", n)
 	}
 
@@ -119,7 +119,7 @@ func TestAdminService_lifecycle(t *testing.T) {
 	ns = waitNetwork(t, svc, testUsername, n.ID, func(ns *adminapi.NetworkStatus) bool {
 		return ns.State == adminapi.Connected
 	})
-	if ns.Name != "renamed" || len(ns.ConnectCommands) != 1 {
+	if ns.Name != "renamed" || !ns.HasConnectCommands {
 		t.Errorf("unexpected network after update: %+v", ns)
 	}
 

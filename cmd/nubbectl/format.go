@@ -163,7 +163,7 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	if n.Realname != "" {
 		fmt.Fprintf(tw, "Realname:\t%s\n", n.Realname)
 	}
-	if n.Pass != "" {
+	if n.HasPass {
 		fmt.Fprintf(tw, "Pass:\t(set)\n")
 	}
 	if n.CertFP != "" {
@@ -172,8 +172,8 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	if n.TLSInsecureSkipVerify {
 		fmt.Fprintf(tw, "TLSInsecureSkipVerify:\ttrue\n")
 	}
-	if len(n.ConnectCommands) > 0 {
-		fmt.Fprintf(tw, "ConnectCommands:\t%s\n", strings.Join(n.ConnectCommands, "; "))
+	if n.HasConnectCommands {
+		fmt.Fprintln(tw, "ConnectCommands:\t(set)")
 	}
 	fmt.Fprintf(tw, "Channels:\t%d\n", n.Channels)
 	if !n.ConnectedSince.IsZero() {

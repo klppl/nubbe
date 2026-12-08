@@ -378,7 +378,7 @@ func (s *Service) GetNetwork(ctx context.Context, username string, id int64) (*a
 	if !ok {
 		return nil, adminapi.ErrNotFound
 	}
-	cp := cloneNetworkStatus(*ns)
+	cp := *ns
 	return &cp, nil
 }
 
@@ -425,8 +425,7 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 		State:   state,
 	}
 
-	cp := cloneNetwork(net)
-	return &cp, nil
+	return &net, nil
 }
 
 func (s *Service) UpdateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) error {
@@ -601,10 +600,12 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
 		n.Realname = strings.TrimSpace(*p.Realname)
 	}
 	if p.Pass != nil {
-		n.Pass = *p.Pass
+		n.HasPass = *p.Pass != ""
 	}
 	if p.ConnectCommands != nil {
-		n.ConnectCommands = slices.Clone(*p.ConnectCommands)
+		n.HasConnectCommands = slices.ContainsFunc(*p.ConnectCommands, func(cmd string) bool {
+			return strings.TrimSpace(cmd) != ""
+		})
 	}
 	if p.CertFP != nil {
 		n.CertFP = strings.TrimSpace(*p.CertFP)
@@ -631,7 +632,7 @@ func snapshotUserStatus(entry *userEntry) adminapi.UserStatus {
 func snapshotNetworks(m map[int64]*adminapi.NetworkStatus) []adminapi.NetworkStatus {
 	out := make([]adminapi.NetworkStatus, 0, len(m))
 	for _, ns := range m {
-		out = append(out, cloneNetworkStatus(*ns))
+		out = append(out, *ns)
 	}
 	slices.SortFunc(out, func(a, b adminapi.NetworkStatus) int {
 		if a.ID < b.ID {
@@ -643,16 +644,6 @@ func snapshotNetworks(m map[int64]*adminapi.NetworkStatus) []adminapi.NetworkSta
 		return 0
 	})
 	return out
-}
-
-func cloneNetwork(n adminapi.Network) adminapi.Network {
-	n.ConnectCommands = slices.Clone(n.ConnectCommands)
-	return n
-}
-
-func cloneNetworkStatus(ns adminapi.NetworkStatus) adminapi.NetworkStatus {
-	ns.Network = cloneNetwork(ns.Network)
-	return ns
 }
 
 func cloneLogRecord(rec adminapi.LogRecord) adminapi.LogRecord {
