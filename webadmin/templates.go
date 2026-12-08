@@ -68,6 +68,8 @@ func loadTemplates(prefix string) (*templateSet, error) {
 			return prefix + p
 		},
 		"pathEscape": url.PathEscape,
+		"add":        func(a, b int) int { return a + b },
+		"sub":        func(a, b int) int { return a - b },
 		// asset returns the URL of a static file with a content hash, so
 		// browsers fetch the new file after an upgrade.
 		"asset": func(name string) string {

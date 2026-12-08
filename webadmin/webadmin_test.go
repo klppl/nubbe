@@ -535,7 +535,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		"username":                 {"bobuser"},
 		"realname":                 {"Bob EF"},
 		"pass":                     {"supersecret"},
-		"connect_commands":         {"JOIN #one\nJOIN #two\n"},
+		"connect_commands":         {"MODE %nick% +i\nPRIVMSG NickServ :IDENTIFY bob cmdsecret\n"},
 		"certfp":                   {"AABBCC"},
 		"tls_insecure_skip_verify": {"on"},
 		"auto_away":                {"on"},
@@ -564,8 +564,11 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 	if netEditRec.Code != http.StatusOK {
 		t.Fatalf("GET network edit = %d, want 200", netEditRec.Code)
 	}
-	if strings.Contains(netEditRec.Body.String(), "supersecret") || strings.Contains(netEditRec.Body.String(), "JOIN #one") {
+	if strings.Contains(netEditRec.Body.String(), "supersecret") || strings.Contains(netEditRec.Body.String(), "cmdsecret") {
 		t.Errorf("network edit page leaked a saved credential into HTML")
+	}
+	if !strings.Contains(netEditRec.Body.String(), "IDENTIFY &lt;redacted&gt;") {
+		t.Errorf("network edit page missing redacted perform command preview")
 	}
 	if !strings.Contains(netEditRec.Body.String(), "Anyone in between could read and change your traffic") {
 		t.Errorf("network edit page missing visible TLS insecure warning")

@@ -119,15 +119,15 @@
 		<div class="advanced-body">
 			<div class="form-group">
 				<label for="connect_commands">Commands to send after connecting</label>
-				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE mynick +x"></textarea>
+				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE %nick% +x"></textarea>
 				{{if .HasConnectCommands}}
-				<div class="help">Connect commands are set. Leave blank to keep them, or enter the full replacement list.</div>
+				<div class="help">Perform commands are set. Leave blank to keep them, or enter the full replacement list (or edit one by one below).</div>
 				<div class="checkbox-row">
 					<input id="clear_connect_commands" name="clear_connect_commands" type="checkbox">
 					<label for="clear_connect_commands">Clear saved connect commands</label>
 				</div>
 				{{end}}
-				<div class="help">One raw IRC command per line. Channels you join are remembered automatically, so you don't need <code>JOIN</code> here.</div>
+				<div class="help">One raw IRC command per line, run in order after registration and authentication before channels join. Placeholders: <code>%nick%</code>, <code>%username%</code>, <code>%realname%</code>, <code>%network%</code>. Channels you join are remembered automatically, so you don't need <code>JOIN</code> here.</div>
 			</div>
 
 			<div class="form-group">
@@ -149,5 +149,76 @@
 		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Cancel</a>
 	</div>
 </form>
+
+{{if not .IsNew}}
+<div class="card" id="perform">
+	<h2>Perform commands</h2>
+	<p class="help">Run in order after registration and authentication, before saved channels join. Credentials are redacted in the list below; reordering or adding commands preserves saved secrets. Placeholders: <code>%nick%</code>, <code>%username%</code>, <code>%realname%</code>, <code>%network%</code>.</p>
+	{{if .PerformError}}
+	<div class="alert alert-error" role="alert">{{.PerformError}}</div>
+	{{end}}
+	{{$n := len .ConnectCommandsRedacted}}
+	{{if gt $n 0}}
+	<div class="table-wrap">
+		<table>
+			<thead>
+				<tr><th>#</th><th>Command (redacted)</th><th>Order</th><th></th></tr>
+			</thead>
+			<tbody>
+				{{range $i, $cmd := .ConnectCommandsRedacted}}
+				<tr>
+					<td>{{add $i 1}}</td>
+					<td class="mono">{{$cmd}}</td>
+					<td class="actions">
+						{{if gt $i 0}}
+						<form method="post" action="{{url (printf "/users/%s/networks/%d/perform" (pathEscape $.TargetUser) $.NetworkID)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<input type="hidden" name="action" value="move">
+							<input type="hidden" name="index" value="{{$i}}">
+							<input type="hidden" name="to_index" value="{{sub $i 1}}">
+							<button class="btn btn-sm" type="submit">Up</button>
+						</form>
+						{{end}}
+						{{if lt (add $i 1) $n}}
+						<form method="post" action="{{url (printf "/users/%s/networks/%d/perform" (pathEscape $.TargetUser) $.NetworkID)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<input type="hidden" name="action" value="move">
+							<input type="hidden" name="index" value="{{$i}}">
+							<input type="hidden" name="to_index" value="{{add $i 1}}">
+							<button class="btn btn-sm" type="submit">Down</button>
+						</form>
+						{{end}}
+					</td>
+					<td>
+						<form method="post" action="{{url (printf "/users/%s/networks/%d/perform" (pathEscape $.TargetUser) $.NetworkID)}}">
+							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+							<input type="hidden" name="action" value="remove">
+							<input type="hidden" name="index" value="{{$i}}">
+							<button class="btn btn-danger btn-sm" type="submit">Remove</button>
+						</form>
+					</td>
+				</tr>
+				{{end}}
+			</tbody>
+		</table>
+	</div>
+	{{else}}
+	<p class="muted">No perform commands configured.</p>
+	{{end}}
+	<form method="post" action="{{url (printf "/users/%s/networks/%d/perform" (pathEscape .TargetUser) .NetworkID)}}" class="actions">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<input type="hidden" name="action" value="add">
+		<input id="perform_add" name="command" type="text" class="mono" placeholder="MODE %nick% +i" required>
+		<button class="btn btn-primary" type="submit">Add command</button>
+	</form>
+	{{if gt $n 0}}
+	<form method="post" action="{{url (printf "/users/%s/networks/%d/perform" (pathEscape .TargetUser) .NetworkID)}}" class="actions">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<input type="hidden" name="action" value="clear">
+		<button class="btn btn-danger btn-sm" type="submit">Clear all</button>
+	</form>
+	{{end}}
+</div>
+{{end}}
 <script src="{{asset "network-form.js"}}" defer></script>
 {{end}}

@@ -164,6 +164,7 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.mux.Handle("POST /users/{username}/networks", s.requireAuth(http.HandlerFunc(s.handleNetworkCreatePost)))
 	s.mux.Handle("GET /users/{username}/networks/{id}/edit", s.requireAuth(http.HandlerFunc(s.handleNetworkEditGet)))
 	s.mux.Handle("POST /users/{username}/networks/{id}/edit", s.requireAuth(http.HandlerFunc(s.handleNetworkEditPost)))
+	s.mux.Handle("POST /users/{username}/networks/{id}/perform", s.requireAuth(http.HandlerFunc(s.handleNetworkPerformPost)))
 	s.mux.Handle("POST /users/{username}/networks/{id}/delete", s.requireAuth(http.HandlerFunc(s.handleNetworkDeletePost)))
 
 	// Logs (admin only).

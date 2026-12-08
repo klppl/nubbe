@@ -20,6 +20,7 @@ nothing is lost or replayed twice across devices.
 | `detach` module | `channel update #chan -detached true` |
 | `log` module | `message-store fs <dir>` (ZNC's log format) |
 | `nickserv`, `keepnick` | [nickserv](plugins/nickserv) plugin (or SASL) |
+| `perform` | `network perform` (ordered post-auth commands with `%nick%`) |
 | `q` | [qauth](plugins/qauth) |
 | `crypt` | [fish](plugins/fish) |
 | `fail2ban` | [fail2ban](plugins/fail2ban) |

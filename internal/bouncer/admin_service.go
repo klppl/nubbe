@@ -615,6 +615,34 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 	return updated, err
 }
 
+func (s *adminService) EditConnectCommands(ctx context.Context, username string, networkID int64, edit adminapi.ConnectCommandEdit) ([]string, error) {
+	u, err := s.runningUser(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+	redacted, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]string, error) {
+		net := u.getNetworkByID(networkID)
+		if net == nil {
+			return nil, adminapi.ErrNotFound
+		}
+		updated, err := adminapi.ApplyConnectCommandEdit(net.ConnectCommands, edit)
+		if err != nil {
+			return nil, err
+		}
+		record := net.Network
+		record.ConnectCommands = updated
+		if err := u.srv.db.StoreNetwork(ctx, u.ID, &record); err != nil {
+			return nil, err
+		}
+		net.ConnectCommands = updated
+		return xirc.RedactLines(updated), nil
+	})
+	if errors.Is(err, errUserNotRunning) {
+		return nil, errUserNotLoaded
+	}
+	return redacted, err
+}
+
 func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) error {
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
@@ -737,23 +765,21 @@ func userFromRecord(record *database.User) adminapi.User {
 
 func networkFromRecord(record *database.Network) adminapi.Network {
 	return adminapi.Network{
-		ID:                    record.ID,
-		Name:                  record.Name,
-		Addr:                  record.Addr,
-		Nick:                  record.Nick,
-		Username:              record.Username,
-		Realname:              record.Realname,
-		HasPass:               record.Pass != "",
-		HasConnectCommands:    len(record.ConnectCommands) > 0,
-		CertFP:                record.CertFP,
-		TLSInsecureSkipVerify: record.TLSInsecureSkipVerify,
-		AutoAway:              record.AutoAway,
-		Enabled:               record.Enabled,
+		ID:                      record.ID,
+		Name:                    record.Name,
+		Addr:                    record.Addr,
+		Nick:                    record.Nick,
+		Username:                record.Username,
+		Realname:                record.Realname,
+		HasPass:                 record.Pass != "",
+		HasConnectCommands:      len(record.ConnectCommands) > 0,
+		ConnectCommandsRedacted: xirc.RedactLines(record.ConnectCommands),
+		CertFP:                  record.CertFP,
+		TLSInsecureSkipVerify:   record.TLSInsecureSkipVerify,
+		AutoAway:                record.AutoAway,
+		Enabled:                 record.Enabled,
 	}
 }
-
-// maxConnectCommands is the maximum number of connect commands per network.
-const maxConnectCommands = 20
 
 // applyNetworkParams validates p and applies it to record.
 func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) error {
@@ -788,19 +814,9 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 		record.Pass = *p.Pass
 	}
 	if p.ConnectCommands != nil {
-		var cmds []string
-		for _, cmd := range *p.ConnectCommands {
-			if cmd = strings.TrimSpace(cmd); cmd != "" {
-				cmds = append(cmds, cmd)
-			}
-		}
-		if len(cmds) > maxConnectCommands {
-			return adminapi.InvalidError(fmt.Sprintf("too many connect commands (maximum %d)", maxConnectCommands))
-		}
-		for i, cmd := range cmds {
-			if _, err := xirc.ParseMessage(cmd); err != nil {
-				return adminapi.InvalidError(fmt.Sprintf("connect command %d must be a valid raw IRC command string", i+1))
-			}
+		cmds, err := adminapi.ValidateConnectCommands(*p.ConnectCommands)
+		if err != nil {
+			return err
 		}
 		record.ConnectCommands = cmds
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/xirc"
 )
 
 var _ adminapi.Service = (*Service)(nil)
@@ -39,6 +40,7 @@ type userEntry struct {
 	passwordHash    []byte
 	downstreamCount int
 	networks        map[int64]*adminapi.NetworkStatus
+	connectCommands map[int64][]string
 	auth            map[int64]networkAuth
 	devices         []adminapi.DeviceCertificate
 	channels        map[int64][]*adminapi.ChannelStatus // by network ID, see channels.go
@@ -379,6 +381,7 @@ func (s *Service) GetNetwork(ctx context.Context, username string, id int64) (*a
 		return nil, adminapi.ErrNotFound
 	}
 	cp := *ns
+	cp.ConnectCommandsRedacted = slices.Clone(ns.ConnectCommandsRedacted)
 	return &cp, nil
 }
 
@@ -413,6 +416,18 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 		Addr:    strings.TrimSpace(*p.Addr),
 		Enabled: enabled,
 	}
+	if p.ConnectCommands != nil {
+		cmds, err := adminapi.ValidateConnectCommands(*p.ConnectCommands)
+		if err != nil {
+			return nil, err
+		}
+		if entry.connectCommands == nil {
+			entry.connectCommands = make(map[int64][]string)
+		}
+		entry.connectCommands[id] = cmds
+		net.HasConnectCommands = len(cmds) > 0
+		net.ConnectCommandsRedacted = xirc.RedactLines(cmds)
+	}
 	applyNetworkParams(&net, p)
 
 	state := adminapi.Disconnected
@@ -425,7 +440,9 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 		State:   state,
 	}
 
-	return &net, nil
+	out := net
+	out.ConnectCommandsRedacted = slices.Clone(net.ConnectCommandsRedacted)
+	return &out, nil
 }
 
 func (s *Service) UpdateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) error {
@@ -448,6 +465,18 @@ func (s *Service) UpdateNetwork(ctx context.Context, username string, id int64, 
 		return adminapi.ErrNotFound
 	}
 
+	if p.ConnectCommands != nil {
+		cmds, err := adminapi.ValidateConnectCommands(*p.ConnectCommands)
+		if err != nil {
+			return err
+		}
+		if entry.connectCommands == nil {
+			entry.connectCommands = make(map[int64][]string)
+		}
+		entry.connectCommands[id] = cmds
+		ns.HasConnectCommands = len(cmds) > 0
+		ns.ConnectCommandsRedacted = xirc.RedactLines(cmds)
+	}
 	applyNetworkParams(&ns.Network, p)
 	if !ns.Enabled {
 		ns.State = adminapi.Disabled
@@ -475,6 +504,7 @@ func (s *Service) DeleteNetwork(ctx context.Context, username string, id int64) 
 		return adminapi.ErrNotFound
 	}
 	delete(entry.networks, id)
+	delete(entry.connectCommands, id)
 	delete(entry.auth, id)
 	return nil
 }
@@ -602,11 +632,6 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) {
 	if p.Pass != nil {
 		n.HasPass = *p.Pass != ""
 	}
-	if p.ConnectCommands != nil {
-		n.HasConnectCommands = slices.ContainsFunc(*p.ConnectCommands, func(cmd string) bool {
-			return strings.TrimSpace(cmd) != ""
-		})
-	}
 	if p.CertFP != nil {
 		n.CertFP = strings.TrimSpace(*p.CertFP)
 	}
@@ -632,7 +657,9 @@ func snapshotUserStatus(entry *userEntry) adminapi.UserStatus {
 func snapshotNetworks(m map[int64]*adminapi.NetworkStatus) []adminapi.NetworkStatus {
 	out := make([]adminapi.NetworkStatus, 0, len(m))
 	for _, ns := range m {
-		out = append(out, *ns)
+		cp := *ns
+		cp.ConnectCommandsRedacted = slices.Clone(ns.ConnectCommandsRedacted)
+		out = append(out, cp)
 	}
 	slices.SortFunc(out, func(a, b adminapi.NetworkStatus) int {
 		if a.ID < b.ID {

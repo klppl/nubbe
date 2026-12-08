@@ -34,6 +34,8 @@ nubbectl api users
 nubbectl api user create alex -admin               # asks for a password
 nubbectl api networks alex
 nubbectl api network reconnect alex 1
+nubbectl api network perform list alex 1
+nubbectl api network perform add alex 1 "MODE %nick% +i"
 nubbectl api plugin set alex webhook format=ntfy -stdin url
 nubbectl api server plugin load fish
 nubbectl api server settings set motd "Welcome!"
@@ -63,7 +65,9 @@ curl --unix-socket /run/nubbe/adminapi http://nubbe/v1/status
 ```
 
 Network responses use the boolean fields `has_pass` and
-`has_connect_commands` in place of the previous fields `pass` and
-`connect_commands`. Network creation and update still accept
-`pass` and `connect_commands`. Send an empty string or empty array,
-respectively, to clear them.
+`has_connect_commands` (plus `connect_commands_redacted` with credentials
+redacted) in place of the previous fields `pass` and `connect_commands`.
+Network creation and update still accept `pass` and `connect_commands`, and
+`POST /v1/users/{username}/networks/{id}/connect-commands` supports ordered
+`add`, `remove`, `move`, `clear` and `replace` edits. Send an empty string or
+empty array, respectively, to clear them.

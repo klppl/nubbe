@@ -278,6 +278,35 @@ func init() {
 					desc:   "send a raw line to a network",
 					handle: handleServiceNetworkQuote,
 				},
+				"perform": {
+					children: serviceCommandSet{
+						"list": {
+							usage:  "[-network name]",
+							desc:   "list ordered perform (connect) commands for a network (credentials redacted)",
+							handle: handleServiceNetworkPerformList,
+						},
+						"add": {
+							usage:  "[-network name] [-index N] <command>",
+							desc:   "add a perform command (supports %nick%, %username%, %realname%, %network%)",
+							handle: handleServiceNetworkPerformAdd,
+						},
+						"remove": {
+							usage:  "[-network name] <N>",
+							desc:   "remove the Nth perform command (1-based)",
+							handle: handleServiceNetworkPerformRemove,
+						},
+						"move": {
+							usage:  "[-network name] <from> <to>",
+							desc:   "move a perform command from position <from> to <to> (1-based)",
+							handle: handleServiceNetworkPerformMove,
+						},
+						"clear": {
+							usage:  "[-network name]",
+							desc:   "clear all perform commands for a network",
+							handle: handleServiceNetworkPerformClear,
+						},
+					},
+				},
 			},
 		},
 		"certfp": {
@@ -842,6 +871,159 @@ func handleServiceNetworkQuote(ctx *serviceContext, params []string) error {
 	uc.SendMessage(ctx, m)
 
 	ctx.print(fmt.Sprintf("sent command to %q", net.GetName()))
+	return nil
+}
+
+func printPerformList(ctx *serviceContext, netName string, redacted []string) {
+	if len(redacted) == 0 {
+		ctx.print(fmt.Sprintf("no perform commands configured for %q", netName))
+		return
+	}
+	ctx.print(fmt.Sprintf("perform commands for %q (%d):", netName, len(redacted)))
+	for i, cmd := range redacted {
+		ctx.print(fmt.Sprintf("  %d. %s", i+1, cmd))
+	}
+}
+
+func handleServiceNetworkPerformList(ctx *serviceContext, params []string) error {
+	var netName string
+	fs := newFlagSet()
+	fs.StringVar(&netName, "network", "", "")
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
+	}
+	net, err := getNetworkFromFlag(ctx, netName)
+	if err != nil {
+		return err
+	}
+	printPerformList(ctx, net.GetName(), xirc.RedactLines(net.ConnectCommands))
+	return nil
+}
+
+func handleServiceNetworkPerformAdd(ctx *serviceContext, params []string) error {
+	var netName string
+	var index int
+	fs := newFlagSet()
+	fs.StringVar(&netName, "network", "", "")
+	fs.IntVar(&index, "index", 0, "")
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return fmt.Errorf("usage: network perform add [-network name] [-index N] <command>")
+	}
+	net, err := getNetworkFromFlag(ctx, netName)
+	if err != nil {
+		return err
+	}
+	cmd := strings.Join(fs.Args(), " ")
+	edit := adminapi.ConnectCommandEdit{
+		Action:  adminapi.ConnectCommandAdd,
+		Command: cmd,
+	}
+	if index != 0 {
+		if index < 1 {
+			return fmt.Errorf("index must be >= 1")
+		}
+		zero := index - 1
+		edit.Index = &zero
+	}
+	redacted, err := ctx.adminService().EditConnectCommands(ctx, ctx.user.Username, net.ID, edit)
+	if err != nil {
+		return serviceError(err, "could not add perform command")
+	}
+	printPerformList(ctx, net.GetName(), redacted)
+	return nil
+}
+
+func handleServiceNetworkPerformRemove(ctx *serviceContext, params []string) error {
+	var netName string
+	fs := newFlagSet()
+	fs.StringVar(&netName, "network", "", "")
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: network perform remove [-network name] <N>")
+	}
+	n, err := strconv.Atoi(fs.Arg(0))
+	if err != nil || n < 1 {
+		return fmt.Errorf("invalid index %q (expected 1-based number)", fs.Arg(0))
+	}
+	net, err := getNetworkFromFlag(ctx, netName)
+	if err != nil {
+		return err
+	}
+	zero := n - 1
+	redacted, err := ctx.adminService().EditConnectCommands(ctx, ctx.user.Username, net.ID, adminapi.ConnectCommandEdit{
+		Action: adminapi.ConnectCommandRemove,
+		Index:  &zero,
+	})
+	if err != nil {
+		return serviceError(err, "could not remove perform command")
+	}
+	printPerformList(ctx, net.GetName(), redacted)
+	return nil
+}
+
+func handleServiceNetworkPerformMove(ctx *serviceContext, params []string) error {
+	var netName string
+	fs := newFlagSet()
+	fs.StringVar(&netName, "network", "", "")
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: network perform move [-network name] <from> <to>")
+	}
+	from, err := strconv.Atoi(fs.Arg(0))
+	if err != nil || from < 1 {
+		return fmt.Errorf("invalid source index %q (expected 1-based number)", fs.Arg(0))
+	}
+	to, err := strconv.Atoi(fs.Arg(1))
+	if err != nil || to < 1 {
+		return fmt.Errorf("invalid destination index %q (expected 1-based number)", fs.Arg(1))
+	}
+	net, err := getNetworkFromFlag(ctx, netName)
+	if err != nil {
+		return err
+	}
+	zeroFrom := from - 1
+	redacted, err := ctx.adminService().EditConnectCommands(ctx, ctx.user.Username, net.ID, adminapi.ConnectCommandEdit{
+		Action:  adminapi.ConnectCommandMove,
+		Index:   &zeroFrom,
+		ToIndex: to - 1,
+	})
+	if err != nil {
+		return serviceError(err, "could not move perform command")
+	}
+	printPerformList(ctx, net.GetName(), redacted)
+	return nil
+}
+
+func handleServiceNetworkPerformClear(ctx *serviceContext, params []string) error {
+	var netName string
+	fs := newFlagSet()
+	fs.StringVar(&netName, "network", "", "")
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
+	}
+	net, err := getNetworkFromFlag(ctx, netName)
+	if err != nil {
+		return err
+	}
+	if _, err := ctx.adminService().EditConnectCommands(ctx, ctx.user.Username, net.ID, adminapi.ConnectCommandEdit{
+		Action: adminapi.ConnectCommandClear,
+	}); err != nil {
+		return serviceError(err, "could not clear perform commands")
+	}
+	ctx.print(fmt.Sprintf("cleared perform commands for %q", net.GetName()))
 	return nil
 }
 

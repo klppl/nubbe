@@ -123,12 +123,16 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		Upstream IRC server password. Pass an empty string on update to clear it.
 
 	*-connect-command* <command>
-		Raw IRC command to send after connecting. Repeat for each command in
-		the replacement list. Pass an empty string on update to clear all commands.
+		Raw IRC perform command to run in order after registration and
+		authentication, before saved channels join. Supports _%nick%_,
+		_%username%_, _%realname%_, _%network%_, and _%%_. Repeat for each
+		command in the replacement list. Pass an empty string on update to
+		clear all commands.
 
 	Network output reports only whether the password and connect commands are
-	set. JSON responses use *has_pass* and *has_connect_commands*. Omit both
-	flags on update to keep saved values.
+	set. JSON responses use *has_pass*, *has_connect_commands*, and
+	*connect_commands_redacted* (credentials redacted). Omit both flags on
+	update to keep saved values.
 
 	*-certfp* <fingerprint>
 		Pinned SHA-256 or SHA-512 TLS certificate fingerprint. An empty value
@@ -154,6 +158,22 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api network reconnect* <user> <id>
 	Drop the upstream connection of network _id_ and connect again.
+
+*api network perform list* <user> <id>
+	List ordered perform (connect) commands for network _id_ with credentials
+	redacted.
+
+*api network perform add* <user> <id> [-index N] <command>
+	Append a perform command (or insert at 1-based position _N_).
+
+*api network perform remove* <user> <id> <N>
+	Remove the _N_th perform command (1-based).
+
+*api network perform move* <user> <id> <from> <to>
+	Move a perform command from 1-based position _from_ to _to_.
+
+*api network perform clear* <user> <id>
+	Clear all perform commands for network _id_.
 
 *api sasl status* <user> <id>
 	Show the SASL mechanism of a network (disabled, _PLAIN_ with its

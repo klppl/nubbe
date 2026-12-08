@@ -91,6 +91,7 @@ func TestAdminService_lifecycle(t *testing.T) {
 
 	uc := mustAccept(t, ln)
 	registerUpstreamConn(t, uc)
+	expectMessage(t, uc, "AWAY")    // auto-away on connect with no clients
 	expectMessage(t, uc, "PRIVMSG") // connect command
 
 	ns := waitNetwork(t, svc, testUsername, n.ID, func(ns *adminapi.NetworkStatus) bool {

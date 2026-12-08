@@ -55,6 +55,7 @@ See [Plugins](plugins/) for what each plugin offers.
 | `network update [name] -nick <nick> …` | Change a network. With filesystem history, renaming fails if the destination already has history. |
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
+| `network perform list\|add\|remove\|move\|clear` | View (redacted) and edit ordered post-auth perform commands (`%nick%`, `%username%`, `%realname%`, `%network%`) |
 | `sasl set-plain <account> <password>` | Log in with SASL on connect |
 | `sasl status` / `sasl reset` | Show or remove SASL login |
 | `certfp generate` / `certfp fingerprint` | Client certificate for SASL EXTERNAL |

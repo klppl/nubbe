@@ -33,7 +33,7 @@ accepts usernames of up to 256 bytes.
 | Page | What you can do |
 |---|---|
 | **Dashboard** | Version, uptime and live connection state of every network |
-| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; SASL, client certificates |
+| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; ordered perform commands; SASL, client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
 | **Account** | Nick, real name, password and login certificates |
@@ -53,10 +53,10 @@ Changes take effect right away and are stored in the database.
 ## Security
 
 - The network form shows whether an upstream password or connect commands are
-  set. Leave the fields blank to keep saved values. To change connect commands,
-  enter the full replacement list, one raw IRC command per line, or select
-  **Clear saved connect commands** to remove them. Raw commands can contain
-  credentials.
+  set, and lists saved perform commands with credentials redacted so you can
+  add, reorder, remove or clear entries without exposing secrets. Leave the
+  password and replacement textarea blank to keep saved values. Raw commands can
+  contain credentials.
 - CSRF tokens, strict cookies, a strict Content Security Policy and login rate
   limiting are always on.
 - `+insecure` listeners still mark cookies `Secure`, so browsers must reach them

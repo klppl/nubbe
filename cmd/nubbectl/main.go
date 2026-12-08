@@ -35,6 +35,7 @@ API subcommands:
   api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-enabled]
   api network delete <user> <id>
   api network reconnect <user> <id>
+  api network perform list|add|remove|move|clear <user> <id> ...
   api sasl status <user> <id>
   api sasl set-plain <user> <id> <sasl-username> [-password-stdin]
   api sasl reset <user> <id>

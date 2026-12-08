@@ -52,18 +52,19 @@ type UserStatus struct {
 
 // Network describes a configured upstream IRC network belonging to a user.
 type Network struct {
-	ID                    int64
-	Name                  string
-	Addr                  string
-	Nick                  string
-	Username              string
-	Realname              string
-	HasPass               bool
-	HasConnectCommands    bool
-	CertFP                string
-	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	Enabled               bool
+	ID                      int64
+	Name                    string
+	Addr                    string
+	Nick                    string
+	Username                string
+	Realname                string
+	HasPass                 bool
+	HasConnectCommands      bool
+	ConnectCommandsRedacted []string
+	CertFP                  string
+	TLSInsecureSkipVerify   bool
+	AutoAway                bool
+	Enabled                 bool
 }
 
 // NetworkStatus combines a Network with live upstream connection metadata.
@@ -134,6 +135,7 @@ type NetworkParams struct {
 type Service interface {
 	ChannelService
 	NetworkAuthService
+	PerformService
 	OpsService
 	ServerPluginService
 	ServerSettingsService

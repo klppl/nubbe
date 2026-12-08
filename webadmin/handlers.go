@@ -455,24 +455,26 @@ func (s *server) handleNetworksList(w http.ResponseWriter, r *http.Request) {
 
 type networkFormData struct {
 	basePageData
-	IsNew                 bool
-	TargetUser            string
-	NetworkID             int64
-	Name                  string
-	Conn                  string
-	Host                  string
-	Port                  string
-	Preset                string
-	Nick                  string
-	Username              string
-	Realname              string
-	HasPass               bool
-	HasConnectCommands    bool
-	CertFP                string
-	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	Enabled               bool
-	ShowAdvanced          bool
+	IsNew                   bool
+	TargetUser              string
+	NetworkID               int64
+	Name                    string
+	Conn                    string
+	Host                    string
+	Port                    string
+	Preset                  string
+	Nick                    string
+	Username                string
+	Realname                string
+	HasPass                 bool
+	HasConnectCommands      bool
+	ConnectCommandsRedacted []string
+	PerformError            string
+	CertFP                  string
+	TLSInsecureSkipVerify   bool
+	AutoAway                bool
+	Enabled                 bool
+	ShowAdvanced            bool
 
 	// Presets, defaults and policy hints shown on the form.
 	Presets     []popularNetwork
@@ -680,20 +682,21 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		nav = "networks"
 	}
 	d := networkFormData{
-		basePageData:          s.newBaseData(r, "Edit network — Nubbe admin", nav),
-		IsNew:                 false,
-		TargetUser:            target,
-		NetworkID:             ns.ID,
-		Name:                  ns.Name,
-		Nick:                  ns.Nick,
-		Username:              ns.Username,
-		Realname:              ns.Realname,
-		HasPass:               ns.HasPass,
-		HasConnectCommands:    ns.HasConnectCommands,
-		CertFP:                ns.CertFP,
-		TLSInsecureSkipVerify: ns.TLSInsecureSkipVerify,
-		AutoAway:              ns.AutoAway,
-		Enabled:               ns.Enabled,
+		basePageData:            s.newBaseData(r, "Edit network — Nubbe admin", nav),
+		IsNew:                   false,
+		TargetUser:              target,
+		NetworkID:               ns.ID,
+		Name:                    ns.Name,
+		Nick:                    ns.Nick,
+		Username:                ns.Username,
+		Realname:                ns.Realname,
+		HasPass:                 ns.HasPass,
+		HasConnectCommands:      ns.HasConnectCommands,
+		ConnectCommandsRedacted: ns.ConnectCommandsRedacted,
+		CertFP:                  ns.CertFP,
+		TLSInsecureSkipVerify:   ns.TLSInsecureSkipVerify,
+		AutoAway:                ns.AutoAway,
+		Enabled:                 ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
 	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify
@@ -739,6 +742,7 @@ func (s *server) handleNetworkEditPost(w http.ResponseWriter, r *http.Request) {
 		if ns, err := s.svc.GetNetwork(r.Context(), target, id); err == nil {
 			d.HasPass = ns.HasPass
 			d.HasConnectCommands = ns.HasConnectCommands
+			d.ConnectCommandsRedacted = ns.ConnectCommandsRedacted
 			d.ShowAdvanced = d.ShowAdvanced || d.HasConnectCommands
 		}
 		s.fillNetworkFormHints(r, &d)

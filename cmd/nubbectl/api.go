@@ -584,7 +584,7 @@ func runAPINetwork(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api network <show|create|update|delete|reconnect> ...")
+		return fmt.Errorf("usage: nubbectl api network <show|create|update|delete|reconnect|perform> ...")
 	}
 	switch rest[0] {
 	case "show":
@@ -597,8 +597,10 @@ func runAPINetwork(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPINetworkDelete(ctx, opts, rest[1:])
 	case "reconnect":
 		return runAPINetAuthAction(ctx, opts, "network", "reconnect", rest[1:])
+	case "perform":
+		return runAPINetworkPerform(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown network subcommand %q (expected show, create, update, delete or reconnect)", rest[0])
+		return fmt.Errorf("unknown network subcommand %q (expected show, create, update, delete, reconnect or perform)", rest[0])
 	}
 }
 

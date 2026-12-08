@@ -313,29 +313,11 @@ func (net *network) runConn(ctx context.Context) error {
 		return fmt.Errorf("failed to register: %w", err)
 	}
 
-	for _, command := range uc.network.ConnectCommands {
-		m, err := xirc.ParseMessage(command)
-		if err != nil {
-			uc.logger.Warn("failed to parse connect command", "command", command, "err", err)
-		} else {
-			uc.SendMessage(ctx, m)
-		}
-	}
-
-	// Some channels require the user to be logged in to be joined
-	// which may need to happen asynchronously either via connect
-	// commands or CertFP without SASL EXTERNAL on networks that
-	// don't support this. Work around these old networks by
-	// leaving 3 seconds for the authentication to be processed.
+	// Some channels require the user to be logged in to be joined, which may
+	// happen asynchronously for CertFP without SASL EXTERNAL on older networks.
+	// Work around these networks by waiting joinDelay before running perform
+	// commands and joining channels.
 	var delay bool
-
-	if len(uc.network.ConnectCommands) > 0 {
-		uc.logger.Debug("sent connect commands", "count", len(uc.network.ConnectCommands))
-		// Connect commands usually send a message to NickServ or similar, which
-		// asynchronously informs the IRC server that the user is logged in.
-		delay = true
-	}
-
 	if uc.sasl.Mechanism == "EXTERNAL" && !uc.supportsSASL("EXTERNAL") {
 		uc.logger.Debug("client certificate configured but the upstream doesn't advertise SASL EXTERNAL, delaying joining channels")
 		delay = true
@@ -1585,20 +1567,114 @@ func (u *user) bumpDownstreamInteractionTime(ctx context.Context) {
 const joinHoldTimeout = 30 * time.Second
 
 // joinDelay is how long we wait before joining channels when asynchronous
-// authentication (connect commands, CertFP without SASL) may be in progress.
-const joinDelay = 3 * time.Second
+// authentication (perform/connect commands, CertFP without SASL) may be in
+// progress.
+var joinDelay = 3 * time.Second
 
 // joinGate tracks holds on rejoining saved channels after an upstream
 // connection is registered. It is only accessed on the user goroutine.
 type joinGate struct {
-	pending int
-	done    bool
-	timer   *time.Timer
+	pending     int
+	performDone bool
+	done        bool
+	timer       *time.Timer
+	release     func(force bool) func()
+}
+
+// expandPerformCommand substitutes placeholders in a perform command using the
+// current upstream session state. Unknown %tokens% are left untouched.
+func expandPerformCommand(raw string, uc *upstreamConn) string {
+	if !strings.ContainsRune(raw, '%') {
+		return raw
+	}
+	username := uc.network.Username
+	if username == "" {
+		username = uc.user.Username
+	}
+	realname := database.GetRealname(&uc.user.User, &uc.network.Network)
+	networkName := uc.network.GetName()
+
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		if raw[i] != '%' {
+			b.WriteByte(raw[i])
+			i++
+			continue
+		}
+		if i+1 < len(raw) && raw[i+1] == '%' {
+			b.WriteByte('%')
+			i += 2
+			continue
+		}
+		rest := raw[i+1:]
+		end := strings.IndexByte(rest, '%')
+		if end < 0 {
+			b.WriteString(raw[i:])
+			break
+		}
+		token := rest[:end]
+		switch token {
+		case "nick":
+			b.WriteString(uc.nick)
+			i += end + 2
+		case "username":
+			b.WriteString(username)
+			i += end + 2
+		case "realname":
+			b.WriteString(realname)
+			i += end + 2
+		case "network":
+			b.WriteString(networkName)
+			i += end + 2
+		default:
+			b.WriteByte('%')
+			i++
+		}
+	}
+	return b.String()
+}
+
+// runPerformCommands executes the network's ordered perform (connect) commands
+// after registration and authentication, expanding %nick% placeholders.
+func (uc *upstreamConn) runPerformCommands(ctx context.Context) int {
+	sent := 0
+	for _, raw := range uc.network.ConnectCommands {
+		expanded := expandPerformCommand(raw, uc)
+		m, err := xirc.ParseMessage(expanded)
+		if err != nil {
+			uc.logger.Warn("failed to parse connect command", "command", xirc.RedactLine(raw), "err", err)
+			continue
+		}
+		uc.SendMessage(ctx, m)
+		sent++
+	}
+	if sent > 0 {
+		uc.logger.Debug("sent connect commands", "count", sent)
+	}
+	return sent
+}
+
+// finishAuthJoinGate runs once all registration/auth holds have released. If
+// the network has perform commands, it runs them in order and holds channel
+// joins for joinDelay; otherwise it joins saved channels immediately.
+func (u *user) finishAuthJoinGate(ctx context.Context, uc *upstreamConn, gate *joinGate) {
+	if !gate.performDone && len(uc.network.ConnectCommands) > 0 {
+		gate.performDone = true
+		if sent := uc.runPerformCommands(ctx); sent > 0 {
+			gate.pending = 1
+			uc.logger.Debug("holding channel joins after perform commands", "count", sent)
+			time.AfterFunc(joinDelay, gate.release(false))
+			return
+		}
+	}
+	gate.done = true
+	uc.joinSavedChannels(ctx)
 }
 
 // startJoin dispatches the upstream-connected plugin hook, letting plugins
-// hold back channel joins, then joins saved channels once every hold is
-// released.
+// hold back channel joins, runs ordered perform commands once auth holds
+// release, and joins saved channels after perform finishes.
 func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
 	gate := &joinGate{}
 
@@ -1615,6 +1691,7 @@ func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
 			})
 		}
 	}
+	gate.release = release
 
 	if delay {
 		gate.pending++
@@ -1640,8 +1717,7 @@ func (u *user) startJoin(ctx context.Context, uc *upstreamConn, delay bool) {
 	}
 
 	if gate.pending == 0 {
-		gate.done = true
-		uc.joinSavedChannels(ctx)
+		u.finishAuthJoinGate(ctx, uc, gate)
 		return
 	}
 	uc.logger.Debug("holding channel joins", "holds", gate.pending)
@@ -1662,10 +1738,15 @@ func (u *user) handleJoinRelease(ctx context.Context, e eventJoinRelease) {
 	if gate.pending > 0 {
 		return
 	}
-	gate.done = true
 	if gate.timer != nil {
 		gate.timer.Stop()
+		gate.timer = nil
 	}
+	if !gate.performDone {
+		u.finishAuthJoinGate(ctx, e.uc, gate)
+		return
+	}
+	gate.done = true
 	e.uc.joinSavedChannels(ctx)
 }
 

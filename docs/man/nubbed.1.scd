@@ -636,19 +636,20 @@ character.
 		Only admin users can ignore the limit.
 
 	*-connect-command* <command>
-		Send the specified quoted string as a raw IRC command right after
-		connecting to the server. This can be used to identify to an account
-		when the server doesn't support SASL.
+		Add a raw IRC perform command to run in order after registration and
+		authentication (including plugin join holds such as _nickserv_ and
+		_qauth_), before saved channels are joined. Supports _%nick%_,
+		_%username%_, _%realname%_, _%network%_, and _%%_ placeholders.
 
-		For instance, to identify with _NickServ_, the following command can be
-		used:
+		For instance, to set a user mode after connecting:
 
 		```
-		"PRIVMSG NickServ :IDENTIFY <password>"
+		"MODE %nick% +i"
 		```
 
-		The flag can be specified multiple times to send multiple IRC messages.
-		To clear all commands, set it to the empty string.
+		The flag can be specified multiple times to set the full ordered list.
+		To clear all commands, set it to the empty string. Use _network perform_
+		to inspect (redacted) and edit individual commands without reconnecting.
 
 *network update* [name] [options...]
 	Update an existing network. The options are the same as the
@@ -668,6 +669,24 @@ character.
 	Send a raw IRC line as-is to a network.
 
 	If _name_ is not specified, the command is sent to the current network.
+
+*network perform list* [-network name]
+	List the ordered perform (connect) commands for a network with credentials
+	redacted.
+
+*network perform add* [-network name] [-index N] <command>
+	Append a raw IRC perform command (or insert at 1-based position _N_).
+	Placeholders _%nick%_, _%username%_, _%realname%_, _%network%_, and _%%_
+	are expanded when the command runs after registration and authentication.
+
+*network perform remove* [-network name] <N>
+	Remove the _N_th perform command (1-based).
+
+*network perform move* [-network name] <from> <to>
+	Move a perform command from 1-based position _from_ to _to_.
+
+*network perform clear* [-network name]
+	Remove all perform commands for a network.
 
 *network status*
 	Show a list of saved networks and their current status. Networks not using

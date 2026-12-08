@@ -148,7 +148,7 @@ func TestRoundTrip(t *testing.T) {
 		Username:              strPtr("aluser"),
 		Realname:              strPtr("Alice IRC"),
 		Pass:                  strPtr("netpass"),
-		ConnectCommands:       slicePtr([]string{"MODE al_irc +i", "JOIN #test"}),
+		ConnectCommands:       slicePtr([]string{"MODE al_irc +i", "PRIVMSG NickServ :IDENTIFY al_irc cmdsecret"}),
 		CertFP:                strPtr("AABBCC"),
 		TLSInsecureSkipVerify: boolPtr(false),
 		AutoAway:              boolPtr(true),
@@ -167,9 +167,10 @@ func TestRoundTrip(t *testing.T) {
 	httpapi.NewHandler(svc, nil).ServeHTTP(raw, httptest.NewRequest(http.MethodGet, "/v1/users/alice/networks", nil))
 	body := raw.Body.String()
 	if raw.Code != http.StatusOK || strings.Contains(body, `"pass":`) || strings.Contains(body, `"connect_commands":`) ||
-		strings.Contains(body, "netpass") || strings.Contains(body, "JOIN #test") ||
-		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) {
-		t.Fatal("network JSON must report credential presence without returning their values")
+		strings.Contains(body, "netpass") || strings.Contains(body, "cmdsecret") ||
+		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) ||
+		!strings.Contains(body, `"connect_commands_redacted":`) || !strings.Contains(body, "IDENTIFY \\u003credacted\\u003e") {
+		t.Fatalf("network JSON must report credential presence and redacted commands without returning secrets:\n%s", body)
 	}
 
 	// Set simulated live state and verify GetNetwork + ListNetworks + ServerStatus
