@@ -715,7 +715,9 @@ func changeServerPluginOption(ctx *serviceContext, name, key string, values []st
 	if !p.Loaded {
 		return fmt.Errorf(`plugin %s isn't loaded: use "server plugin load %s %s=..."`, name, name, key)
 	}
-	isSecret := false
+	if !p.Configurable {
+		return fmt.Errorf("plugin %s has no options", name)
+	}
 	if p.Typed {
 		i := slices.IndexFunc(p.Settings, func(st plugin.Setting) bool { return st.Key == key })
 		if i < 0 {
@@ -728,21 +730,8 @@ func changeServerPluginOption(ctx *serviceContext, name, key string, values []st
 			}
 			return fmt.Errorf("plugin %s has no option %q (options: %s)", name, key, strings.Join(keys, ", "))
 		}
-		isSecret = p.Settings[i].Type == plugin.SettingSecret
 	}
-	cfg := make(map[string][]string, len(p.Values)+1)
-	for k, v := range p.Values {
-		cfg[k] = slices.Clone(v)
-	}
-	switch {
-	case values != nil:
-		cfg[key] = values
-	case isSecret:
-		cfg[key] = []string{""}
-	default:
-		delete(cfg, key)
-	}
-	if err := ctx.adminService().UpdateServerPluginConfig(ctx, name, cfg); err != nil {
+	if err := ctx.adminService().updateServerPluginOption(ctx, name, key, values); err != nil {
 		return serverPluginError(err, name, "configure")
 	}
 	if values == nil {
