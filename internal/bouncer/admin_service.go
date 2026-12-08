@@ -350,6 +350,9 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 		}
 		record.AwayNick = v
 	}
+	if p.Buffextras != nil {
+		record.Buffextras = *p.Buffextras
+	}
 
 	if s.lookupUser(username) != nil {
 		return nil, adminapi.InvalidError("username already exists")
@@ -425,6 +428,10 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 			return err
 		}
 		update.AwayNick = &v
+	}
+	if p.Buffextras != nil {
+		v := *p.Buffextras
+		update.Buffextras = &v
 	}
 
 	if u := s.lookupUser(username); u != nil {
@@ -811,8 +818,17 @@ func userFromRecord(record *database.User) adminapi.User {
 		AwayMessage: record.AwayMessage,
 		AwayDelay:   record.AwayDelay,
 		AwayNick:    record.AwayNick,
+		Buffextras:  record.Buffextras,
 		CreatedAt:   record.CreatedAt,
 	}
+}
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func networkFromRecord(record *database.Network) adminapi.Network {
@@ -832,6 +848,7 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 		AwayMessage:             record.AwayMessage,
 		AwayDelay:               record.AwayDelay,
 		AwayNick:                record.AwayNick,
+		Buffextras:              cloneBoolPtr(record.Buffextras),
 		Enabled:                 record.Enabled,
 	}
 }
@@ -907,6 +924,12 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 			return err
 		}
 		record.AwayNick = v
+	}
+	if p.ClearBuffextras {
+		record.Buffextras = nil
+	} else if p.Buffextras != nil {
+		v := *p.Buffextras
+		record.Buffextras = &v
 	}
 	if p.Enabled != nil {
 		record.Enabled = *p.Enabled

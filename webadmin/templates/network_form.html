@@ -136,6 +136,16 @@
 			</div>
 
 			<div class="form-group">
+				<label for="buffextras">Channel event replay (<code>*buffextras</code>)</label>
+				<select id="buffextras" name="buffextras">
+					<option value=""{{if eq .Buffextras ""}} selected{{end}}>Inherit account default ({{if .DefaultBuffextras}}on{{else}}off{{end}})</option>
+					<option value="true"{{if eq .Buffextras "true"}} selected{{end}}>On</option>
+					<option value="false"{{if eq .Buffextras "false"}} selected{{end}}>Off</option>
+				</select>
+				<div class="help">Replays joins, parts, quits, kicks, topics, modes and nick changes as <code>*buffextras</code> notices for clients without <code>draft/event-playback</code>.</div>
+			</div>
+
+			<div class="form-group">
 				<label for="connect_commands">Commands to send after connecting</label>
 				<textarea id="connect_commands" name="connect_commands" class="mono" placeholder="MODE %nick% +x"></textarea>
 				{{if .HasConnectCommands}}

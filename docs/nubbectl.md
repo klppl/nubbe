@@ -32,7 +32,7 @@ nubbectl api status
 nubbectl api server info
 nubbectl api users
 nubbectl api user create alex -admin               # asks for a password
-nubbectl api user update alex -away-message "AFK" -away-delay 2m -away-nick "%nick%_afk"
+nubbectl api user update alex -away-message "AFK" -away-delay 2m -away-nick "%nick%_afk" -buffextras true
 nubbectl api networks alex
 nubbectl api network reconnect alex 1
 nubbectl api network perform list alex 1

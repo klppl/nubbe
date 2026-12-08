@@ -642,6 +642,12 @@ character.
 		server's _NICKLEN_ if advertised, and restores the previous nick when
 		a client reconnects. Leave empty to inherit the user's away nick.
 
+	*-buffextras* true|false|inherit
+		Override whether stored channel events (JOIN, PART, QUIT, KICK, TOPIC,
+		MODE, NICK) are replayed as _NOTICE_ lines from _*buffextras_ for
+		clients that do not negotiate _draft/event-playback_. _inherit_ uses
+		the user's setting.
+
 	*-enabled* true|false
 		Enable or disable the network. If the network is disabled, the bouncer
 		won't connect to it. By default, the network is enabled.
@@ -969,6 +975,13 @@ character.
 	*-away-nick* <nick>
 		Set an optional default nickname while auto-away. Supports _%nick%_
 		expansion (for example _%nick%\_away_). Restored when a client attaches.
+
+	*-buffextras* true|false
+		Opt in to replaying stored channel events (JOIN, PART, QUIT, KICK,
+		TOPIC, MODE, NICK) as _NOTICE_ lines from _*buffextras_ (with original
+		_@time_ when _server-time_ is enabled) during backlog and _CHATHISTORY_
+		replay for clients that do not negotiate _draft/event-playback_.
+		Disabled by default.
 
 	*-enabled* true|false
 		Enable or disable the user. If the user is disabled, the bouncer will

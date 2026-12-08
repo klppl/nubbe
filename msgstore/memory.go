@@ -83,9 +83,7 @@ func (ms *memoryMessageStore) LastMsgID(ctx context.Context, network *database.N
 
 func (ms *memoryMessageStore) Append(ctx context.Context, network *database.Network, entity string, msg *irc.Message) (string, error) {
 	switch msg.Command {
-	case "PRIVMSG", "NOTICE":
-		// Only append these messages, because LoadLatestID shouldn't return
-		// other kinds of message.
+	case "PRIVMSG", "NOTICE", "JOIN", "PART", "QUIT", "KICK", "TOPIC", "MODE", "NICK":
 	default:
 		return "", nil
 	}
@@ -102,10 +100,6 @@ func (ms *memoryMessageStore) Append(ctx context.Context, network *database.Netw
 }
 
 func (ms *memoryMessageStore) LoadLatestID(ctx context.Context, id string, options *LoadMessageOptions) ([]*irc.Message, error) {
-	if options.Events {
-		return nil, fmt.Errorf("events are unsupported for memory message store")
-	}
-
 	_, _, seq, err := parseMemoryMsgID(id)
 	if err != nil {
 		return nil, err
@@ -117,7 +111,7 @@ func (ms *memoryMessageStore) LoadLatestID(ctx context.Context, id string, optio
 		return nil, nil
 	}
 
-	return rb.LoadLatestSeq(seq, options.Limit)
+	return rb.LoadLatestSeq(seq, options.Limit, options.Events)
 }
 
 type messageRingBuffer struct {
@@ -144,28 +138,36 @@ func (rb *messageRingBuffer) Append(msg *irc.Message) uint64 {
 	return seq
 }
 
-func (rb *messageRingBuffer) LoadLatestSeq(seq uint64, limit int) ([]*irc.Message, error) {
+func (rb *messageRingBuffer) LoadLatestSeq(seq uint64, limit int, events bool) ([]*irc.Message, error) {
 	if seq > rb.cur {
 		return nil, fmt.Errorf("loading messages from sequence number (%v) greater than current (%v)", seq, rb.cur)
-	} else if seq == rb.cur {
+	} else if seq == rb.cur || limit <= 0 {
 		return nil, nil
 	}
 
-	// The query excludes the message with the sequence number seq
-	diff := rb.cur - seq - 1
-	if diff > rb.cap() {
-		// We dropped diff - cap entries
-		diff = rb.cap()
-	}
-	if int(diff) > limit {
-		diff = uint64(limit)
+	// The query excludes the message with the sequence number seq.
+	avail := rb.cur - seq - 1
+	if avail > rb.cap() {
+		avail = rb.cap()
 	}
 
-	l := make([]*irc.Message, int(diff))
-	for i := 0; i < int(diff); i++ {
-		j := int((rb.cur - diff + uint64(i)) % rb.cap())
-		l[i] = rb.buf[j]
+	// Walk backwards from the newest entry so we take the latest `limit`
+	// matching messages, then reverse into chronological order.
+	var rev []*irc.Message
+	for off := uint64(0); off < avail && len(rev) < limit; off++ {
+		s := rb.cur - 1 - off
+		m := rb.buf[int(s%rb.cap())]
+		if m == nil {
+			continue
+		}
+		if !events && m.Command != "PRIVMSG" && m.Command != "NOTICE" {
+			continue
+		}
+		rev = append(rev, m)
 	}
 
-	return l, nil
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev, nil
 }

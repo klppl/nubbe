@@ -15,6 +15,7 @@ type UserUpdate struct {
 	AwayMessage              *string
 	AwayDelay                *int
 	AwayNick                 *string
+	Buffextras               *bool
 }
 
 func (update UserUpdate) Apply(u *User) {
@@ -44,6 +45,9 @@ func (update UserUpdate) Apply(u *User) {
 	}
 	if update.AwayNick != nil {
 		u.AwayNick = *update.AwayNick
+	}
+	if update.Buffextras != nil {
+		u.Buffextras = *update.Buffextras
 	}
 }
 
@@ -80,6 +84,9 @@ func updateUser(ctx context.Context, db *sql.DB, id int64, update UserUpdate) er
 	}
 	if update.AwayNick != nil {
 		set("away_nick", toNullString(*update.AwayNick))
+	}
+	if update.Buffextras != nil {
+		set("buffextras", *update.Buffextras)
 	}
 	if len(args) == 0 {
 		return nil

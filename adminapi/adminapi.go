@@ -43,6 +43,7 @@ type User struct {
 	AwayMessage string
 	AwayDelay   int // seconds; 0 means immediate
 	AwayNick    string
+	Buffextras  bool
 	CreatedAt   time.Time
 }
 
@@ -70,6 +71,7 @@ type Network struct {
 	AwayMessage             string
 	AwayDelay               int // seconds; -1 inherits from user, 0 means immediate
 	AwayNick                string
+	Buffextras              *bool // nil inherits from user
 	Enabled                 bool
 }
 
@@ -116,6 +118,7 @@ type UserParams struct {
 	AwayMessage     *string
 	AwayDelay       *int
 	AwayNick        *string
+	Buffextras      *bool
 }
 
 // NetworkParams holds optional fields for creating or partially updating a
@@ -135,6 +138,8 @@ type NetworkParams struct {
 	AwayMessage           *string
 	AwayDelay             *int
 	AwayNick              *string
+	Buffextras            *bool
+	ClearBuffextras       bool
 	Enabled               *bool
 
 	// IgnoreLimit skips the maximum number of enabled networks check. It is

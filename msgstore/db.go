@@ -72,6 +72,7 @@ func (ms *dbMessageStore) LoadLatestID(ctx context.Context, id string, options *
 	l, err := ms.db.ListMessages(ctx, options.Network.ID, options.Entity, &database.MessageOptions{
 		AfterID:  msgID,
 		Limit:    options.Limit,
+		Events:   options.Events,
 		TakeLast: true,
 	})
 	if err != nil {

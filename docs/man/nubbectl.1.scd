@@ -91,6 +91,10 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		Optional default away nickname (supports _%nick%_, e.g. _%nick%\_away_;
 		empty clears).
 
+	*-buffextras* [true|false]
+		Opt in to replaying stored channel events as _*buffextras_ notices for
+		clients without _draft/event-playback_ (default: false).
+
 	*-max-networks* <limit>
 		Maximum number of enabled networks (-1 for the server default).
 
@@ -165,6 +169,9 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 	*-away-nick* <nick>
 		Per-network away nick override (supports _%nick%_; empty inherits user).
+
+	*-buffextras* true|false|inherit
+		Per-network _*buffextras_ override (_inherit_ uses the user's setting).
 
 	*-enabled* [true|false]
 		Enable or disable the network.

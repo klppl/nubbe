@@ -103,11 +103,22 @@ func (s *server) renderNetworkEditWithPerformError(w http.ResponseWriter, r *htt
 		AwayMessage:             ns.AwayMessage,
 		AwayDelay:               strconv.Itoa(ns.AwayDelay),
 		AwayNick:                ns.AwayNick,
+		Buffextras:              formatTriStateBool(ns.Buffextras),
 		Enabled:                 ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
 	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify ||
-		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0
+		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0 || ns.Buffextras != nil
 	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusBadRequest, "network_form", d)
+}
+
+func formatTriStateBool(p *bool) string {
+	if p == nil {
+		return ""
+	}
+	if *p {
+		return "true"
+	}
+	return "false"
 }

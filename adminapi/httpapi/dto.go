@@ -53,6 +53,7 @@ type User struct {
 	AwayMessage string    `json:"away_message,omitempty"`
 	AwayDelay   int       `json:"away_delay"`
 	AwayNick    string    `json:"away_nick,omitempty"`
+	Buffextras  bool      `json:"buffextras"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -80,6 +81,7 @@ type Network struct {
 	AwayMessage             string   `json:"away_message,omitempty"`
 	AwayDelay               int      `json:"away_delay"`
 	AwayNick                string   `json:"away_nick,omitempty"`
+	Buffextras              *bool    `json:"buffextras,omitempty"`
 	Enabled                 bool     `json:"enabled"`
 }
 
@@ -111,6 +113,7 @@ type UserParams struct {
 	AwayMessage *string `json:"away_message,omitempty"`
 	AwayDelay   *int    `json:"away_delay,omitempty"`
 	AwayNick    *string `json:"away_nick,omitempty"`
+	Buffextras  *bool   `json:"buffextras,omitempty"`
 	// DisablePassword clears the password (password-less login only).
 	DisablePassword bool `json:"disable_password,omitempty"`
 }
@@ -142,6 +145,8 @@ type NetworkParams struct {
 	AwayMessage           *string   `json:"away_message,omitempty"`
 	AwayDelay             *int      `json:"away_delay,omitempty"`
 	AwayNick              *string   `json:"away_nick,omitempty"`
+	Buffextras            *bool     `json:"buffextras,omitempty"`
+	ClearBuffextras       bool      `json:"clear_buffextras,omitempty"`
 	Enabled               *bool     `json:"enabled,omitempty"`
 	// IgnoreLimit skips the max-networks check for this request.
 	IgnoreLimit bool `json:"ignore_limit,omitempty"`
@@ -182,6 +187,7 @@ func FromUser(u adminapi.User) User {
 		AwayMessage: u.AwayMessage,
 		AwayDelay:   u.AwayDelay,
 		AwayNick:    u.AwayNick,
+		Buffextras:  u.Buffextras,
 		CreatedAt:   u.CreatedAt,
 	}
 }
@@ -197,6 +203,7 @@ func (u User) toAPI() adminapi.User {
 		AwayMessage: u.AwayMessage,
 		AwayDelay:   u.AwayDelay,
 		AwayNick:    u.AwayNick,
+		Buffextras:  u.Buffextras,
 		CreatedAt:   u.CreatedAt,
 	}
 }
@@ -244,8 +251,17 @@ func FromNetwork(n adminapi.Network) Network {
 		AwayMessage:             n.AwayMessage,
 		AwayDelay:               n.AwayDelay,
 		AwayNick:                n.AwayNick,
+		Buffextras:              cloneBoolPtr(n.Buffextras),
 		Enabled:                 n.Enabled,
 	}
+}
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func (n Network) toAPI() adminapi.Network {
@@ -265,6 +281,7 @@ func (n Network) toAPI() adminapi.Network {
 		AwayMessage:             n.AwayMessage,
 		AwayDelay:               n.AwayDelay,
 		AwayNick:                n.AwayNick,
+		Buffextras:              cloneBoolPtr(n.Buffextras),
 		Enabled:                 n.Enabled,
 	}
 }
@@ -320,6 +337,7 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		AwayMessage: p.AwayMessage,
 		AwayDelay:   p.AwayDelay,
 		AwayNick:    p.AwayNick,
+		Buffextras:  p.Buffextras,
 
 		DisablePassword: p.DisablePassword,
 	}
@@ -336,6 +354,7 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		AwayMessage: p.AwayMessage,
 		AwayDelay:   p.AwayDelay,
 		AwayNick:    p.AwayNick,
+		Buffextras:  p.Buffextras,
 
 		DisablePassword: p.DisablePassword,
 	}
@@ -356,6 +375,8 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		AwayMessage:           p.AwayMessage,
 		AwayDelay:             p.AwayDelay,
 		AwayNick:              p.AwayNick,
+		Buffextras:            p.Buffextras,
+		ClearBuffextras:       p.ClearBuffextras,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
 	}
@@ -376,6 +397,8 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		AwayMessage:           p.AwayMessage,
 		AwayDelay:             p.AwayDelay,
 		AwayNick:              p.AwayNick,
+		Buffextras:            p.Buffextras,
+		ClearBuffextras:       p.ClearBuffextras,
 		Enabled:               p.Enabled,
 		IgnoreLimit:           p.IgnoreLimit,
 	}

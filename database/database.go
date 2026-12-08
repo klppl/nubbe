@@ -138,6 +138,7 @@ type User struct {
 	AwayMessage            string
 	AwayDelay              int // seconds; 0 means immediate
 	AwayNick               string
+	Buffextras             bool
 	CreatedAt              time.Time // set by the database, read-only
 }
 
@@ -214,6 +215,7 @@ type Network struct {
 	AwayMessage           string
 	AwayDelay             int // seconds; -1 inherits from user, 0 means immediate
 	AwayNick              string
+	Buffextras            *bool // nil inherits from user
 	Enabled               bool
 }
 
@@ -308,6 +310,16 @@ func GetAwayNick(user *User, net *Network) string {
 		return user.AwayNick
 	}
 	return ""
+}
+
+func GetBuffextras(user *User, net *Network) bool {
+	if net != nil && net.Buffextras != nil {
+		return *net.Buffextras
+	}
+	if user != nil {
+		return user.Buffextras
+	}
+	return false
 }
 
 type MessageFilter int

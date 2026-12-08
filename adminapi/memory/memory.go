@@ -272,6 +272,11 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 		}
 	}
 
+	var buffextras bool
+	if p.Buffextras != nil {
+		buffextras = *p.Buffextras
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -291,6 +296,7 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 		AwayMessage: awayMessage,
 		AwayDelay:   awayDelay,
 		AwayNick:    awayNick,
+		Buffextras:  buffextras,
 		CreatedAt:   time.Now().UTC(),
 	}
 	s.users[username] = &userEntry{
@@ -382,6 +388,9 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 	if awayNick != nil {
 		entry.user.AwayNick = *awayNick
 	}
+	if p.Buffextras != nil {
+		entry.user.Buffextras = *p.Buffextras
+	}
 	return nil
 }
 
@@ -433,6 +442,10 @@ func (s *Service) GetNetwork(ctx context.Context, username string, id int64) (*a
 	}
 	cp := *ns
 	cp.ConnectCommandsRedacted = slices.Clone(ns.ConnectCommandsRedacted)
+	if ns.Buffextras != nil {
+		v := *ns.Buffextras
+		cp.Buffextras = &v
+	}
 	return &cp, nil
 }
 
@@ -496,6 +509,10 @@ func (s *Service) CreateNetwork(ctx context.Context, username string, p adminapi
 
 	out := net
 	out.ConnectCommandsRedacted = slices.Clone(net.ConnectCommandsRedacted)
+	if net.Buffextras != nil {
+		v := *net.Buffextras
+		out.Buffextras = &v
+	}
 	return &out, nil
 }
 
@@ -719,6 +736,12 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) error {
 		}
 		n.AwayNick = v
 	}
+	if p.ClearBuffextras {
+		n.Buffextras = nil
+	} else if p.Buffextras != nil {
+		v := *p.Buffextras
+		n.Buffextras = &v
+	}
 	if p.Enabled != nil {
 		n.Enabled = *p.Enabled
 	}
@@ -738,6 +761,10 @@ func snapshotNetworks(m map[int64]*adminapi.NetworkStatus) []adminapi.NetworkSta
 	for _, ns := range m {
 		cp := *ns
 		cp.ConnectCommandsRedacted = slices.Clone(ns.ConnectCommandsRedacted)
+		if ns.Buffextras != nil {
+			v := *ns.Buffextras
+			cp.Buffextras = &v
+		}
 		out = append(out, cp)
 	}
 	slices.SortFunc(out, func(a, b adminapi.NetworkStatus) int {

@@ -1369,7 +1369,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if memberships != nil {
 				ch.Members.Del(msg.Prefix.Name)
 				ch.Members.Set(newNick, memberships)
-				uc.appendLog(ctx, ch.Name, msg)
+				if msgID := uc.appendLog(ctx, ch.Name, msg); msgID != "" {
+					uc.advanceDownstreamsLogID(ctx, msg, msgID)
+				}
 			}
 		})
 
@@ -1557,7 +1559,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		uc.channels.ForEach(func(_ string, ch *upstreamChannel) {
 			if ch.Members.Has(msg.Prefix.Name) {
 				ch.Members.Del(msg.Prefix.Name)
-				uc.appendLog(ctx, ch.Name, msg)
+				if msgID := uc.appendLog(ctx, ch.Name, msg); msgID != "" {
+					uc.advanceDownstreamsLogID(ctx, msg, msgID)
+				}
 			}
 		})
 
@@ -1625,7 +1629,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				return err
 			}
 
-			uc.appendLog(ctx, ch.Name, msg)
+			if msgID := uc.appendLog(ctx, ch.Name, msg); msgID != "" {
+				uc.advanceDownstreamsLogID(ctx, msg, msgID)
+			}
 
 			c := uc.network.channels.Get(name)
 			if c == nil || !c.Detached {
@@ -2478,6 +2484,12 @@ func (uc *upstreamConn) appendLog(ctx context.Context, entity string, msg *irc.M
 	}
 
 	return msgID
+}
+
+func (uc *upstreamConn) advanceDownstreamsLogID(ctx context.Context, msg *irc.Message, msgID string) {
+	uc.forEachDownstream(func(dc *downstreamConn) {
+		dc.advanceMessageWithID(ctx, msg, msgID)
+	})
 }
 
 // produce appends a message to the logs and forwards it to connected downstream

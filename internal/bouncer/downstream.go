@@ -1886,6 +1886,18 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	return nil
 }
 
+// buffextrasEnabled reports whether channel lifecycle events should be
+// rendered as *buffextras NOTICEs during backlog/history replay for this client.
+func (dc *downstreamConn) buffextrasEnabled() bool {
+	if dc.user == nil || dc.network == nil {
+		return false
+	}
+	if dc.caps.IsEnabled("draft/event-playback") {
+		return false
+	}
+	return database.GetBuffextras(&dc.user.User, &dc.network.Network)
+}
+
 // messageSupportsBacklog checks whether the provided message can be sent as
 // part of an history batch.
 func (dc *downstreamConn) messageSupportsBacklog(msg *irc.Message) bool {
@@ -1896,7 +1908,7 @@ func (dc *downstreamConn) messageSupportsBacklog(msg *irc.Message) bool {
 	case "PRIVMSG", "NOTICE":
 		return true
 	}
-	return false
+	return dc.buffextrasEnabled() && isBuffextrasEvent(msg.Command)
 }
 
 func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, target, msgID string) {
@@ -1905,6 +1917,7 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 	}
 
 	ch := net.channels.Get(target)
+	buffextras := dc.buffextrasEnabled()
 
 	ctx, cancel := context.WithTimeout(ctx, backlogTimeout)
 	defer cancel()
@@ -1914,6 +1927,7 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 		Network: &net.Network,
 		Entity:  targetCM,
 		Limit:   backlogLimit,
+		Events:  buffextras,
 	}
 	history, err := dc.user.msgStore.LoadLatestID(ctx, msgID, &loadOptions)
 	if err != nil {
@@ -1927,9 +1941,23 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 				if net.detachedMessageNeedsRelay(ch, msg) {
 					dc.relayDetachedMessage(ctx, net, msg)
 				}
+			} else if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
+				if !buffextras {
+					continue
+				}
+				notice := formatBuffextrasMessage(target, msg)
+				if notice == nil {
+					continue
+				}
+				notice.Tags["batch"] = batchRef
+				dc.SendMessage(ctx, notice)
 			} else {
-				msg.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, msg)
+				out := msg.Copy()
+				if out.Tags == nil {
+					out.Tags = irc.Tags{}
+				}
+				out.Tags["batch"] = batchRef
+				dc.SendMessage(ctx, out)
 			}
 		}
 	})
@@ -3202,12 +3230,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		eventPlayback := dc.caps.IsEnabled("draft/event-playback")
+		buffextras := !eventPlayback && dc.buffextrasEnabled()
 
 		options := msgstore.LoadMessageOptions{
 			Network: &network.Network,
 			Entity:  target,
 			Limit:   limit,
-			Events:  eventPlayback,
+			Events:  eventPlayback || buffextras,
 		}
 
 		var history []*irc.Message
@@ -3287,8 +3316,21 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		dc.SendBatch(ctx, "chathistory", []string{target}, nil, func(batchRef string) {
 			for _, msg := range history {
-				msg.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, msg)
+				if buffextras && msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
+					notice := formatBuffextrasMessage(target, msg)
+					if notice == nil {
+						continue
+					}
+					notice.Tags["batch"] = batchRef
+					dc.SendMessage(ctx, notice)
+					continue
+				}
+				out := msg.Copy()
+				if out.Tags == nil {
+					out.Tags = irc.Tags{}
+				}
+				out.Tags["batch"] = batchRef
+				dc.SendMessage(ctx, out)
 			}
 		})
 	case "READ", "MARKREAD":

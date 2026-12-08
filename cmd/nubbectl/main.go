@@ -26,13 +26,13 @@ API subcommands:
   api status
   api users
   api user show <name>
-  api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]
-  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]
+  api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
+  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user delete <name>
   api networks <user>
   api network show <user> <id>
-  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-enabled]
-  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-enabled]
+  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
+  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
   api network delete <user> <id>
   api network reconnect <user> <id>
   api network perform list|add|remove|move|clear <user> <id> ...

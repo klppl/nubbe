@@ -230,6 +230,7 @@ type userFormData struct {
 	AwayMessage       string
 	AwayDelay         string
 	AwayNick          string
+	Buffextras        bool
 	Admin             bool
 	Enabled           bool
 	MaxNetworks       string
@@ -260,6 +261,7 @@ func (s *server) handleUserCreatePost(w http.ResponseWriter, r *http.Request) {
 	awayMessage := strings.TrimSpace(r.PostForm.Get("away_message"))
 	awayDelayRaw := strings.TrimSpace(r.PostForm.Get("away_delay"))
 	awayNick := strings.TrimSpace(r.PostForm.Get("away_nick"))
+	buffextras := r.PostForm.Get("buffextras") == "on"
 	isAdmin := r.PostForm.Get("admin") == "on"
 	isEnabled := r.PostForm.Get("enabled") == "on"
 	maxNetRaw := strings.TrimSpace(r.PostForm.Get("max_networks"))
@@ -274,6 +276,7 @@ func (s *server) handleUserCreatePost(w http.ResponseWriter, r *http.Request) {
 		AwayMessage:       awayMessage,
 		AwayDelay:         awayDelayRaw,
 		AwayNick:          awayNick,
+		Buffextras:        buffextras,
 		Admin:             isAdmin,
 		Enabled:           isEnabled,
 		MaxNetworks:       maxNetRaw,
@@ -311,6 +314,7 @@ func (s *server) handleUserCreatePost(w http.ResponseWriter, r *http.Request) {
 		AwayMessage: &awayMessage,
 		AwayDelay:   &awayDelay,
 		AwayNick:    &awayNick,
+		Buffextras:  &buffextras,
 	}
 	if _, err := s.svc.CreateUser(r.Context(), username, params); err != nil {
 		if errors.Is(err, adminapi.ErrInvalid) {
@@ -353,6 +357,7 @@ func (s *server) handleUserEditGet(w http.ResponseWriter, r *http.Request) {
 		AwayMessage:       us.AwayMessage,
 		AwayDelay:         strconv.Itoa(us.AwayDelay),
 		AwayNick:          us.AwayNick,
+		Buffextras:        us.Buffextras,
 		Admin:             us.Admin,
 		Enabled:           us.Enabled,
 		MaxNetworks:       strconv.Itoa(us.MaxNetworks),
@@ -379,6 +384,7 @@ func (s *server) handleUserEditPost(w http.ResponseWriter, r *http.Request) {
 	awayMessage := strings.TrimSpace(r.PostForm.Get("away_message"))
 	awayDelayRaw := strings.TrimSpace(r.PostForm.Get("away_delay"))
 	awayNick := strings.TrimSpace(r.PostForm.Get("away_nick"))
+	buffextras := r.PostForm.Get("buffextras") == "on"
 
 	nav := "users"
 	if !ac.user.Admin {
@@ -394,11 +400,15 @@ func (s *server) handleUserEditPost(w http.ResponseWriter, r *http.Request) {
 		AwayMessage:       awayMessage,
 		AwayDelay:         awayDelayRaw,
 		AwayNick:          awayNick,
+		Buffextras:        buffextras,
 	}
 
 	params := adminapi.UserParams{
 		Nick:     &nick,
 		Realname: &realname,
+	}
+	if _, ok := r.PostForm["buffextras_present"]; ok || buffextras {
+		params.Buffextras = &buffextras
 	}
 	if _, ok := r.PostForm["away_message"]; ok {
 		params.AwayMessage = &awayMessage
@@ -528,6 +538,7 @@ type networkFormData struct {
 	AwayMessage             string
 	AwayDelay               string
 	AwayNick                string
+	Buffextras              string // "", "true", "false"
 	Enabled                 bool
 	ShowAdvanced            bool
 
@@ -537,6 +548,7 @@ type networkFormData struct {
 	DefaultAwayMessage string
 	DefaultAwayDelay   int
 	DefaultAwayNick    string
+	DefaultBuffextras  bool
 	PlainNote          string
 }
 
@@ -556,6 +568,7 @@ func (s *server) fillNetworkFormHints(r *http.Request, d *networkFormData) {
 		}
 		d.DefaultAwayDelay = u.AwayDelay
 		d.DefaultAwayNick = u.AwayNick
+		d.DefaultBuffextras = u.Buffextras
 	}
 	info, err := s.svc.ServerInfo(r.Context())
 	if err != nil {
@@ -590,6 +603,7 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		AwayMessage:           strings.TrimSpace(f.Get("away_message")),
 		AwayDelay:             strings.TrimSpace(f.Get("away_delay")),
 		AwayNick:              strings.TrimSpace(f.Get("away_nick")),
+		Buffextras:            strings.TrimSpace(f.Get("buffextras")),
 		Enabled:               f.Get("enabled") == "on",
 	}
 	if d.Conn != connPlain && d.Conn != connUnix {
@@ -597,7 +611,8 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 	}
 	rawCommands := f.Get("connect_commands")
 	d.ShowAdvanced = rawCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify ||
-		d.AwayMessage != "" || d.AwayNick != "" || (d.AwayDelay != "" && d.AwayDelay != "-1")
+		d.AwayMessage != "" || d.AwayNick != "" || (d.AwayDelay != "" && d.AwayDelay != "-1") ||
+		d.Buffextras != ""
 
 	// A preset fills in whatever the user left empty, so the form also
 	// works without JavaScript.
@@ -649,6 +664,20 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 			delay = v
 		}
 		params.AwayDelay = &delay
+	}
+	if _, ok := f["buffextras"]; ok {
+		switch d.Buffextras {
+		case "", "inherit":
+			params.ClearBuffextras = true
+		case "true":
+			t := true
+			params.Buffextras = &t
+		case "false":
+			fl := false
+			params.Buffextras = &fl
+		default:
+			return d, adminapi.NetworkParams{}, errors.New("Invalid buffextras value.")
+		}
 	}
 	if f.Get("clear_connect_commands") == "on" {
 		params.ConnectCommands = new([]string)
@@ -786,11 +815,12 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		AwayMessage:             ns.AwayMessage,
 		AwayDelay:               strconv.Itoa(ns.AwayDelay),
 		AwayNick:                ns.AwayNick,
+		Buffextras:              formatTriStateBool(ns.Buffextras),
 		Enabled:                 ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
 	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify ||
-		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0
+		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0 || ns.Buffextras != nil
 	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusOK, "network_form", d)
 }

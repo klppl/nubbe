@@ -52,6 +52,13 @@
 			<div class="help">Optional nick while away (supports <code>%nick%</code>, e.g. <code>%nick%_away</code>). Restored when a client reconnects.</div>
 		</div>
 
+		<div class="checkbox-row">
+			<input type="hidden" name="buffextras_present" value="1">
+			<input id="buffextras" name="buffextras" type="checkbox"{{if .Buffextras}} checked{{end}}>
+			<label for="buffextras">Replay channel events (<code>*buffextras</code>) for clients without <code>draft/event-playback</code></label>
+		</div>
+		<div class="help">Renders joins, parts, quits, kicks, topics, modes and nick changes that occurred while detached as <code>NOTICE</code> lines from <code>*buffextras</code>.</div>
+
 		<div class="form-group">
 			<label for="password">{{if .IsNew}}Password{{else}}New password{{end}}</label>
 			<input id="password" name="password" type="password" autocomplete="new-password"{{if .IsNew}} required{{end}}>

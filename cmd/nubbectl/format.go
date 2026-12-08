@@ -107,6 +107,9 @@ func formatUserShow(w io.Writer, format string, st *adminapi.UserStatus) error {
 	if st.AwayNick != "" {
 		fmt.Fprintf(tw, "AwayNick:\t%s\n", st.AwayNick)
 	}
+	if st.Buffextras {
+		fmt.Fprintf(tw, "Buffextras:\ttrue\n")
+	}
 	if !st.CreatedAt.IsZero() {
 		fmt.Fprintf(tw, "Created:\t%s\n", st.CreatedAt.UTC().Format(time.RFC3339))
 	}
@@ -171,6 +174,9 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	}
 	if n.AwayNick != "" {
 		fmt.Fprintf(tw, "AwayNick:\t%s\n", n.AwayNick)
+	}
+	if n.Buffextras != nil {
+		fmt.Fprintf(tw, "Buffextras:\t%t\n", *n.Buffextras)
 	}
 	if n.Nick != "" {
 		fmt.Fprintf(tw, "Nick:\t%s\n", n.Nick)
