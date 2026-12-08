@@ -180,7 +180,9 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   `Host.Networks(user)` and `Host.Users()` enumerate users and networks.
 - **Auth hooks.** `AuthHook` observes client connections
   (`OnConnectionAttempt`, return `Drop` to refuse by IP) and login results
-  (`OnAuthResult`). They run on connection goroutines and are server-wide.
+  (`OnAuthResult`). Nubbe calls `OnConnectionAttempt` on accept, before
+  checking SASL credentials, and after a failed SASL login. Both hooks run
+  on connection goroutines and apply server-wide.
 - **Background work.** Implement `Initializer` to get your `Host` and a context
   cancelled on shutdown, unload or reconfiguration, e.g. to run a delivery worker. `Describer` provides a
   one-line description for the UI.

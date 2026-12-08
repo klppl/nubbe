@@ -199,7 +199,7 @@ func remoteIPString(addr net.Addr) string {
 	return addr.String()
 }
 
-// dispatchConnectionAttempt runs AuthHook plugins for a new client
+// dispatchConnectionAttempt runs AuthHook plugins for an unregistered client
 // connection. It returns false if the connection must be closed.
 func (s *Server) dispatchConnectionAttempt(ctx context.Context, addr net.Addr) bool {
 	if s.pluginManager() == nil {

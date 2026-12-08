@@ -23,7 +23,7 @@ plugin fail2ban {
 failed logins that triggers a ban (default 5, range 1–1024). `window` sets the
 sliding interval for counting failures (default 15 minutes). Repeat `allow`
 to exempt individual addresses or CIDRs. Loopback is always exempt. A
-successful login clears the address's state.
+successful login clears recent failures while preserving active bans.
 
 Administrators can use `fail2ban list` in BouncerServ to see active bans and
 their expiration times, or `fail2ban unban <ip>` to clear a ban and its count.
@@ -43,7 +43,7 @@ exposes:
 - **Unban IP** action: clear login failures and any active ban for an IP.
 
 The plugin uses the remote IP reported by the IRC listener. If multiple clients
-share a source IP, they share the failure count and ban. Bans apply to new IRC
-connections. State expires in memory and is cleared on restart. At the
-4,096-address tracking limit, Nubbe keeps existing entries and resumes tracking
-new sources as space becomes available.
+share a source IPv4 address or IPv6 /64, they share the failure count and ban.
+Nubbe checks bans at connection time and during pre-registration SASL. State
+expires in memory and is cleared on restart. At the 4,096-entry limit, new
+sources replace the oldest non-banned entries.
