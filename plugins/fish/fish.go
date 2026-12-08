@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/klppl/nubbe/plugin"
@@ -19,6 +20,14 @@ type fish struct {
 	mu        sync.RWMutex
 	host      plugin.Host
 	exchanges chan exchange
+
+	rateMu            sync.Mutex
+	userRates         map[string][]time.Time
+	peerRates         map[peerRateKey][]time.Time
+	incomingUserLimit int
+	incomingPeerLimit int
+	incomingWindow    time.Duration
+	nowFn             func() time.Time
 }
 
 var (
@@ -33,8 +42,18 @@ var (
 	_ plugin.ActionProvider      = (*fish)(nil)
 )
 
-func New() plugin.Plugin { return &fish{exchanges: make(chan exchange, 64)} }
-func init()              { plugin.Register(New) }
+func New() plugin.Plugin {
+	return &fish{
+		exchanges:         make(chan exchange, 64),
+		userRates:         make(map[string][]time.Time),
+		peerRates:         make(map[peerRateKey][]time.Time),
+		incomingUserLimit: defaultIncomingUserLimit,
+		incomingPeerLimit: defaultIncomingPeerLimit,
+		incomingWindow:    defaultIncomingWindow,
+		nowFn:             time.Now,
+	}
+}
+func init() { plugin.Register(New) }
 
 func (*fish) Name() string        { return "fish" }
 func (*fish) Description() string { return "FiSH Blowfish encryption for IRC messages and topics." }
@@ -43,6 +62,15 @@ func (*fish) Settings() []plugin.Setting {
 	return []plugin.Setting{
 		{Key: "mark", Label: "Decrypted text prefix", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
 		{Key: "encrypt-outgoing", Label: "Encrypt outgoing messages", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
+		{
+			Key:     "accept-keyx",
+			Label:   "Accept incoming key exchange",
+			Help:    "Policy for unsolicited DH1080_INIT: new-cbc (new peers, CBC only), replace-cbc (allow re-keying, CBC only), any (allow replace and ECB), or off.",
+			Type:    plugin.SettingSelect,
+			Scope:   plugin.ScopeNetwork,
+			Options: []string{"new-cbc", "replace-cbc", "any", "off"},
+			Default: "new-cbc",
+		},
 	}
 }
 

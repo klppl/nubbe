@@ -70,6 +70,17 @@ func dhKey(secret, peer *big.Int) string {
 	return dhEncode(hash[:])
 }
 
+const (
+	defaultIncomingUserLimit = 8
+	defaultIncomingPeerLimit = 3
+	defaultIncomingWindow    = time.Minute
+	maxRateBuckets           = 1024
+)
+
+type peerRateKey struct {
+	user, network, target string
+}
+
 type exchange struct {
 	user, network, peer   string
 	command, public, mode string
@@ -108,12 +119,107 @@ func (f *fish) onExchange(ev *plugin.MessageEvent, target string, channel bool, 
 	if strings.HasSuffix(command, "_CBC") || len(args) == 3 {
 		mode = "cbc"
 	}
+	if !f.allowIncoming(ev.User, ev.Network, peer) {
+		if ev.Host != nil && ev.Host.Logger() != nil {
+			ev.Host.Logger().Debug("fish: rate-limited incoming key exchange",
+				"user", ev.User, "network", ev.Network, "peer", peer)
+		}
+		return true
+	}
 	if !f.queue(exchange{
 		user: ev.User, network: ev.Network, peer: peer,
 		command: strings.TrimSuffix(command, "_CBC"), public: args[1], mode: mode,
 	}) {
 		notify(ev.Host, ev.User, ev.Network, "FiSH exchange queue is full.")
 	}
+	return true
+}
+
+func (f *fish) now() time.Time {
+	if f.nowFn != nil {
+		return f.nowFn()
+	}
+	return time.Now()
+}
+
+func pruneTimes(ts []time.Time, cutoff time.Time) []time.Time {
+	i := 0
+	for i < len(ts) && !ts[i].After(cutoff) {
+		i++
+	}
+	if i == 0 {
+		return ts
+	}
+	return append([]time.Time(nil), ts[i:]...)
+}
+
+func (f *fish) allowIncoming(user, network, peer string) bool {
+	userLimit := f.incomingUserLimit
+	if userLimit <= 0 {
+		userLimit = defaultIncomingUserLimit
+	}
+	peerLimit := f.incomingPeerLimit
+	if peerLimit <= 0 {
+		peerLimit = defaultIncomingPeerLimit
+	}
+	window := f.incomingWindow
+	if window <= 0 {
+		window = defaultIncomingWindow
+	}
+
+	now := f.now()
+	cutoff := now.Add(-window)
+	pk := peerRateKey{user: user, network: network, target: targetKey(peer)}
+
+	f.rateMu.Lock()
+	defer f.rateMu.Unlock()
+
+	if f.userRates == nil {
+		f.userRates = make(map[string][]time.Time)
+	}
+	if f.peerRates == nil {
+		f.peerRates = make(map[peerRateKey][]time.Time)
+	}
+
+	uTimes := pruneTimes(f.userRates[user], cutoff)
+	if len(uTimes) >= userLimit {
+		f.userRates[user] = uTimes
+		return false
+	}
+
+	pTimes := pruneTimes(f.peerRates[pk], cutoff)
+	if len(pTimes) >= peerLimit {
+		f.peerRates[pk] = pTimes
+		return false
+	}
+
+	if _, exists := f.userRates[user]; !exists && len(f.userRates) >= maxRateBuckets {
+		for k, ts := range f.userRates {
+			if pruned := pruneTimes(ts, cutoff); len(pruned) == 0 {
+				delete(f.userRates, k)
+			} else {
+				f.userRates[k] = pruned
+			}
+		}
+		if len(f.userRates) >= maxRateBuckets {
+			return false
+		}
+	}
+	if _, exists := f.peerRates[pk]; !exists && len(f.peerRates) >= maxRateBuckets {
+		for k, ts := range f.peerRates {
+			if pruned := pruneTimes(ts, cutoff); len(pruned) == 0 {
+				delete(f.peerRates, k)
+			} else {
+				f.peerRates[k] = pruned
+			}
+		}
+		if len(f.peerRates) >= maxRateBuckets {
+			return false
+		}
+	}
+
+	f.userRates[user] = append(uTimes, now)
+	f.peerRates[pk] = append(pTimes, now)
 	return true
 }
 
@@ -180,16 +286,44 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 		return
 	}
 
+	policy := f.host.Setting(req.user, req.network, "accept-keyx")
+	if policy == "" {
+		policy = "new-cbc"
+	}
+
 	entry, waiting := pending[id]
 	var secret, pub *big.Int
 	if req.command == "DH1080_FINISH" {
 		if !waiting {
 			return
 		}
+		if req.mode != "cbc" && policy != "any" {
+			delete(pending, id)
+			notifyPeer("Rejected FiSH ECB downgrade from " + req.peer + " (CBC required).")
+			return
+		}
 		secret = entry.secret
 	} else {
 		// If both parties initiate, the smaller public key remains the initiator.
 		if waiting && entry.public.Cmp(peer) <= 0 {
+			return
+		}
+		if !waiting {
+			if policy == "off" {
+				notifyPeer("Ignored unsolicited FiSH key exchange from " + req.peer + " (accept-keyx is off).")
+				return
+			}
+			if req.mode != "cbc" && policy != "any" {
+				notifyPeer("Rejected FiSH ECB key exchange from " + req.peer + " (CBC required).")
+				return
+			}
+			if _, existingKey := lookup(f.host, req.user, req.network, req.peer); existingKey != "" && policy == "new-cbc" {
+				notifyPeer("Ignored unsolicited FiSH key exchange from " + req.peer + ": a key already exists.")
+				return
+			}
+		} else if req.mode != "cbc" && policy != "any" {
+			delete(pending, id)
+			notifyPeer("Rejected FiSH ECB downgrade from " + req.peer + " (CBC required).")
 			return
 		}
 		secret, pub = dhPair()

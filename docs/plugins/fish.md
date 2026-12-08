@@ -18,6 +18,7 @@ Admin: `/msg *nubbe server plugin load fish` or *Server → Plugins*. Then it's 
 |---|---|---|---|
 | `mark` | network |  | Prefix for decrypted messages, such as `"[enc] "`. |
 | `encrypt-outgoing` | network | `true` | Encrypt what you send. Off keeps decryption only. |
+| `accept-keyx` | network | `new-cbc` | Unsolicited `DH1080_INIT` policy: `new-cbc` (new peers, CBC only), `replace-cbc` (allow re-keying, CBC only), `any` (allow replace and ECB), or `off`. |
 
 ## Commands
 
