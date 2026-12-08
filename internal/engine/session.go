@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,9 @@ type frame struct {
 	raw    string
 	replay string
 	at     time.Time
+	// msg is raw parsed once by readServer, outside the session lock. It is
+	// nil when raw is not a valid IRC message.
+	msg *irc.Message
 }
 
 func (f frame) wire() string {
@@ -182,18 +187,9 @@ func (s *session) readClient(st *stream, r *bufio.Reader) {
 
 func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 	defer close(st.done)
+	defer s.recoverPanic("writing to nubbed")
 	defer func() {
-		s.mu.Lock()
-		st.stop()
-		var pongs []string
-		if s.attached == st {
-			s.attached = nil
-			if !s.closing && !s.dead {
-				pongs = s.detach(st.queue, st.gapUntilReply)
-			}
-		}
-		s.mu.Unlock()
-		s.sendPongs(pongs)
+		s.sendPongs(s.endStream(st))
 	}()
 
 	st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
@@ -226,14 +222,45 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 		if _, err := io.WriteString(st.conn, f.wire()); err != nil {
 			return
 		}
-		s.mu.Lock()
-		if s.attached == st {
-			s.state.track(rawMessage(f.raw), parseMessage(f.raw))
-			st.bytes -= len(f.wire())
-			st.queue[0] = frame{}
-			st.queue = st.queue[1:]
-		}
-		s.mu.Unlock()
+		s.delivered(st, f)
+	}
+}
+
+// endStream detaches the stream and returns PONGs for PINGs that were queued
+// for it.
+func (s *session) endStream(st *stream) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st.stop()
+	if s.attached != st {
+		return nil
+	}
+	s.attached = nil
+	if s.closing || s.dead {
+		return nil
+	}
+	return s.detach(st.queue, st.gapUntilReply)
+}
+
+// delivered removes a frame written to the stream from its queue.
+func (s *session) delivered(st *stream, f frame) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attached == st {
+		s.state.track(rawMessage(f.raw), f.msg)
+		st.bytes -= len(f.wire())
+		st.queue[0] = frame{}
+		st.queue = st.queue[1:]
+	}
+}
+
+// recoverPanic must be deferred directly. A panic fails only this session:
+// closing the upstream connection makes readServer tear it down. Locked
+// sections release the lock with defer, so the teardown cannot deadlock.
+func (s *session) recoverPanic(where string) {
+	if err := recover(); err != nil {
+		s.engine.options.Logger.Error("panic in engine session", "session", s.id, "where", where, "err", err, "stack", string(debug.Stack()))
+		s.abortUpstream()
 	}
 }
 
@@ -257,7 +284,7 @@ func (s *session) detach(pending []frame, overflow bool) []string {
 }
 
 func (s *session) bufferFrame(f frame) string {
-	msg := parseMessage(f.raw)
+	msg := f.msg
 	if msg != nil && msg.Command == "PING" {
 		pong := irc.Message{Command: "PONG", Params: msg.Params}
 		return pong.String() + "\r\n"
@@ -297,39 +324,57 @@ func withTimeTag(f frame, msg *irc.Message) string {
 
 func (s *session) readServer() {
 	defer close(s.done)
+	err := s.readUpstream()
+	s.abortUpstream()
+	s.mu.Lock()
+	s.dead = true
+	st := s.attached
+	if st != nil {
+		st.ending = true
+		st.signal()
+	}
+	s.mu.Unlock()
+	s.engine.forget(s)
+	s.engine.options.Logger.Info("IRC upstream closed", "session", s.id, "addr", s.addr, "error", err)
+	if st != nil {
+		// Give queued final lines a chance to reach nubbed while
+		// ensuring a stalled stream still gets closed promptly.
+		timer := time.AfterFunc(time.Second, func() { st.conn.Close() })
+		<-st.done
+		timer.Stop()
+	}
+}
+
+// readUpstream reads server lines until an error. A panic ends only this
+// session.
+func (s *session) readUpstream() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.engine.options.Logger.Error("panic in engine session", "session", s.id, "where", "reading from server", "err", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("internal error: %v", r)
+		}
+	}()
 	r := bufio.NewReader(s.upstream)
 	for {
 		line, err := readLine(r)
 		if err != nil {
-			s.abortUpstream()
-			s.mu.Lock()
-			s.dead = true
-			st := s.attached
-			if st != nil {
-				st.ending = true
-				st.signal()
-			}
-			s.mu.Unlock()
-			s.engine.forget(s)
-			s.engine.options.Logger.Info("IRC upstream closed", "session", s.id, "addr", s.addr, "error", err)
-			if st != nil {
-				// Give queued final lines a chance to reach nubbed while
-				// ensuring a stalled stream still gets closed promptly.
-				timer := time.AfterFunc(time.Second, func() { st.conn.Close() })
-				<-st.done
-				timer.Stop()
-			}
-			return
+			return err
 		}
-		s.receive(frame{raw: line, at: s.engine.options.Now()})
+		s.receive(frame{raw: line, at: s.engine.options.Now(), msg: parseMessage(line)})
 	}
 }
 
 func (s *session) receive(f frame) {
+	s.sendPongs(s.queueFrame(f))
+}
+
+// queueFrame queues a server line for the attached stream, or buffers it
+// while detached, and returns PONGs to send for buffered PINGs.
+func (s *session) queueFrame(f frame) []string {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closing {
-		s.mu.Unlock()
-		return
+		return nil
 	}
 	var pongs []string
 	if st := s.attached; st != nil {
@@ -351,8 +396,7 @@ func (s *session) receive(f frame) {
 	} else if pong := s.bufferFrame(f); pong != "" {
 		pongs = append(pongs, pong)
 	}
-	s.mu.Unlock()
-	s.sendPongs(pongs)
+	return pongs
 }
 
 func (s *session) sendPongs(pongs []string) {
@@ -423,7 +467,7 @@ func rawMessage(line string) string {
 }
 
 func parseMessage(line string) *irc.Message {
-	msg, _ := irc.ParseMessage(rawMessage(line))
+	msg, _ := xirc.ParseMessage(rawMessage(line))
 	return msg
 }
 

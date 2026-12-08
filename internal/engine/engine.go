@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -186,6 +187,11 @@ func (e *Engine) allSessions() []*session {
 
 func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	defer func() {
+		if err := recover(); err != nil {
+			e.options.Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
+		}
+	}()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	// A stalled request gets its own deadline, independent of upstream I/O.
 	conn.SetReadDeadline(time.Now().Add(dialTimeout))

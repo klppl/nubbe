@@ -59,3 +59,8 @@ Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
    from the IRC server closes the attached stream (so `nubbed` reconnects
    normally) or drops a detached session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
+6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
+   on the session's reader goroutine, outside the session lock. Locked
+   sections release the lock with `defer`, and the reader, the stream writer
+   and the request handler recover from panics: a panic closes only that
+   session's IRC connection, which tears the session down.
