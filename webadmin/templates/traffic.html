@@ -1,0 +1,42 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>Traffic inspector: {{.TargetUser}}</h1>
+	<div class="actions">
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Networks</a>
+	</div>
+</div>
+
+<div class="card">
+	<form method="get" action="{{url (printf "/users/%s/traffic" (pathEscape .TargetUser))}}">
+		<div class="form-group">
+			<label for="network">Network</label>
+			<select id="network" name="network">
+				<option value="">All networks and bouncer connections</option>
+				{{range .Networks}}
+				<option value="{{.ID}}"{{if eq .ID $.NetworkID}} selected{{end}}>{{if .Name}}{{.Name}}{{else}}#{{.ID}}{{end}}</option>
+				{{end}}
+			</select>
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn">Watch</button>
+		</div>
+	</form>
+	<p class="help">Live IRC lines between Nubbe and the IRC server (<strong>server</strong>) and between Nubbe and your clients (<strong>client</strong>). Passwords, SASL, OPER and services identification are redacted. Nothing shown here is logged or stored. The stream stops after an hour; reload to continue.</p>
+</div>
+
+<div id="traffic" class="card" data-stream="{{.StreamURL}}">
+	<div class="actions">
+		<button type="button" class="btn btn-sm" id="traffic-pause">Pause</button>
+		<button type="button" class="btn btn-sm" id="traffic-clear">Clear</button>
+		<span class="muted" id="traffic-status">Connecting…</span>
+	</div>
+	<noscript><p>The traffic inspector needs JavaScript.</p></noscript>
+	<div class="table-wrap">
+		<table>
+			<thead><tr><th>Time (UTC)</th><th>Where</th><th>Line</th></tr></thead>
+			<tbody id="traffic-lines" class="mono"></tbody>
+		</table>
+	</div>
+</div>
+<script src="{{asset "traffic.js"}}" defer></script>
+{{end}}

@@ -168,6 +168,7 @@ type Server struct {
 	deletingUsers     map[int64]struct{}
 	sessionGeneration uint64
 	browserSessions   adminapi.BrowserSessionRegistry
+	inspector         trafficInspector
 	sessionAccounts   map[int64]uint64
 
 	metrics struct {

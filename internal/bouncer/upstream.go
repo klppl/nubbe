@@ -434,6 +434,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		monitored:             xirc.NewCaseMappingMap[bool](cm),
 		hasDesiredNick:        true,
 	}
+	uc.conn.inspectSource.Store(&inspectSource{username: network.user.Username, networkID: network.ID, side: "upstream"})
 	if engineReply != nil {
 		uc.engineSession = engineproto.SessionID(network.user.ID, network.ID)
 		uc.engineLocalAddr = engineReply.LocalAddr

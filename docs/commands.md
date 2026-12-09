@@ -139,7 +139,7 @@ can also list and delete uploads for a specified account.
 | `server notice <text>` | Message every connected user |
 | `user create -username <u> -password <p>` | Create a user |
 | `user run <user> <command>` | Run a command as another user |
-| `server debug on [user [network]]` | Debug logging (logs sensitive data). Deleting a network clears its network-specific debug target. |
+| `server debug on [user [network]]` | Debug logging (logs sensitive data). Deleting a network clears its network-specific debug target. To watch traffic without logging it, use the web admin [traffic inspector](web-admin#traffic-inspector). |
 
 The full list with every flag is in the
 [nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd).

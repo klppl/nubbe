@@ -89,6 +89,16 @@ A password update through the API disconnects existing IRC and browser
 sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
 `revoke_all_sessions` explicitly request this when changing the password.
 
+## Traffic inspector
+
+`nubbectl api traffic <user> [-network ID]` prints a user's live IRC traffic,
+redacted like the [web admin inspector](web-admin#traffic-inspector), until
+you press Ctrl-C. `-o json` prints one JSON object per line. The endpoint is
+`GET /v1/users/{username}/traffic[?network=ID]`, which streams
+newline-delimited JSON with the fields `time`, `network_id`, `side`
+(`upstream` or `downstream`), `conn`, `dir` (`in` or `out`), `line` and
+`dropped`.
+
 ## History
 
 Read an account's stored history from the operator socket:

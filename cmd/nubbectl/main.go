@@ -57,6 +57,7 @@ API subcommands:
   api history show <user> <network-id> <target> [-before RFC3339] [-limit N]
   api history search <user> <network-id> [-in target] [-from nick] [-limit N] <text...>
   api history export <user> <network-id> <target> [-format text|json] [-limit N]
+  api traffic <user> [-network ID]
   api plugin list <user> [-network ID]
   api plugin enable|disable|inherit <user> <plugin> [-network ID]
   api plugin set <user> <plugin> [key=value...] [-stdin KEY] [-network ID]

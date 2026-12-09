@@ -276,6 +276,8 @@ func runAPI(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPIChannel(ctx, opts, rest[1:])
 	case "history":
 		return runAPIHistory(ctx, opts, rest[1:])
+	case "traffic":
+		return runAPITraffic(ctx, opts, rest[1:])
 	case "plugin":
 		return runAPIPlugin(ctx, opts, rest[1:])
 	case "logs":

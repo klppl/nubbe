@@ -123,6 +123,11 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user revoke-session* <name> <session-id|all>
 	Revoke one session or all sessions for the account and report the count.
 
+*api traffic* <user> [-network ID]
+	Stream the user's live IRC traffic, upstream and client connections, with
+	credentials redacted, until interrupted. With *-o json*, print one JSON
+	object per line. Nothing is logged.
+
 *api history targets* <user> <network-id>
 	List the channels and nicks with stored history, newest first.
 

@@ -311,6 +311,8 @@ type conn struct {
 	// advertises soju.im/SAFERATE, and read by the writer goroutine.
 	rateLimit atomic.Bool
 	traffic   *trafficCounters
+	// inspectSource is set once the owner is known, see inspector.go.
+	inspectSource atomic.Pointer[inspectSource]
 }
 
 func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
@@ -351,6 +353,7 @@ func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
 			if c.traffic != nil {
 				c.traffic.messagesOut.Add(1)
 			}
+			c.inspect("out", msg)
 			return true
 		}
 		// wait waits for the rate limiter, writing priority messages
@@ -450,6 +453,7 @@ func (c *conn) ReadMessage() (*irc.Message, error) {
 	if c.logger.Enabled(context.Background(), slog.LevelDebug) {
 		c.logger.Debug("irc traffic", "dir", "in", "line", redactIRCLine(msg))
 	}
+	c.inspect("in", msg)
 	return msg, nil
 }
 

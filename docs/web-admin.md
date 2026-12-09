@@ -35,6 +35,7 @@ accepts usernames of up to 256 bytes.
 | **Dashboard** | Version, uptime and live connection state of every network |
 | **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
+| **Traffic** | Live IRC lines of an account, one network or all, with credentials redacted |
 | **History** | Per network: browse a channel or nick page by page, search all stored messages, export as text or JSON |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
 | **Account** | Nick, real name, auto-away message/delay/nick, `*buffextras` event replay, password and login certificates |
@@ -94,6 +95,21 @@ It needs the `db` or `fs` [message store](configuration).
 History is private: only the account's own user can open it. Administrators
 don't get a **History** button for other accounts, and the pages answer 403.
 Only messages (`PRIVMSG`, `NOTICE`) are shown, not joins or parts. Times are UTC.
+
+## Traffic inspector
+
+Open **Traffic** from the user edit page, or from a network's edit page to
+watch just that network. It shows the IRC lines between Nubbe and the IRC
+server and between Nubbe and each client, live, newest at the bottom.
+
+- Passwords (`PASS`, `OPER`, SASL `AUTHENTICATE`), `/msg *nubbe` commands and
+  services identification (`NickServ IDENTIFY …`) are shown as `<redacted>`.
+- Nothing is logged or stored, unlike `server debug`; closing the page stops it.
+- Lines from before the page opened aren't shown, and neither is a client's
+  login (`PASS`, `NICK`, `USER`) before Nubbe accepts it.
+- Users can watch their own account; administrators can watch any account.
+- At most 4 inspectors per account; each stops after an hour. A slow browser
+  skips lines and shows how many it missed.
 
 ## Uploads
 

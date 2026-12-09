@@ -1214,6 +1214,9 @@ character.
 	database and restored on restart; they are removed when the user is
 	deleted. A network target follows the network when it is renamed.
 
+	To watch traffic without logging it, use the web admin traffic inspector
+	or *nubbectl api traffic*, which redact credentials.
+
 	Only admins can use this command.
 
 *server debug status*

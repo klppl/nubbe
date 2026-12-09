@@ -1761,6 +1761,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	}
 
 	dc.registration = nil
+	dc.conn.inspectSource.Store(dc.inspectSource())
 
 	dc.updateSupportedCaps(ctx)
 

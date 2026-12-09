@@ -81,6 +81,8 @@ type Service struct {
 
 	// Stored history, see history.go.
 	history map[historyKey][]adminapi.HistoryMessage
+	// Traffic inspectors, see inspector.go.
+	inspectors []*memoryInspector
 }
 
 // New creates a new in-memory adminapi.Service.

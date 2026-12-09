@@ -4,6 +4,7 @@
 	<div class="actions">
 		{{if not .IsNew}}<a class="btn" href="{{url (printf "/users/%s/networks/%d/channels" (pathEscape .TargetUser) .NetworkID)}}">Channels</a>
 		{{if eq .CurrentUser.Username .TargetUser}}<a class="btn" href="{{url (printf "/users/%s/networks/%d/history" (pathEscape .TargetUser) .NetworkID)}}">History</a>{{end}}
+		<a class="btn" href="{{url (printf "/users/%s/traffic?network=%d" (pathEscape .TargetUser) .NetworkID)}}">Traffic</a>
 		<a class="btn" href="{{url (printf "/users/%s/networks/%d/auth" (pathEscape .TargetUser) .NetworkID)}}">Authentication</a>
 		<a class="btn" href="{{url (printf "/users/%s/networks/%d/plugins" (pathEscape .TargetUser) .NetworkID)}}">Plugins</a>{{end}}
 		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>

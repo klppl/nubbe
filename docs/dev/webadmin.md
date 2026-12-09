@@ -328,6 +328,24 @@ go run ./webadmin/cmd/webadmin-preview -password <admin-password>
 By default it listens on `127.0.0.1:8099` with an `admin` account and sample
 users, networks, and log entries.
 
+## Traffic inspector
+
+`adminapi.InspectorService.InspectTraffic` returns a channel of
+`adminapi.TrafficLine`. In the core (`internal/bouncer/inspector.go`) every
+`conn` has an `inspectSource` (user, network, side, downstream ID), set when
+an upstream connection is created and when a downstream is welcomed. The
+reader and writer call `conn.inspect`, which returns after one atomic load
+when no inspector is open. Otherwise the line is redacted once with
+`xirc.RedactMessage` and offered to each matching watcher without blocking;
+a full buffer (512 lines) counts drops, reported in the next line's
+`dropped`.
+
+The web page (`webadmin/inspector.go`, `static/traffic.js`) uses
+server-sent events and inserts lines with `textContent`. Streaming handlers
+clear the listener's write deadline with `http.ResponseController`. The JSON
+API streams NDJSON; `httpapi.Client.InspectTraffic` reads it without the
+client's 30-second timeout.
+
 ## History
 
 `adminapi.HistoryService` (`adminapi/history.go`) has two calls:
