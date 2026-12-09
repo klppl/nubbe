@@ -3,6 +3,7 @@ package fail2ban
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -14,7 +15,15 @@ import (
 	"github.com/klppl/nubbe/plugin"
 )
 
-const maxTracked = 4096
+const (
+	maxTracked     = 4096
+	banStorePrefix = "ban:"
+)
+
+type persistedBan struct {
+	Until    time.Time `json:"until"`
+	Failures int       `json:"failures"`
+}
 
 type attempt struct {
 	failures    []time.Time
@@ -28,26 +37,150 @@ type guard struct {
 	allow           []netip.Prefix
 	now             func() time.Time
 
-	mu        sync.Mutex
-	tracked   map[netip.Addr]attempt
-	nextPrune time.Time
+	storeMu sync.Mutex // serializes Store writes outside mu
+
+	mu              sync.Mutex
+	ctx             context.Context
+	host            plugin.Host
+	tracked         map[netip.Addr]attempt
+	nextPrune       time.Time
+	bansCounter     plugin.Counter
+	blocksCounter   plugin.Counter
+	failuresCounter plugin.Counter
 }
 
 var (
-	_ plugin.Plugin          = (*guard)(nil)
-	_ plugin.Describer       = (*guard)(nil)
-	_ plugin.Configurable    = (*guard)(nil)
-	_ plugin.AuthHook        = (*guard)(nil)
-	_ plugin.CommandProvider = (*guard)(nil)
-	_ plugin.PanelProvider   = (*guard)(nil)
-	_ plugin.ActionProvider  = (*guard)(nil)
+	_ plugin.Plugin                 = (*guard)(nil)
+	_ plugin.Describer              = (*guard)(nil)
+	_ plugin.Configurable           = (*guard)(nil)
+	_ plugin.ServerSettingsProvider = (*guard)(nil)
+	_ plugin.Initializer            = (*guard)(nil)
+	_ plugin.AuthHook               = (*guard)(nil)
+	_ plugin.CommandProvider        = (*guard)(nil)
+	_ plugin.PanelProvider          = (*guard)(nil)
+	_ plugin.ActionProvider         = (*guard)(nil)
 )
 
 func New() plugin.Plugin {
 	return &guard{
 		timeout: 15 * time.Minute, window: 15 * time.Minute, count: 5,
 		now: time.Now, tracked: make(map[netip.Addr]attempt),
+		bansCounter:     plugin.NoopCounter(),
+		blocksCounter:   plugin.NoopCounter(),
+		failuresCounter: plugin.NoopCounter(),
 	}
+}
+
+func (g *guard) Init(ctx context.Context, host plugin.Host) error {
+	g.mu.Lock()
+	g.ctx = ctx
+	g.host = host
+	if host != nil {
+		g.bansCounter = host.Counter("bans_total", "Total number of IP bans created by fail2ban.")
+		g.blocksCounter = host.Counter("blocks_total", "Total number of connection attempts blocked by fail2ban.")
+		g.failuresCounter = host.Counter("failures_total", "Total number of failed authentication attempts recorded by fail2ban.")
+	}
+	g.mu.Unlock()
+
+	if host == nil {
+		return nil
+	}
+	g.loadPersistedBans(ctx, host)
+	return nil
+}
+
+func (g *guard) loadPersistedBans(ctx context.Context, host plugin.Host) {
+	entries := host.Store().List("", "", banStorePrefix)
+	if len(entries) == 0 {
+		return
+	}
+	now := g.now()
+	var staleKeys []string
+
+	g.mu.Lock()
+	for k, raw := range entries {
+		rawIP := strings.TrimPrefix(k, banStorePrefix)
+		ip := g.trackedIP(rawIP)
+		if !ip.IsValid() {
+			staleKeys = append(staleKeys, k)
+			continue
+		}
+		var rec persistedBan
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil || !now.Before(rec.Until) {
+			staleKeys = append(staleKeys, k)
+			continue
+		}
+		if g.makeRoom(ip, now) {
+			g.tracked[ip] = attempt{bannedUntil: rec.Until, banFailures: rec.Failures}
+		}
+	}
+	g.mu.Unlock()
+
+	for _, k := range staleKeys {
+		_ = host.Store().Delete(ctx, "", "", k)
+	}
+}
+
+func (g *guard) getHostAndCtx() (plugin.Host, context.Context) {
+	g.mu.Lock()
+	h, ctx := g.host, g.ctx
+	g.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return h, ctx
+}
+
+func (g *guard) persistBanState(ctx context.Context, ip netip.Addr) {
+	h, bgCtx := g.getHostAndCtx()
+	if h == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = bgCtx
+	}
+	g.storeMu.Lock()
+	defer g.storeMu.Unlock()
+
+	now := g.now()
+	g.mu.Lock()
+	a, exists := g.tracked[ip]
+	active := exists && now.Before(a.bannedUntil)
+	rec := persistedBan{Until: a.bannedUntil.UTC(), Failures: a.banFailures}
+	g.mu.Unlock()
+
+	key := banStorePrefix + ip.String()
+	if !active {
+		if err := h.Store().Delete(ctx, "", "", key); err != nil && h.Logger() != nil {
+			h.Logger().Warn("fail2ban: failed to delete persisted ban", "ip", ip.String(), "err", err)
+		}
+		return
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	if err := h.Store().Set(ctx, "", "", key, string(raw)); err != nil && h.Logger() != nil {
+		h.Logger().Warn("fail2ban: failed to persist ban", "ip", ip.String(), "err", err)
+	}
+}
+
+func (g *guard) deleteExpiredBansAsync(ips []netip.Addr) {
+	if len(ips) == 0 {
+		return
+	}
+	h, ctx := g.getHostAndCtx()
+	if h == nil {
+		return
+	}
+	go func() {
+		for _, ip := range ips {
+			if ctx.Err() != nil {
+				return
+			}
+			g.persistBanState(ctx, ip)
+		}
+	}()
 }
 
 func init() { plugin.Register(New) }
@@ -159,17 +292,22 @@ func (g *guard) makeRoom(ip netip.Addr, now time.Time) bool {
 	return true
 }
 
-func (g *guard) prune(now time.Time) {
+func (g *guard) prune(now time.Time) []netip.Addr {
 	if now.Before(g.nextPrune) {
-		return
+		return nil
 	}
 	g.nextPrune = now.Add(time.Second)
 	cutoff := now.Add(-g.window)
+	var expiredBans []netip.Addr
 	for ip, a := range g.tracked {
 		if !now.Before(a.bannedUntil) && (len(a.failures) == 0 || !a.failures[len(a.failures)-1].After(cutoff)) {
+			if !a.bannedUntil.IsZero() {
+				expiredBans = append(expiredBans, ip)
+			}
 			delete(g.tracked, ip)
 		}
 	}
+	return expiredBans
 }
 
 func (g *guard) OnConnectionAttempt(_ context.Context, ev *plugin.AuthEvent) plugin.Verdict {
@@ -178,33 +316,46 @@ func (g *guard) OnConnectionAttempt(_ context.Context, ev *plugin.AuthEvent) plu
 		return plugin.Continue
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := g.now()
-	g.prune(now)
-	if now.Before(g.tracked[ip].bannedUntil) {
+	expired := g.prune(now)
+	blocked := now.Before(g.tracked[ip].bannedUntil)
+	blocksCounter := g.blocksCounter
+	g.mu.Unlock()
+
+	g.deleteExpiredBansAsync(expired)
+	if blocked {
+		blocksCounter.Inc()
 		return plugin.Drop
 	}
 	return plugin.Continue
 }
 
-func (g *guard) OnAuthResult(_ context.Context, ev *plugin.AuthEvent) {
+func (g *guard) OnAuthResult(ctx context.Context, ev *plugin.AuthEvent) {
 	ip := g.trackedIP(ev.RemoteIP)
 	if !ip.IsValid() {
 		return
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := g.now()
-	g.prune(now)
+	expired := g.prune(now)
 	a := g.tracked[ip]
 	if now.Before(a.bannedUntil) {
+		g.mu.Unlock()
+		g.deleteExpiredBansAsync(expired)
 		return
 	}
 	if ev.Err == nil {
 		delete(g.tracked, ip)
+		g.mu.Unlock()
+		g.deleteExpiredBansAsync(expired)
 		return
 	}
+	failuresCounter := g.failuresCounter
+	bansCounter := g.bansCounter
 	if !g.makeRoom(ip, now) {
+		g.mu.Unlock()
+		failuresCounter.Inc()
+		g.deleteExpiredBansAsync(expired)
 		return
 	}
 	cutoff := now.Add(-g.window)
@@ -212,10 +363,20 @@ func (g *guard) OnAuthResult(_ context.Context, ev *plugin.AuthEvent) {
 		return !t.After(cutoff)
 	})
 	a.failures = append(a.failures, now)
+	bannedNow := false
 	if len(a.failures) >= g.count {
 		a = attempt{bannedUntil: now.Add(g.timeout), banFailures: len(a.failures)}
+		bannedNow = true
 	}
 	g.tracked[ip] = a
+	g.mu.Unlock()
+
+	failuresCounter.Inc()
+	g.deleteExpiredBansAsync(expired)
+	if bannedNow {
+		bansCounter.Inc()
+		g.persistBanState(ctx, ip)
+	}
 }
 
 func (g *guard) Commands() []plugin.Command {
@@ -225,7 +386,7 @@ func (g *guard) Commands() []plugin.Command {
 	}}
 }
 
-func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []string) error {
+func (g *guard) command(ctx context.Context, cmd *plugin.CommandContext, args []string) error {
 	if !cmd.Admin {
 		return fmt.Errorf("you must be an admin to use this command")
 	}
@@ -233,7 +394,7 @@ func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []st
 	case len(args) == 1 && args[0] == "list":
 		now := g.now()
 		g.mu.Lock()
-		g.prune(now)
+		expired := g.prune(now)
 		var entries []string
 		for ip, a := range g.tracked {
 			if now.Before(a.bannedUntil) {
@@ -241,6 +402,7 @@ func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []st
 			}
 		}
 		g.mu.Unlock()
+		g.deleteExpiredBansAsync(expired)
 		slices.Sort(entries)
 		if len(entries) == 0 {
 			cmd.Reply("No active bans.")
@@ -249,7 +411,7 @@ func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []st
 			cmd.Reply(entry)
 		}
 	case len(args) == 2 && args[0] == "unban":
-		msg, err := g.unbanIP(args[1])
+		msg, err := g.unbanIP(ctx, args[1])
 		if err != nil {
 			return err
 		}
@@ -260,7 +422,7 @@ func (g *guard) command(_ context.Context, cmd *plugin.CommandContext, args []st
 	return nil
 }
 
-func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
+func (g *guard) banIP(ctx context.Context, rawIP, rawMinutes string) (string, error) {
 	ip, err := netip.ParseAddr(strings.TrimSpace(rawIP))
 	if err != nil {
 		return "", fmt.Errorf("invalid IP address")
@@ -281,9 +443,10 @@ func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
 	}
 	g.mu.Lock()
 	now := g.now()
-	g.prune(now)
+	expired := g.prune(now)
 	if !g.makeRoom(ip, now) {
 		g.mu.Unlock()
+		g.deleteExpiredBansAsync(expired)
 		return "", fmt.Errorf("ban table is full")
 	}
 	cutoff := now.Add(-g.window)
@@ -299,11 +462,16 @@ func (g *guard) banIP(rawIP, rawMinutes string) (string, error) {
 	}
 	until := now.Add(dur)
 	g.tracked[ip] = attempt{bannedUntil: until, banFailures: activeFailures}
+	bansCounter := g.bansCounter
 	g.mu.Unlock()
+
+	g.deleteExpiredBansAsync(expired)
+	bansCounter.Inc()
+	g.persistBanState(ctx, ip)
 	return fmt.Sprintf("Banned %s until %s", ip.String(), until.UTC().Format(time.RFC3339)), nil
 }
 
-func (g *guard) unbanIP(rawIP string) (string, error) {
+func (g *guard) unbanIP(ctx context.Context, rawIP string) (string, error) {
 	ip, err := netip.ParseAddr(strings.TrimSpace(rawIP))
 	if err != nil {
 		return "", fmt.Errorf("invalid IP address")
@@ -312,6 +480,7 @@ func (g *guard) unbanIP(rawIP string) (string, error) {
 	g.mu.Lock()
 	delete(g.tracked, ip)
 	g.mu.Unlock()
+	g.persistBanState(ctx, ip)
 	return "Cleared login failures and any ban for " + ip.String(), nil
 }
 
@@ -332,7 +501,7 @@ func (g *guard) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel
 
 	g.mu.Lock()
 	now := g.now()
-	g.prune(now)
+	expired := g.prune(now)
 	cutoff := now.Add(-g.window)
 	var bans []banEntry
 	var failures []failEntry
@@ -356,6 +525,7 @@ func (g *guard) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel
 		}
 	}
 	g.mu.Unlock()
+	g.deleteExpiredBansAsync(expired)
 
 	slices.SortFunc(bans, func(a, b banEntry) int { return a.ip.Compare(b.ip) })
 	slices.SortFunc(failures, func(a, b failEntry) int { return a.ip.Compare(b.ip) })
@@ -425,16 +595,16 @@ func (*guard) Actions() []plugin.Action {
 	}
 }
 
-func (g *guard) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+func (g *guard) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
 	switch key {
 	case "ban":
-		msg, err := g.banIP(req.Values["ip"], req.Values["minutes"])
+		msg, err := g.banIP(ctx, req.Values["ip"], req.Values["minutes"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
 	case "unban":
-		msg, err := g.unbanIP(req.Values["ip"])
+		msg, err := g.unbanIP(ctx, req.Values["ip"])
 		if err != nil {
 			return nil, err
 		}

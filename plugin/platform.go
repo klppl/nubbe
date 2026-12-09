@@ -171,4 +171,7 @@ type Backend interface {
 	Networks(user string) []string
 	// Users returns the usernames of all loaded users.
 	Users() []string
+	// PluginCounter returns (or creates once) a Prometheus counter scoped to
+	// the named plugin.
+	PluginCounter(plugin, name, help string) Counter
 }

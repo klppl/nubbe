@@ -97,6 +97,11 @@ type Host interface {
 	Networks(user string) []string
 	// Users returns the usernames of all loaded users.
 	Users() []string
+
+	// Counter returns a Prometheus counter named nubbe_plugin_<plugin>_<name>,
+	// registering it once and reusing it across plugin reloads. Returns a
+	// no-op counter when name is invalid or metrics are unavailable.
+	Counter(name, help string) Counter
 }
 
 // MessageEvent carries an IRC message through a message hook.

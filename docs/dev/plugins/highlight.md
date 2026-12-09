@@ -6,12 +6,14 @@ grand_parent: Development
 
 # highlight
 
-Server-wide keyword alerts, and the smallest bundled plugin: read it as a
-worked example of `Configurable`, `ServerSettings` and `UpstreamMessageHook`
-(`plugins/highlight/highlight.go`).
+Server-wide and per-user highlight rules with a persistent highlight inbox
+(`plugins/highlight/highlight.go`, `plugins/highlight/inbox.go`).
 
-When an upstream `PRIVMSG` contains one of the server's keywords, the plugin
-sends a `NOTICE` from `BouncerServ` to the user's clients on that network.
+When an upstream `PRIVMSG` matches the server's keywords or the user's own
+rules (keywords, RE2 regular expressions, or nick mention, subject to
+per-network channel include/exclude filters), the plugin records the match in
+the user's persistent inbox and optionally sends a `NOTICE` from `BouncerServ`
+to connected clients on that network.
 
 ## Enabling
 
@@ -22,54 +24,62 @@ plugin highlight {
 }
 ```
 
-or, live, `server plugin load highlight keyword=urgent keyword=outage`
-(BouncerServ) or `nubbectl api server plugin load highlight -config FILE`.
-Once loaded it is enabled for every user; users can turn it off for all
-their networks or one network.
+or, live, `server plugin load highlight` (optionally with `keyword=...`
+options). Once loaded it is enabled for every user; users can turn it off for
+all their networks or one network.
 
 ## Settings
 
-| Key | Scope | Type | Description |
-| --- | --- | --- | --- |
-| `keyword` | server | list | Keywords to look for. Repeat for more; empty values are rejected. |
-
-Keywords are server options (`ServerSettings`), set by an admin. There are no
-per-user settings, so every user gets the same keywords. Any other key fails
-`Configure` with `unknown config key`.
+| Key | Scope | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `keyword` | server | list | | Server-wide keywords applied to every user (repeatable). |
+| `keywords` | user | list | | Personal words or phrases, one per line (case-insensitive, word boundary). |
+| `regex` | user | list | | Personal Go RE2 regular expressions, one per line (wrapped with `(?i:...)` so case-insensitive unless `(?-i)` is set). |
+| `nick` | user | bool | `false` | Match mentions of the user's current nickname (word boundary). |
+| `nick-only` | user | bool | `false` | Only match the user's current nickname, ignoring server keywords, personal keywords, and regular expressions. |
+| `notice` | user | bool | `true` | Send a `BouncerServ` `NOTICE` to connected clients on match. |
+| `inbox-limit` | user | number | `50` | Maximum highlights retained in `Store` (`0` disables recording; clamped to `500`). |
+| `include-channels` | network | list | | Channel include filter (`*` and `?` globs; empty allows all channels). |
+| `exclude-channels` | network | list | | Channel exclude filter (`*` and `?` globs; takes precedence over `include-channels`). |
 
 ## Hooks
 
+- `Init`: captures `Host` and starts a single background writer goroutine that
+  flushes dirty per-user inboxes to `Host.Store()` so `OnUpstreamMessage` never
+  blocks on database I/O.
 - `OnUpstreamMessage`: only `PRIVMSG` with a target and text. Skipped:
-  - the user's own messages (sender equals `MessageEvent.Nick`, which covers
-    `echo-message`);
-  - CTCP other than `ACTION`. `ACTION` framing (`\x01ACTION ...\x01`) is
-    stripped before matching.
+  - the user's own messages (sender equals `MessageEvent.Nick` or
+    `Host.UpstreamNick`, covering `echo-message`);
+  - CTCP other than `ACTION` (`\x01ACTION ...\x01` framing is stripped before
+    matching);
+  - channels excluded by `exclude-channels` or outside `include-channels`
+    (after stripping `StatusMsg` prefixes).
 
-  Matching is a case-insensitive substring search (`strings.ToLower` and
-  `strings.Contains`), so `ai` matches inside `said`. The first matching
-  keyword wins. The hook always returns `plugin.Continue`: the message is
-  delivered as usual.
+  mIRC formatting codes are stripped before matching personal rules. Server
+  `keyword` entries retain case-insensitive substring matching for backward
+  compatibility; personal `keywords` and nick matching use word boundaries;
+  compiled `regex` lists are cached in memory (bounded to 256 distinct raw
+  setting values). The hook always returns `plugin.Continue`.
 
 ## Notice format
 
 ```
-highlight (<keyword>) in <target> from <nick>: <text>
-highlight (<keyword>) in <target>: * <nick> <action text>
+highlight (<match>) in <target> from <nick>: <text>
+highlight (<match>) in <target>: * <nick> <action text>
 ```
 
-The notice target is `*`: the plugin doesn't track each client's nick, and
-`Host.SendToDownstreams` routes it to the user's clients on the network. A
-send error is logged at warn level.
+The notice target is `*` so `Host.SendToDownstreams` rewrites it to each
+connected client's nick.
 
 ## Commands, web UI and storage
 
-None. The web admin shows the `keyword` list on the server plugin page,
-where admins can edit it. The plugin keeps no data in the plugin store.
-
-## Caveats
-
-- Substring matching, no word boundaries or regular expressions.
-- Keywords are shared by every user. For personal keywords, use
-  [webhook](webhook.md).
-- Notices are not stored in chat history; a client that connects later does
-  not see them.
+- **BouncerServ commands**: `highlight list [count] [-network name]`,
+  `highlight clear [-network name]`, `highlight add [-regex] <pattern...>`,
+  `highlight del [-regex] <pattern...>`.
+- **Web Admin / `nubbectl` (`ScopeUser`)**:
+  - Panel `inbox` (**Highlight inbox**): columns `Time`, `Network`, `Channel`,
+    `Sender`, `Match`, `Message`, newest first, with a per-row `dismiss` action.
+  - Actions: `add-rule` (validates regexes before saving), `clear-inbox`,
+    `dismiss`.
+- **Storage**: per-user JSON array stored in `Host.Store()` under key `inbox`
+  (`network == ""`), bounded to `inbox-limit`.

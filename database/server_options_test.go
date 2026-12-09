@@ -51,4 +51,25 @@ func testServerOptionsRoundTrip(t *testing.T, db Database) {
 	if err != nil || !reflect.DeepEqual(settings, map[string]string{"motd": "first\nsecond"}) {
 		t.Fatalf("settings after reset = %v, %v", settings, err)
 	}
+
+	if err := db.StoreServerPluginData(ctx, "fail2ban", "ban:198.51.100.1", "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StoreServerPluginData(ctx, "fail2ban", "ban:198.51.100.1", "v2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StoreServerPluginData(ctx, "other", "k", "x"); err != nil {
+		t.Fatal(err)
+	}
+	pdata, err := db.ListServerPluginData(ctx, "fail2ban")
+	if err != nil || !reflect.DeepEqual(pdata, map[string]string{"ban:198.51.100.1": "v2"}) {
+		t.Fatalf("server plugin data = %v, %v", pdata, err)
+	}
+	if err := db.DeleteServerPluginData(ctx, "fail2ban", "ban:198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	pdata, err = db.ListServerPluginData(ctx, "fail2ban")
+	if err != nil || len(pdata) != 0 {
+		t.Fatalf("server plugin data after delete = %v, %v", pdata, err)
+	}
 }

@@ -264,6 +264,14 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN away_nick TEXT;
 		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
 	`,
+	`
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
+	`,
 }
 
 const sqliteMessageIDMigration = `
