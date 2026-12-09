@@ -105,11 +105,51 @@ Pass flags as the container `command:` or on the command line when running
 | `-ping-interval <duration>` | `2m` | Send a `PING` after this long without a line from the server (`0` disables the liveness check) |
 | `-ping-timeout <duration>` | `1m` | Close the server connection if nothing arrives this long after that `PING` |
 | `-allow-uid <uid>` | — | Also accept socket connections from this user ID (repeatable) |
+| `-metrics-listen <host:port>` | — | Serve [Prometheus metrics](#metrics) at `/metrics` (loopback only) |
+| `-metrics-insecure` | `false` | Allow a non-loopback `-metrics-listen` address |
 | `-debug` | `false` | Enable debug logging |
 | `-version` | — | Print version and exit |
 
 Sending `SIGTERM` stops `nubbe-engine` cleanly and sends `QUIT` to every
 connected IRC network.
+
+## Metrics
+
+With `-metrics-listen 127.0.0.1:9101`, the engine serves Prometheus metrics
+at `http://127.0.0.1:9101/metrics`. The address must be loopback unless you
+add `-metrics-insecure` (for example to scrape it from another container on a
+private network). The endpoint has no authentication.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `nubbe_engine_sessions{state="attached"\|"detached"}` | gauge | IRC sessions held, by state |
+| `nubbe_engine_buffered_lines` | gauge | Lines detached sessions hold for replay |
+| `nubbe_engine_buffered_bytes` | gauge | Bytes detached sessions hold for replay |
+| `nubbe_engine_sessions_with_gap` | gauge | Detached sessions whose buffer overflowed |
+| `nubbe_engine_connects_total` | counter | IRC connections dialed |
+| `nubbe_engine_dial_errors_total` | counter | Failed dials |
+| `nubbe_engine_resumes_total` | counter | Detached sessions resumed by `nubbed` |
+| `nubbe_engine_ping_timeouts_total` | counter | Connections closed by the liveness check |
+| `nubbe_engine_buffer_gaps_total` | counter | Times a session's buffer overflowed |
+
+Go runtime and process metrics (`go_*`, `process_*`) are included too.
+
+## Inspecting sessions
+
+`nubbectl engine` talks to the engine socket directly, so it works while
+`nubbed` is stopped. It uses `-socket`, else `upstream-engine` from the
+config file, else `/run/nubbe-engine/engine.sock`:
+
+```sh
+nubbectl engine list                  # sessions, state, buffered lines
+nubbectl -o json engine list
+nubbectl engine close u1/n2 Bye       # send QUIT and end a session
+```
+
+Session IDs are `u<user ID>/n<network ID>`. Closing a session that
+`nubbed` is attached to makes `nubbed` reconnect the network. The web admin
+**Server** page and `nubbectl api server info` show the same sessions with
+user and network names.
 
 ## Limits
 

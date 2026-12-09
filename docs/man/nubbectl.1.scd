@@ -7,7 +7,8 @@ nubbectl - Manage a running instance of the Nubbe IRC bouncer
 # SYNOPSIS
 
 *nubbectl* [options...] <command...>++
-*nubbectl* [options...] *api* <subcommand> [args...]
+*nubbectl* [options...] *api* <subcommand> [args...]++
+*nubbectl* [options...] *engine* [-socket <path>] list|close <session> [quit...]
 
 # DESCRIPTION
 
@@ -17,6 +18,8 @@ nubbectl manages a running *nubbed*(1) instance in two ways:
   socket. See the _IRC SERVICE_ section in *nubbed*(1) for available commands.
 - Under the *api* subcommand, nubbectl talks to the JSON administration API
   over the _unix+adminapi://_ socket (default path: _/run/nubbe/adminapi_).
+- Under the *engine* subcommand, nubbectl talks to the *nubbe-engine*(1)
+  socket directly, without *nubbed*. See *ENGINE SUBCOMMANDS*.
 
 Both modes require the corresponding _listen_ directive in the Nubbe
 configuration file (unless *-socket* is specified for *api*) and read/write
@@ -36,7 +39,7 @@ permissions on the Unix domain socket.
 	config file (used by *api* subcommands).
 
 *-o* text|json
-	Output format for *api* subcommands. _text_ (default) prints aligned
+	Output format for *api* and *engine* subcommands. _text_ (default) prints aligned
 	human-readable tables and summaries; _json_ prints indented JSON suitable
 	for scripting.
 
@@ -382,6 +385,24 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api help*
 	Print a summary of every *api* subcommand.
+
+# ENGINE SUBCOMMANDS
+
+The *engine* subcommand connects to the *nubbe-engine*(1) socket given by
+*-socket* (after *engine*), else the _upstream-engine_ directive of the
+config file, else _/run/nubbe-engine/engine.sock_. It needs permission to
+open the socket and must run as a user the engine accepts. It works while
+*nubbed* is stopped.
+
+*engine list*
+	List the engine's sessions: session ID (_u<user ID>/n<network ID>_),
+	server address, nick, state (_attached_ or _detached_, with _gap_ if the
+	buffer overflowed), channels, buffered lines and bytes, and since when
+	the session is connected or detached.
+
+*engine close* <session> [quit message...]
+	Send QUIT (default message _Leaving_) and end the session. If *nubbed*
+	is attached to it, the network reconnects.
 
 # AUTHORS
 

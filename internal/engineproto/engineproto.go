@@ -257,7 +257,9 @@ type SessionInfo struct {
 	DetachedAt  *time.Time `json:"detached_at,omitempty"`
 	Channels    int        `json:"channels"`
 	Buffered    int        `json:"buffered"`
-	Gap         bool       `json:"gap,omitempty"`
+	// BufferedBytes is the size of the Buffered lines.
+	BufferedBytes int  `json:"buffered_bytes,omitempty"`
+	Gap           bool `json:"gap,omitempty"`
 }
 
 // SessionID is the session ID nubbed uses for a network.

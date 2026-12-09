@@ -61,11 +61,49 @@ connects through the proxy, which resolves the server's host name.
 	Can be given several times. Connections from the engine's own user are
 	always accepted. See *SECURITY*.
 
+*-metrics-listen* <host:port>
+	Serve Prometheus metrics over plain HTTP at _/metrics_ on this address.
+	The host must be loopback unless *-metrics-insecure* is set. The
+	endpoint has no authentication. See *METRICS*.
+
+*-metrics-insecure*
+	Allow a non-loopback *-metrics-listen* address.
+
 *-debug*
 	Enable debug logging.
 
 *-version*
 	Print the version and exit.
+
+# METRICS
+
+With *-metrics-listen*, nubbe-engine exports:
+
+*nubbe_engine_sessions*{state="attached"|"detached"}
+	Gauge: IRC sessions held, by state.
+
+*nubbe_engine_buffered_lines*, *nubbe_engine_buffered_bytes*
+	Gauges: lines and bytes detached sessions hold for replay.
+
+*nubbe_engine_sessions_with_gap*
+	Gauge: detached sessions whose buffer overflowed.
+
+*nubbe_engine_connects_total*, *nubbe_engine_dial_errors_total*
+	Counters: IRC connections dialed, and failed dials.
+
+*nubbe_engine_resumes_total*
+	Counter: detached sessions resumed by *nubbed*.
+
+*nubbe_engine_ping_timeouts_total*
+	Counter: connections closed by the liveness check.
+
+*nubbe_engine_buffer_gaps_total*
+	Counter: times a session's buffer overflowed and lines were dropped.
+
+Go runtime and process metrics are exported as well.
+
+Use *nubbectl engine list* and *nubbectl engine close* (see *nubbectl*(1))
+to inspect and close sessions over the socket.
 
 # SIGNALS
 

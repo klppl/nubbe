@@ -38,7 +38,7 @@ sends host names unresolved to the proxy.
 |---|---|---|
 | `connect` (`OpConnect`) | `session`, `dial` (`DialOptions`) | Replies with `resumed`, `state`, `local_addr`, `remote_addr`, then hands the socket over to raw `\r\n`-delimited IRC lines in both directions |
 | `close` (`OpClose`) | `session`, optional `quit` | Sends `QUIT` upstream, closes the session, replies `ok: true` |
-| `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`) for admin inspection |
+| `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`, including `buffered_bytes`) for admin inspection and `nubbectl engine list` |
 
 Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 `dial_failed`, `not_found`, `internal`) and human-readable `error`. A
@@ -100,3 +100,18 @@ reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
    sections release the lock with `defer`, and the reader, the stream writer
    and the request handler recover from panics: a panic closes only that
    session's IRC connection, which tears the session down.
+
+## Metrics
+
+`internal/engine/metrics.go` keeps event counters on the `Engine`
+(`counters`: connects, dial errors, resumes, ping timeouts, buffer gaps) and
+`Engine.Stats()` adds per-state gauges computed from the session map under
+each session lock. `Engine.Collector()` exposes them as a
+`prometheus.Collector`; `cmd/nubbe-engine/metrics.go` registers it with the Go
+and process collectors on a private registry when `-metrics-listen` is set.
+A buffer gap is counted when `bufferFrame` overflows a detached buffer or
+`queueFrame` detaches a stream that fell too far behind; carrying an existing
+gap into a new detach is not counted again.
+
+`nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
+`engineproto.Client` directly.

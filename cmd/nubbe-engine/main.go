@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -27,6 +28,8 @@ func run() error {
 	listen := flag.String("listen", "/run/nubbe-engine/engine.sock", "Unix socket path")
 	debug := flag.Bool("debug", false, "log debug messages")
 	version := flag.Bool("version", false, "print version and exit")
+	metricsListen := flag.String("metrics-listen", "", "serve Prometheus metrics over HTTP on this host:port (loopback only unless -metrics-insecure)")
+	metricsInsecure := flag.Bool("metrics-insecure", false, "allow a non-loopback -metrics-listen address")
 	var options engine.Options
 	flag.IntVar(&options.BufferLines, "buffer-lines", engine.DefaultBufferLines, "maximum buffered lines per detached session")
 	flag.IntVar(&options.BufferBytes, "buffer-bytes", engine.DefaultBufferBytes, "maximum buffered bytes per detached session")
@@ -49,6 +52,11 @@ func run() error {
 	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 {
 		return errors.New("buffer limits, maximum detach duration and ping durations must be non-negative")
 	}
+	if *metricsListen != "" {
+		if err := checkMetricsAddr(*metricsListen, *metricsInsecure); err != nil {
+			return err
+		}
+	}
 	if options.PingInterval == 0 {
 		options.PingInterval = -1 // disabled
 	}
@@ -65,5 +73,15 @@ func run() error {
 		return err
 	}
 	options.Logger.Info("engine listening", "socket", *listen)
-	return engine.New(options).Serve(ctx, listener)
+	e := engine.New(options)
+	if *metricsListen != "" {
+		ml, err := net.Listen("tcp", *metricsListen)
+		if err != nil {
+			listener.Close()
+			return fmt.Errorf("metrics listener: %v", err)
+		}
+		options.Logger.Info("metrics listening", "addr", ml.Addr().String())
+		go serveMetrics(ctx, ml, e, options.Logger)
+	}
+	return e.Serve(ctx, listener)
 }

@@ -21,6 +21,7 @@ import (
 
 const usage = `usage: nubbectl [-config path] <bouncerserv command...>
        nubbectl [-config path] [-socket path] [-o text|json] api <subcommand> [args...]
+       nubbectl [-config path] [-o text|json] engine [-socket path] list|close <session> [quit...]
 
 API subcommands:
   api status
@@ -151,6 +152,30 @@ func main() {
 
 	ctx := context.Background()
 	args := flag.Args()
+	if len(args) > 0 && args[0] == "engine" {
+		opts := &engineOptions{
+			output: outputFmt,
+			stdout: os.Stdout,
+			stderr: os.Stderr,
+			configSocket: func() (string, error) {
+				if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+					return "", nil // use the default socket
+				}
+				cfg, err := loadConfigFile(configPath)
+				if err != nil {
+					return "", err
+				}
+				return cfg.UpstreamEngine, nil
+			},
+		}
+		if err := runEngine(ctx, opts, args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				os.Exit(2)
+			}
+			log.Fatalln(err)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "api" {
 		opts := &apiOptions{
 			output: outputFmt,

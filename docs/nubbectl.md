@@ -57,6 +57,19 @@ On update, omit `-pass` and `-connect-command` to keep their saved values.
 Repeat `-connect-command` for each command in the replacement list. Pass an
 empty string to either flag to clear the corresponding value.
 
+## Engine sessions
+
+`nubbectl engine` talks to the `nubbe-engine` socket directly, even while
+`nubbed` is stopped:
+
+```sh
+nubbectl engine list
+nubbectl engine -socket /run/nubbe-engine/engine.sock list
+nubbectl engine close u1/n2 "Moving servers"
+```
+
+See [Restart without disconnecting](engine#inspecting-sessions).
+
 ## JSON API
 
 The same operations are a REST API on the `unix+adminapi` socket, for your own

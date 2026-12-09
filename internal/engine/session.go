@@ -80,6 +80,8 @@ func (s *session) info() (engineproto.SessionInfo, bool) {
 		Channels:    len(s.state.Channels),
 		Buffered:    len(s.buffer),
 		Gap:         s.gap,
+
+		BufferedBytes: s.bufferBytes,
 	}
 	if !s.detachedAt.IsZero() {
 		at := s.detachedAt
@@ -134,6 +136,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		state.Gap = s.gap
 		reply.Resumed = true
 		reply.State = &state
+		s.engine.counters.resumes.Add(1)
 	}
 	s.snapshot = tracker{}
 	s.buffer = nil
@@ -318,6 +321,7 @@ func (s *session) bufferFrame(f frame) string {
 		s.bufferBytes = 0
 		s.snapshot = tracker{}
 		s.gap = true
+		s.engine.counters.bufferGaps.Add(1)
 		return ""
 	}
 	s.buffer = append(s.buffer, f)
@@ -428,6 +432,7 @@ func (s *session) watchLiveness(interval, timeout time.Duration) {
 			timer.Reset(interval - idle)
 		case idle >= interval+timeout && pingedAt == last:
 			s.engine.options.Logger.Warn("IRC upstream ping timeout, closing connection", "session", s.id, "addr", s.addr)
+			s.engine.counters.pingTimeouts.Add(1)
 			s.abortUpstream()
 			return
 		case pingedAt != last:
@@ -480,6 +485,7 @@ func (s *session) queueFrame(f frame) []string {
 			st.bytes+len(f.raw) > max(DefaultBufferBytes, s.engine.options.BufferBytes) {
 			st.stop()
 			s.attached = nil
+			s.engine.counters.bufferGaps.Add(1)
 			pongs = s.detach(st.queue, true)
 			if pong := s.bufferFrame(f); pong != "" {
 				pongs = append(pongs, pong)

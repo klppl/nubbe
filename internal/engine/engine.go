@@ -96,6 +96,7 @@ type Engine struct {
 	mu         sync.Mutex
 	sessions   map[string]*session
 	operations map[string]*operation
+	counters   counters
 }
 
 // operation serializes dial, attach, expiry and close for a single ID.
@@ -324,8 +325,10 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 
 	upstream, err := dial(ctx, req.Dial)
 	if err != nil {
+		e.counters.dialErrors.Add(1)
 		return nil, nil, err
 	}
+	e.counters.connects.Add(1)
 	s := &session{
 		engine:      e,
 		id:          req.Session,
