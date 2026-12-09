@@ -265,6 +265,18 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
 	`,
 	sqliteIndexedMsgIDMigration,
+	`
+CREATE TABLE AdminAudit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
+	`,
 }
 
 const sqliteMessageIDMigration = `

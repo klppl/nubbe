@@ -161,6 +161,18 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN buffextras BOOLEAN;
 	`,
 	postgresIndexedMsgIDMigration,
+	`
+CREATE TABLE AdminAudit (
+    id BIGSERIAL PRIMARY KEY,
+    time TIMESTAMPTZ NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
+	`,
 }
 
 const postgresIndexedMsgIDMigration = `

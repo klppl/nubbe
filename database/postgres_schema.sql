@@ -182,3 +182,14 @@ CREATE TABLE server_setting (
 CREATE UNIQUE INDEX User_history_id ON "User"(history_id) WHERE history_id <> '';
 
 CREATE UNIQUE INDEX Network_history_id ON "Network"(history_id) WHERE history_id <> '';
+
+CREATE TABLE AdminAudit (
+    id BIGSERIAL PRIMARY KEY,
+    time TIMESTAMPTZ NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);

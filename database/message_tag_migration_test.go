@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 
 	"gopkg.in/irc.v4"
@@ -18,8 +19,9 @@ func TestIndexedMessageTagMigration(t *testing.T) {
 		}
 		defer d.Close()
 		db := d.(*SqliteDB)
-		version := fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1)
-		testMessageTagUpgrade(t, db, db.db, version, db.upgrade)
+		index := slices.Index(sqliteMigrations, sqliteIndexedMsgIDMigration)
+		version := fmt.Sprintf("PRAGMA user_version = %d", index)
+		testMessageTagUpgrade(t, db, db.db, version, sqliteMigrations[index:], db.upgrade)
 	})
 	t.Run("PostgreSQL", func(t *testing.T) {
 		source := os.Getenv("NUBBE_TEST_POSTGRES")
@@ -35,12 +37,13 @@ func TestIndexedMessageTagMigration(t *testing.T) {
 		if err := db.upgrade(); err != nil {
 			t.Fatal(err)
 		}
-		version := fmt.Sprintf(`UPDATE "Config" SET version = %d`, len(postgresMigrations)-1)
-		testMessageTagUpgrade(t, db, sqlDB, version, db.upgrade)
+		index := slices.Index(postgresMigrations, postgresIndexedMsgIDMigration)
+		version := fmt.Sprintf(`UPDATE "Config" SET version = %d`, index)
+		testMessageTagUpgrade(t, db, sqlDB, version, postgresMigrations[index:], db.upgrade)
 	})
 }
 
-func testMessageTagUpgrade(t *testing.T, db Database, sqlDB *sql.DB, version string, upgrade func() error) {
+func testMessageTagUpgrade(t *testing.T, db Database, sqlDB *sql.DB, version string, migrations []string, upgrade func() error) {
 	t.Helper()
 	ctx := context.Background()
 	user := &User{Username: "alice"}
@@ -69,14 +72,15 @@ func testMessageTagUpgrade(t *testing.T, db Database, sqlDB *sql.DB, version str
 	if _, err := db.StoreMessages(ctx, network.ID, "#different", []*irc.Message{message}); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{
-		"DROP INDEX MessageMsgIDIndex",
-		`ALTER TABLE "Message" DROP COLUMN msgid`,
-		version,
-	} {
-		if _, err := sqlDB.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
+	for i := len(migrations) - 1; i >= 0; i-- {
+		for _, query := range undoMigration(t, migrations[i]) {
+			if _, err := sqlDB.ExecContext(ctx, query); err != nil {
+				t.Fatal(err)
+			}
 		}
+	}
+	if _, err := sqlDB.ExecContext(ctx, version); err != nil {
+		t.Fatal(err)
 	}
 	if err := upgrade(); err != nil {
 		t.Fatal(err)
