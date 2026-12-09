@@ -109,7 +109,9 @@ reconnect without backoff. Over TLS a `duration=` value is stored with
 `irc+insecure://` network, `connectToUpstreamRecord` asks
 `network.stsUpgradePort` and, if a policy applies to the host, dials it as
 `ircs://host:port` with the network's normal TLS options. The
-`upstream-insecure` policy check still runs on the configured address.
+`upstream-insecure` check at connect time judges that TLS address, so a
+`deny` policy lets an upgraded network connect; saving or creating an
+`irc+insecure://` network is still judged by its address.
 
 ## Channel renames
 

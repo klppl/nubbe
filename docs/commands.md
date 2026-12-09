@@ -87,8 +87,9 @@ Nubbe follows IRCv3 [STS](https://ircv3.net/specs/extensions/sts): when an
 over TLS on the port the server gives. Once the server confirms its policy over
 TLS, Nubbe saves it for that host and uses TLS for as long as the policy lasts,
 across restarts. The certificate is verified (or checked against `-certfp`).
-`network status` tags such a network `TLS via STS`. The server ends a policy by
-sending it with `duration=0`. To skip STS, give the network an `ircs://`
+`network status` tags such a network `TLS via STS`. While a policy applies,
+[`upstream-insecure`](configuration) treats the network as TLS. The server ends
+a policy by sending it with `duration=0`. To skip STS, give the network an `ircs://`
 address.
 
 ## Channels

@@ -301,14 +301,30 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		return nil, err
 	}
 
-	transport, err := networkUpstreamTransport(record)
+	// An STS policy turns a plain-text address into TLS: judge the
+	// connection by the address actually dialed.
+	stsUpgraded := false
+	dialRecord := record
+	if u.Scheme == "irc+insecure" {
+		if port := network.stsUpgradePort(ctx, u.Hostname()); port > 0 {
+			logger.Info("upgrading to TLS as required by the server's STS policy", "port", port)
+			u.Scheme = "ircs"
+			u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
+			stsUpgraded = true
+			r := *record
+			r.Addr = u.String()
+			dialRecord = &r
+		}
+	}
+
+	transport, err := networkUpstreamTransport(dialRecord)
 	if err != nil {
 		return nil, err
 	}
 	// Re-check the policy on every connect: it may have changed (SIGHUP)
 	// since the network was saved.
 	policy := network.user.srv.Config().UpstreamInsecure
-	if err := checkUpstreamInsecurePolicy(policy, network.user.isAdmin.Load(), record); err != nil {
+	if err := checkUpstreamInsecurePolicy(policy, network.user.isAdmin.Load(), dialRecord); err != nil {
 		return nil, fmt.Errorf("refused by server policy: %v", err)
 	}
 
@@ -324,15 +340,6 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	var engineReply *engineproto.Reply
 	var netConn net.Conn
 	var sts stsConnInfo
-	stsUpgraded := false
-	if u.Scheme == "irc+insecure" {
-		if port := network.stsUpgradePort(ctx, u.Hostname()); port > 0 {
-			logger.Info("upgrading to TLS as required by the server's STS policy", "port", port)
-			u.Scheme = "ircs"
-			u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
-			stsUpgraded = true
-		}
-	}
 	switch u.Scheme {
 	case "ircs":
 		addr := u.Host

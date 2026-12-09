@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
 )
 
@@ -117,6 +118,11 @@ func TestUpstreamSTS(t *testing.T) {
 	}
 	srv = NewServer(db)
 	srv.Logger = newDebugLogger(t)
+	// upstream-insecure deny judges the network by the TLS address the
+	// policy gives, not by its irc+insecure:// address.
+	cfg := *srv.Config()
+	cfg.UpstreamInsecure = config.UpstreamInsecureDeny
+	srv.SetConfig(&cfg)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}

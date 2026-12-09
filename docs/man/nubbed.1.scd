@@ -468,6 +468,9 @@ The following directives are supported:
 	- _admin-only_: only networks belonging to admin users may use them
 	- _deny_: nobody may use them
 
+	A plain-text network upgraded by the server's STS policy connects over
+	TLS and is judged as TLS when it connects.
+
 	The policy is checked when a network is created or updated (via
 	BouncerServ or the _soju.im/bouncer-networks_ extension), and again each
 	time nubbed connects to the upstream server. An update which keeps a
