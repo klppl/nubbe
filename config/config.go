@@ -52,7 +52,8 @@ var loopbackIPs = IPSet{
 	},
 }
 
-func parseDuration(s string) (time.Duration, error) {
+// ParseDayDuration parses a decimal duration with a d (days) suffix.
+func ParseDayDuration(s string) (time.Duration, error) {
 	if !strings.HasSuffix(s, "d") {
 		return 0, fmt.Errorf("missing 'd' suffix in duration")
 	}
@@ -407,7 +408,7 @@ func Load(filename string) (*Server, error) {
 			*quota.target = bytes
 		}
 		if raw.FileUploadExpiry != "" {
-			expiry, err := parseDuration(raw.FileUploadExpiry)
+			expiry, err := ParseDayDuration(raw.FileUploadExpiry)
 			if err != nil || expiry < 0 {
 				return nil, fmt.Errorf("directive file-upload-expiry: expected a non-negative duration")
 			}
@@ -482,7 +483,7 @@ func Load(filename string) (*Server, error) {
 		srv.UpstreamUserIPs = append(srv.UpstreamUserIPs, n)
 	}
 	if raw.DisableInactiveUser != "" {
-		dur, err := parseDuration(raw.DisableInactiveUser)
+		dur, err := ParseDayDuration(raw.DisableInactiveUser)
 		if err != nil {
 			return nil, fmt.Errorf("directive disable-inactive-user: %v", err)
 		} else if dur < 0 {
@@ -491,7 +492,7 @@ func Load(filename string) (*Server, error) {
 		srv.DisableInactiveUsersDelay = dur
 	}
 	if raw.MessageExpiry != "" {
-		dur, err := parseDuration(raw.MessageExpiry)
+		dur, err := ParseDayDuration(raw.MessageExpiry)
 		if err != nil {
 			return nil, fmt.Errorf("directive message-expiry: %v", err)
 		} else if dur < 0 {

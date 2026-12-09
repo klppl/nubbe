@@ -38,6 +38,7 @@ type MessageOptions struct {
 
 type Database interface {
 	Close() error
+	HistoryUsage(ctx context.Context, username string, cutoff time.Time) ([]HistoryUsage, error)
 	Stats(ctx context.Context) (*DatabaseStats, error)
 
 	ListUsers(ctx context.Context) ([]User, error)

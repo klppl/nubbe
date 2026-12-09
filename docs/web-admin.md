@@ -84,3 +84,9 @@ Open **Uploads** from the user edit page to view and delete that account's
 filesystem uploads. Administrators can manage any account and see total
 storage usage in **Server → Uploads**. Deleting a file invalidates its
 public download URL.
+
+### History usage
+
+Open **Server operations → History usage** for the server totals, or
+**History usage** on an account to see its networks. Enter a proposed policy
+such as `30d` to preview how many messages and bytes it would remove.

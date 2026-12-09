@@ -167,6 +167,7 @@ type Service interface {
 	PluginUIService
 	SessionService
 	UploadService
+	HistoryService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

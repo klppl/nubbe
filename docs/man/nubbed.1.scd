@@ -394,7 +394,9 @@ The following directives are supported:
 
 	The duration is a positive decimal number followed by the unit "d"
 	(days). For instance, "30d" deletes messages with timestamps older than
-	30 days. Messages are deleted once per day.
+	30 days. Messages are deleted once per day. Use _History usage_ in the
+	web admin or _nubbectl api server history-usage -expiry 30d_ to preview
+	a policy before changing it.
 
 	Note: When using _db sqlite3_ and _message-store db_, SQLite does not
 	automatically reclaim disk space after deletion. Run _VACUUM_ manually
@@ -1024,6 +1026,14 @@ character.
 
 *user delete-upload* <upload-id> [username]
 	Delete a filesystem upload. Only administrators can target other accounts.
+
+*server history-usage* [duration]
+	Show message counts and storage by network. Preview the configured
+	expiry or a proposed duration such as _30d_. Use _0_ to preview disabling
+	expiry.
+
+*user history-usage* [username]
+	Show history storage and the current expiry preview for an account.
 
 *server uploads*
 	Show total filesystem upload usage and quota. Administrators only.

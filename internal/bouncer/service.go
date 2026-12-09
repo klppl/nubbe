@@ -356,6 +356,12 @@ func init() {
 					handle: handleUserSessions,
 					global: true,
 				},
+				"history-usage": {
+					usage:  "[username]",
+					desc:   "show history storage and the current retention preview",
+					handle: handleUserHistoryUsage,
+					global: true,
+				},
 				"uploads": {
 					usage:  "[username]",
 					desc:   "list uploads and storage usage",
@@ -503,6 +509,13 @@ func init() {
 		},
 		"server": {
 			children: serviceCommandSet{
+				"history-usage": {
+					usage:  "[duration]",
+					desc:   "show history storage and preview a retention duration",
+					handle: handleServerHistoryUsage,
+					admin:  true,
+					global: true,
+				},
 				"uploads": {
 					desc:   "show global upload storage usage",
 					handle: handleServerUploads,

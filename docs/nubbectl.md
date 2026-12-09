@@ -97,3 +97,12 @@ sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
   The JSON endpoint is `DELETE /v1/users/{username}/uploads/{upload}`.
 - `nubbectl api server uploads` shows total filesystem usage and quota.
   The JSON endpoint is `GET /v1/server/uploads`.
+
+### History usage and retention
+
+Use `nubbectl api server history-usage -expiry 30d` to preview a proposed
+server-wide policy, or `nubbectl api user history-usage <name> -expiry 30d`
+to inspect one account. Omit `-expiry` to preview the configured policy, or
+pass `-expiry 0` to preview disabling expiry. The equivalent JSON routes are
+`GET /v1/server/history-usage` and `GET /v1/users/{username}/history-usage`,
+with optional `?expiry=30d`.

@@ -127,3 +127,10 @@ can also list and delete uploads for a specified account.
 
 The full list with every flag is in the
 [nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd).
+
+### History storage
+
+`user history-usage [username]` shows the account's message counts and storage
+by network, with the current expiry preview. Administrators can use
+`server history-usage [duration]` to preview a server-wide policy such as
+`30d`. Pass `0` to preview disabling expiry.

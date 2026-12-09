@@ -650,8 +650,26 @@ func isTimeBetween(t, start, end time.Time) bool {
 // DeleteMessagesBefore deletes log files with dates before the given cutoff date.
 func DeleteMessagesBefore(root string, before time.Time) error {
 	cutoff := before.Format("2006-01-02")
+	err := walkHistoryFiles(root, func(path, _, _, day string) error {
+		if day >= cutoff {
+			return nil
+		}
+		return os.Remove(path)
+	})
+	if err != nil {
+		return err
+	}
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	if err := cleanupEmptyDirs(root); err != nil {
+		return fmt.Errorf("%w: %w", ErrCleanup, err)
+	}
+
+	return nil
+}
+
+// walkHistoryFiles visits the date logs managed by filesystem retention.
+func walkHistoryFiles(root string, visit func(path, userID, networkID, day string) error) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -672,24 +690,15 @@ func DeleteMessagesBefore(root string, before time.Time) error {
 		}
 		name := d.Name()
 		const layout = "2006-01-02.log"
-		if len(name) != len(layout) || name[:10] >= cutoff {
+		if len(name) != len(layout) {
 			return nil
 		}
 		if _, err := time.Parse(layout, name); err != nil {
 			return nil
 		}
 
-		return os.Remove(path)
+		return visit(path, parts[0], parts[1], name[:10])
 	})
-	if err != nil {
-		return err
-	}
-
-	if err := cleanupEmptyDirs(root); err != nil {
-		return fmt.Errorf("%w: %w", ErrCleanup, err)
-	}
-
-	return nil
 }
 
 // cleanupEmptyDirs deletes empty directories under root.

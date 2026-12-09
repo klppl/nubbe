@@ -114,6 +114,14 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api server history-usage* [*-expiry* <duration>]
+	Show message counts and storage by network. With *-expiry 30d*, preview
+	which stored messages would expire under that policy. Use *-expiry 0*
+	to preview disabling expiry.
+
+*api user history-usage* <name> [*-expiry* <duration>]
+	Show history usage and expiry preview for one account.
+
 *api server uploads*
 	Show total filesystem upload usage and quota.
 

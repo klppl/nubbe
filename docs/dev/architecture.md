@@ -163,3 +163,12 @@ records completion under the active root.
 The offline `contrib/migrate-logs` importer recognizes both layouts. For the
 ID-keyed layout, it needs the account and network IDs from the database used
 with that history directory.
+
+## History usage and expiry preview
+
+The admin service reports per-network payload bytes and message counts. The
+database query uses the same strict timestamp cutoff as pruning. Filesystem
+history uses the same date-file walker and compares calendar days, including
+logs for deleted accounts and networks in server-wide totals. The memory
+store takes its snapshot on the user goroutine and reports serialized payload
+size. Memory retention follows ring capacity.
