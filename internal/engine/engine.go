@@ -85,8 +85,8 @@ func Listen(path string) (*net.UnixListener, error) {
 		return nil, err
 	}
 
-	mask := syscall.Umask(0o177)
-	defer syscall.Umask(mask)
+	mask := setUmask(0o177)
+	defer setUmask(mask)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
