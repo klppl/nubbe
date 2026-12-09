@@ -96,6 +96,21 @@ a msgid includes the referenced message. An unknown msgid is
   network's `HistoryID` directory, so they survive network renames.
 - `memory`: no chat history.
 
+## Upstream STS
+
+`internal/bouncer/sts.go`. `upstreamConn.sts` records the host, port and
+whether the connection is TLS. `handleSTS` runs after the full `CAP LS` (and
+on `CAP NEW`): over plain text a `port=` value is kept in memory
+(`network.stsUpgrade`, never stored, as the spec requires) and the connection
+ends with `stsUpgradeError`, which `network.run` treats as an immediate
+reconnect without backoff. Over TLS a `duration=` value is stored with
+`Database.StoreNetworkSTS` (Network `sts_host`, `sts_port`, `sts_expires_at`;
+`duration=0` clears it) and refreshed on each connection. Before dialing an
+`irc+insecure://` network, `connectToUpstreamRecord` asks
+`network.stsUpgradePort` and, if a policy applies to the host, dials it as
+`ircs://host:port` with the network's normal TLS options. The
+`upstream-insecure` policy check still runs on the configured address.
+
 ## Channel renames
 
 `internal/bouncer/channel_rename.go` handles an upstream `RENAME` (the

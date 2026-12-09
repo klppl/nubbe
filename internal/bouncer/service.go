@@ -926,7 +926,9 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 		if net == ctx.network {
 			statuses = append(statuses, "current")
 		}
-		if transport, err := networkUpstreamTransport(&net.Network); err == nil {
+		if uc := net.conn; uc != nil && uc.sts.upgraded {
+			statuses = append(statuses, "TLS via STS")
+		} else if transport, err := networkUpstreamTransport(&net.Network); err == nil {
 			if label := transport.statusLabel(); label != "" {
 				statuses = append(statuses, label)
 			}

@@ -80,6 +80,17 @@ as `xxxxx`; sending that value back keeps it. A proxy can't be used with
 network `via proxy host:port`. With [`nubbe-engine`](engine), the engine dials
 the proxy.
 
+### Automatic TLS upgrade (STS)
+
+Nubbe follows IRCv3 [STS](https://ircv3.net/specs/extensions/sts): when an
+`irc+insecure://` network's server says it wants TLS, Nubbe reconnects at once
+over TLS on the port the server gives. Once the server confirms its policy over
+TLS, Nubbe saves it for that host and uses TLS for as long as the policy lasts,
+across restarts. The certificate is verified (or checked against `-certfp`).
+`network status` tags such a network `TLS via STS`. The server ends a policy by
+sending it with `duration=0`. To skip STS, give the network an `ircs://`
+address.
+
 ## Channels
 
 | Command | Does |

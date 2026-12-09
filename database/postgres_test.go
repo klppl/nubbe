@@ -96,6 +96,7 @@ func TestPostgresMigrations(t *testing.T) {
 	testAwayFieldsRoundTrip(t, db)
 	testBuffextrasRoundTrip(t, db)
 	testPendingNetworkCertRoundTrip(t, db)
+	testNetworkSTSRoundTrip(t, db)
 }
 
 func TestPostgresNetworkTLSInsecureSkipVerify(t *testing.T) {

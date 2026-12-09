@@ -209,6 +209,7 @@ type pendingUpstreamCommand struct {
 type upstreamConn struct {
 	sasl database.SASL
 	*conn
+	sts stsConnInfo
 
 	network *network
 	user    *user
@@ -322,6 +323,16 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	}
 	var engineReply *engineproto.Reply
 	var netConn net.Conn
+	var sts stsConnInfo
+	stsUpgraded := false
+	if u.Scheme == "irc+insecure" {
+		if port := network.stsUpgradePort(ctx, u.Hostname()); port > 0 {
+			logger.Info("upgrading to TLS as required by the server's STS policy", "port", port)
+			u.Scheme = "ircs"
+			u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
+			stsUpgraded = true
+		}
+	}
 	switch u.Scheme {
 	case "ircs":
 		addr := u.Host
@@ -330,6 +341,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			host = u.Host
 			addr = u.Host + ":6697"
 		}
+		sts = newSTSConnInfo(addr, true, stsUpgraded)
 
 		tlsOpts, err := upstreamTLSOptions(record, host)
 		if err != nil {
@@ -378,6 +390,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			addr = u.Host + ":6667"
 		}
+		sts = newSTSConnInfo(addr, false, false)
 
 		if enginePath != "" {
 			logger.Warn("connecting to upstream over plain-text through nubbe-engine, traffic is unencrypted", "addr", addr, "policy", policy, "engine", enginePath)
@@ -420,6 +433,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	cm := stdCaseMapping
 	uc := &upstreamConn{
 		sasl:                  record.SASL,
+		sts:                   sts,
 		conn:                  newConn(network.user.srv, newCountingNetIRCConn(netConn, traffic), &options),
 		network:               network,
 		user:                  network.user,
@@ -1084,6 +1098,10 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				break // wait to receive all capabilities
 			}
 
+			if err := uc.handleSTS(ctx); err != nil {
+				return err
+			}
+
 			uc.updateCaps(ctx)
 
 			if uc.requestSASL() {
@@ -1124,6 +1142,12 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				return newNeedMoreParamsError(msg.Command)
 			}
 			uc.handleSupportedCaps(subParams[0])
+			if err := uc.handleSTS(ctx); err != nil {
+				// Registered: close the connection, the network reconnects.
+				uc.logger.Info("closing the plain-text connection", "reason", err)
+				uc.Close()
+				return nil
+			}
 			uc.updateCaps(ctx)
 		case "DEL":
 			if len(subParams) < 1 {
@@ -2495,6 +2519,8 @@ func (uc *upstreamConn) runUntilRegistered(ctx context.Context) error {
 
 		if err := uc.handleMessage(ctx, msg); err != nil {
 			if _, ok := err.(registrationError); ok {
+				return err
+			} else if _, ok := err.(stsUpgradeError); ok {
 				return err
 			} else {
 				msg.Tags = nil // prevent message tags from cluttering logs

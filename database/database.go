@@ -60,6 +60,10 @@ type Database interface {
 	GetPendingNetworkCert(ctx context.Context, networkID int64) (cert, key []byte, err error)
 	// StorePendingNetworkCert stages a certificate and key; nil clears them.
 	StorePendingNetworkCert(ctx context.Context, networkID int64, cert, key []byte) error
+	// GetNetworkSTS returns the network's stored IRCv3 STS policy, or nil.
+	GetNetworkSTS(ctx context.Context, networkID int64) (*STSPolicy, error)
+	// StoreNetworkSTS stores the network's STS policy; nil clears it.
+	StoreNetworkSTS(ctx context.Context, networkID int64, policy *STSPolicy) error
 	ListChannels(ctx context.Context, networkID int64) ([]Channel, error)
 	StoreChannel(ctx context.Context, networKID int64, ch *Channel) error
 	DeleteChannel(ctx context.Context, id int64) error

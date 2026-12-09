@@ -628,7 +628,9 @@ character.
 	_addr_ supports several connection types:
 
 	- _[ircs://]<host>[:port]_ connects with TLS over TCP
-	- _irc+insecure://<host>[:port]_ connects with plain-text TCP
+	- _irc+insecure://<host>[:port]_ connects with plain-text TCP, or with
+	  TLS while the server's IRCv3 STS policy for that host applies (the
+	  policy is saved per network once received over TLS)
 	- _irc+unix:///<path>_ connects to a Unix socket
 
 	For example, to connect to Libera Chat:
@@ -789,7 +791,9 @@ character.
 *network status*
 	Show a list of saved networks and their current status. Networks not using
 	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
-	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
+	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_);
+	"TLS via STS" when a plain-text network was upgraded by the server's STS
+	policy.
 	Networks with a proxy are tagged "via proxy <host:port>".
 
 *channel status* [options...]

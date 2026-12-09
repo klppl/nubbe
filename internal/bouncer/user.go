@@ -187,6 +187,9 @@ type network struct {
 	// (nil if it has not dialed yet). stop closes the session there, even
 	// if the upstream-engine directive changed since (SIGHUP).
 	enginePath atomic.Pointer[string]
+	// stsUpgrade is an STS upgrade received over plain text: kept in
+	// memory only, as the STS spec requires (see sts.go).
+	stsUpgrade atomic.Pointer[database.STSPolicy]
 
 	// gapNoticeUntil is set when a resumed session lost messages: clients
 	// connecting before then are told about it.
@@ -386,6 +389,13 @@ func (net *network) run() {
 		if err := net.runConn(ctx); err != nil {
 			if net.isStopped() {
 				return
+			}
+			var stsErr stsUpgradeError
+			if errors.As(err, &stsErr) {
+				// Reconnect over TLS now: no error, no backoff.
+				backoff.Reset()
+				lastTry = time.Time{}
+				continue
 			}
 			text := err.Error()
 			temp := true
