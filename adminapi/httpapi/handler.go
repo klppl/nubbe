@@ -56,6 +56,7 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	h.registerPluginUIRoutes(mux)
 	h.registerHistoryRoutes(mux)
 	h.registerInspectorRoutes(mux)
+	h.registerCertRotationRoutes(mux)
 	mux.HandleFunc("/", h.handleNotFound)
 	return mux
 }

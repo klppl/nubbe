@@ -20,6 +20,9 @@ func runAPINetAuth(ctx context.Context, opts *apiOptions, group string, args []s
 	if len(rest) == 0 {
 		return fmt.Errorf("missing %s subcommand", group)
 	}
+	if group == "cert" && isCertRotationAction(rest[0]) {
+		return runAPICertRotation(ctx, opts, rest[0], rest[1:])
+	}
 	return runAPINetAuthAction(ctx, opts, group, rest[0], rest[1:])
 }
 

@@ -26,9 +26,9 @@ func IsSASLPasswordMechanism(mech string) bool {
 // CertFingerprints holds the fingerprints of a network's stored client
 // certificate, hex-encoded.
 type CertFingerprints struct {
-	SHA1   string
-	SHA256 string
-	SHA512 string
+	SHA1   string `json:"sha1"`
+	SHA256 string `json:"sha256"`
+	SHA512 string `json:"sha512"`
 }
 
 // DeviceCertificate is a client certificate a user registered to log in to

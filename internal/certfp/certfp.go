@@ -10,6 +10,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"fmt"
@@ -96,4 +97,35 @@ func Fingerprints(cert []byte) adminapi.CertFingerprints {
 		SHA256: fmt.Sprintf("%x", sha256.Sum256(cert)),
 		SHA512: fmt.Sprintf("%x", sha512.Sum512(cert)),
 	}
+}
+
+// Info describes a DER certificate.
+func Info(cert []byte) (*adminapi.CertInfo, error) {
+	c, err := x509.ParseCertificate(cert)
+	if err != nil {
+		return nil, err
+	}
+	return &adminapi.CertInfo{
+		CertFingerprints: Fingerprints(cert),
+		Subject:          c.Subject.String(),
+		NotAfter:         c.NotAfter.UTC(),
+	}, nil
+}
+
+// ParsePEM reads a certificate and its private key from PEM data holding
+// both (in any order), and returns the certificate as DER and the key as
+// PKCS#8 DER, the forms Nubbe stores.
+func ParsePEM(data []byte) (privKeyBytes, certBytes []byte, err error) {
+	pair, err := tls.X509KeyPair(data, data)
+	if err != nil {
+		return nil, nil, adminapi.InvalidError(fmt.Sprintf("invalid certificate or key: %v (the PEM must hold the certificate and its unencrypted private key)", err))
+	}
+	if _, err := x509.ParseCertificate(pair.Certificate[0]); err != nil {
+		return nil, nil, adminapi.InvalidError(fmt.Sprintf("invalid certificate: %v", err))
+	}
+	privKeyBytes, err = x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		return nil, nil, adminapi.InvalidError(fmt.Sprintf("unsupported private key: %v", err))
+	}
+	return privKeyBytes, pair.Certificate[0], nil
 }

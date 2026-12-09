@@ -169,6 +169,7 @@ type Service interface {
 	UploadService
 	HistoryService
 	InspectorService
+	CertRotationService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

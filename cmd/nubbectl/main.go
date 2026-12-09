@@ -46,6 +46,9 @@ API subcommands:
   api sasl reset <user> <id>
   api cert generate <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
   api cert fingerprint <user> <id>
+  api cert status|activate|discard <user> <id>
+  api cert stage <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
+  api cert import <user> <id> [-pending] < cert-and-key.pem
   api device-cert list <user>
   api device-cert delete <user> <id>
   api channel list <user> <network-id>

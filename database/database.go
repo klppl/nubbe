@@ -55,6 +55,11 @@ type Database interface {
 	ListNetworks(ctx context.Context, userID int64) ([]Network, error)
 	StoreNetwork(ctx context.Context, userID int64, network *Network) error
 	DeleteNetwork(ctx context.Context, id int64) error
+	// GetPendingNetworkCert returns the staged SASL EXTERNAL certificate and
+	// key of a network, nil when none is staged.
+	GetPendingNetworkCert(ctx context.Context, networkID int64) (cert, key []byte, err error)
+	// StorePendingNetworkCert stages a certificate and key; nil clears them.
+	StorePendingNetworkCert(ctx context.Context, networkID int64, cert, key []byte) error
 	ListChannels(ctx context.Context, networkID int64) ([]Channel, error)
 	StoreChannel(ctx context.Context, networKID int64, ch *Channel) error
 	DeleteChannel(ctx context.Context, id int64) error

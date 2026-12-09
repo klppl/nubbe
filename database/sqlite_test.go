@@ -73,6 +73,7 @@ func TestSqliteMigrations(t *testing.T) {
 	testNetworkProxyRoundTrip(t, db)
 	testAwayFieldsRoundTrip(t, db)
 	testBuffextrasRoundTrip(t, db)
+	testPendingNetworkCertRoundTrip(t, db)
 }
 
 func TestSqliteMessageIDsAfterRetention(t *testing.T) {

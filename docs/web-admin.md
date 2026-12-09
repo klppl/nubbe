@@ -33,7 +33,7 @@ accepts usernames of up to 256 bytes.
 | Page | What you can do |
 |---|---|
 | **Dashboard** | Version, uptime and live connection state of every network |
-| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
+| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates (generate, import a PEM, staged rotation) |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Traffic** | Live IRC lines of an account, one network or all, with credentials redacted |
 | **History** | Per network: browse a channel or nick page by page, search all stored messages, export as text or JSON |
@@ -95,6 +95,24 @@ It needs the `db` or `fs` [message store](configuration).
 History is private: only the account's own user can open it. Administrators
 don't get a **History** button for other accounts, and the pages answer 403.
 Only messages (`PRIVMSG`, `NOTICE`) are shown, not joins or parts. Times are UTC.
+
+## Client certificate rotation
+
+A network's **Authentication** page can import the certificate your IRC
+client already uses for CertFP (paste the PEM with the certificate and its
+unencrypted key), and rotate certificates without a window where you can't
+log in:
+
+1. **Generate pending certificate** (or import one as pending). The active
+   certificate keeps logging you in.
+2. Register the pending SHA-512 fingerprint with the network's services, for
+   example `/msg NickServ CERT ADD <fingerprint>`.
+3. **Activate pending certificate**, then **Reconnect**. The old certificate
+   becomes the pending one: activate again to roll back, or discard it.
+
+The same steps are `certfp stage|activate|discard|status` in
+[`/msg *nubbe`](commands) and `nubbectl api cert …`; importing a PEM needs
+the web admin or `nubbectl api cert import`.
 
 ## Traffic inspector
 

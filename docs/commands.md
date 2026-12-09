@@ -61,6 +61,8 @@ See [Plugins](plugins/) for what each plugin offers.
 | `sasl set-scram [-sha512] <account> <password>` | Same with SCRAM-SHA-256 (or -512): the password is never sent. The server must offer it. |
 | `sasl status` / `sasl reset` | Show or remove SASL login |
 | `certfp generate` / `certfp fingerprint` | Client certificate for SASL EXTERNAL |
+| `certfp stage` → `certfp activate` | Rotate it: stage a new certificate, register it (`/msg NickServ CERT ADD <SHA-512>`), then switch. `activate` again rolls back. |
+| `certfp status` / `certfp discard` | Show the active and pending certificates / delete the pending one |
 
 ### SOCKS5 proxy and Tor
 

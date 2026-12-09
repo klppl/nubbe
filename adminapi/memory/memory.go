@@ -83,6 +83,8 @@ type Service struct {
 	history map[historyKey][]adminapi.HistoryMessage
 	// Traffic inspectors, see inspector.go.
 	inspectors []*memoryInspector
+	// Client certificates by network ID, see certrotation.go.
+	activeCerts, pendingCerts map[int64][]byte
 }
 
 // New creates a new in-memory adminapi.Service.

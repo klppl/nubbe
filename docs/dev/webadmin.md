@@ -298,6 +298,22 @@ The Unix-socket API provides these routes:
 | GET | `/v1/users/{u}/device-certificates` | List a user's registered devices |
 | DELETE | `/v1/users/{u}/device-certificates/{id}` | Delete a device certificate by ID |
 
+`adminapi.CertRotationService` adds import and staged rotation. The pending
+certificate and key are stored in the `sasl_external_pending_cert` and
+`sasl_external_pending_key` columns of `Network`, read and written only by
+`Database.GetPendingNetworkCert` and `StorePendingNetworkCert` (not by
+`ListNetworks`/`StoreNetwork`), so they never reach the upstream connection
+until `ActivateNetworkCert` swaps them with the active pair. Imports go
+through `certfp.ParsePEM` (`tls.X509KeyPair`, stored as DER and PKCS#8).
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/users/{u}/networks/{id}/certs` | Active and pending certificate info |
+| POST | `/v1/users/{u}/networks/{id}/certs/import` | Import `pem`, optionally as `pending` |
+| POST | `/v1/users/{u}/networks/{id}/certs/stage` | Generate a pending certificate (`key_type`, `bits`) |
+| POST | `/v1/users/{u}/networks/{id}/certs/activate` | Swap pending and active |
+| DELETE | `/v1/users/{u}/networks/{id}/certs/pending` | Delete the pending certificate |
+
 Use an empty JSON object for certificate defaults (RSA, 3072 bits). The other
 key types are `ecdsa` and `ed25519`. Responses expose status, fingerprints, and
 device metadata without returning SASL passwords or private keys.

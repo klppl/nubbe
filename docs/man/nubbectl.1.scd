@@ -271,6 +271,22 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api cert fingerprint* <user> <id>
 	Print the fingerprints of the network's stored client certificate.
 
+*api cert import* <user> <id> [-pending]
+	Read a PEM certificate and its unencrypted private key from standard input
+	and use it for SASL EXTERNAL, or with *-pending* stage it.
+
+*api cert stage* <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
+	Generate a pending certificate; the active one stays in use.
+
+*api cert activate* <user> <id>
+	Swap the pending and active certificates. Running it again rolls back.
+
+*api cert status* <user> <id>
+	Show the active and pending certificates.
+
+*api cert discard* <user> <id>
+	Delete the pending certificate.
+
 *api device-cert list* <user>
 	List the client certificates _user_ can log in to Nubbe with: ID, label,
 	SHA-512 fingerprint, last use and last IP address.

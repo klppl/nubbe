@@ -30,6 +30,7 @@ type netAuthPageData struct {
 	NetworkID    int64
 	SASL         *adminapi.SASLStatus
 	Fingerprints *adminapi.CertFingerprints
+	Certs        *adminapi.NetworkCerts // see certrotation.go
 }
 
 type devicesPageData struct {
@@ -80,6 +81,11 @@ func (s *server) handleNetAuthPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if data.Certs, err = s.svc.NetworkCerts(ctx, user, id); err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	s.popFlash(r, &data.basePageData)
 	s.renderPage(w, http.StatusOK, "netauth", data)
 }
 

@@ -191,6 +191,7 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	s.registerPluginUIRoutes()
 	s.registerHistoryRoutes()
 	s.registerInspectorRoutes()
+	s.registerCertRotationRoutes()
 }
 
 func (s *server) securityHeaders(next http.Handler) http.Handler {

@@ -89,6 +89,24 @@ A password update through the API disconnects existing IRC and browser
 sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
 `revoke_all_sessions` explicitly request this when changing the password.
 
+## Client certificate rotation
+
+```sh
+nubbectl api cert import alex 1 < client.pem           # use an existing CertFP identity
+nubbectl api cert stage alex 1 -key-type ed25519       # new pending certificate
+nubbectl api cert status alex 1                        # active and pending fingerprints
+nubbectl api cert activate alex 1                      # switch; run again to roll back
+nubbectl api cert discard alex 1                       # delete the pending one
+```
+
+`import` reads a PEM with the certificate and its unencrypted private key
+from stdin; `-pending` stages it instead of using it right away. The JSON
+routes are under `/v1/users/{username}/networks/{id}/certs`: `GET` for the
+status (`active` and `pending`, each with `sha1`, `sha256`, `sha512`,
+`subject` and `not_after`), `POST …/import` (`{"pem": …, "pending": true}`),
+`POST …/stage` (`key_type`, `bits`), `POST …/activate` and
+`DELETE …/pending`.
+
 ## Traffic inspector
 
 `nubbectl api traffic <user> [-network ID]` prints a user's live IRC traffic,

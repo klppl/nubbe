@@ -63,4 +63,60 @@
 		<button class="btn btn-primary" type="submit">{{if .Fingerprints}}Replace{{else}}Generate{{end}} certificate and enable SASL EXTERNAL</button>
 	</form>
 </section>
+<section class="card">
+	<h2>Certificate rotation</h2>
+	{{if .Flash}}<div class="alert alert-success" role="status">{{.Flash}}</div>{{end}}
+	<p>Stage a new certificate, register its fingerprint with the network's services (for example <code>/msg NickServ CERT ADD &lt;SHA-512&gt;</code>) while the active one still logs you in, then activate it. Activating keeps the previous certificate pending, so activating again rolls back.</p>
+	{{with .Certs}}
+	<dl>
+		<dt>Active</dt>
+		<dd>{{with .Active}}<span class="fingerprint mono">SHA-512 {{.SHA512}}</span>{{if not .NotAfter.IsZero}} <span class="muted">expires {{.NotAfter.Format "2006-01-02"}}</span>{{end}}{{else}}<span class="muted">none</span>{{end}}</dd>
+		<dt>Pending</dt>
+		<dd>{{with .Pending}}
+			<div class="fingerprint mono">SHA-1 {{.SHA1}}</div>
+			<div class="fingerprint mono">SHA-256 {{.SHA256}}</div>
+			<div class="fingerprint mono">SHA-512 {{.SHA512}}</div>
+			{{if .Subject}}<div class="muted">{{.Subject}}{{if not .NotAfter.IsZero}}, expires {{.NotAfter.Format "2006-01-02"}}{{end}}</div>{{end}}
+		{{else}}<span class="muted">none</span>{{end}}</dd>
+	</dl>
+	{{if .Pending}}
+	<div class="actions">
+		<form class="inline-form" method="post" action="{{url (printf "%s/cert/activate" $authPath)}}">
+			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+			<button class="btn btn-primary" type="submit">Activate pending certificate</button>
+		</form>
+		<form class="inline-form" method="post" action="{{url (printf "%s/cert/discard" $authPath)}}">
+			<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+			<button class="btn btn-danger" type="submit">Discard pending certificate</button>
+		</form>
+	</div>
+	{{end}}
+	{{end}}
+	<form method="post" action="{{url (printf "%s/cert/stage" $authPath)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="stage-key-type">Key type</label>
+			<select id="stage-key-type" name="key_type">
+				<option value="rsa">RSA (3072 bits)</option>
+				<option value="ecdsa">ECDSA (P-521)</option>
+				<option value="ed25519">Ed25519</option>
+			</select>
+		</div>
+		<button class="btn" type="submit">Generate pending certificate</button>
+	</form>
+	<form method="post" action="{{url (printf "%s/cert/import" $authPath)}}">
+		<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+		<div class="form-group">
+			<label for="cert-pem">Import certificate (PEM)</label>
+			<textarea id="cert-pem" name="pem" rows="8" class="mono" placeholder="-----BEGIN CERTIFICATE-----&#10;…&#10;-----BEGIN PRIVATE KEY-----&#10;…" required></textarea>
+			<div class="help">Paste the certificate and its unencrypted private key, for example the <code>.pem</code> file your client uses for CertFP. The key is stored in Nubbe's database and never shown again.</div>
+		</div>
+		<div class="checkbox-row">
+			<input id="cert-pending" name="pending" type="checkbox" checked>
+			<label for="cert-pending">Stage as pending (uncheck to use it right away)</label>
+		</div>
+		<button class="btn" type="submit">Import certificate</button>
+	</form>
+	<p class="muted">Changes take effect on the next upstream connection.</p>
+</section>
 {{end}}

@@ -971,6 +971,26 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*certfp stage* [options...]
+	Generate a pending certificate without replacing the active one, so that
+	its fingerprint can be registered with the network's services (for example
+	_/msg NickServ CERT ADD <SHA-512 fingerprint>_) first. Takes the same
+	options as *certfp generate*.
+
+*certfp activate* [-network <name>]
+	Make the pending certificate the active one and enable SASL EXTERNAL. The
+	previous certificate becomes the pending one, so running the command again
+	rolls back. Takes effect on the next connection to the network.
+
+*certfp status* [-network <name>]
+	Show the fingerprints and expiry of the active and pending certificates.
+
+*certfp discard* [-network <name>]
+	Delete the pending certificate.
+
+	Importing an existing certificate and key needs the web admin or
+	*nubbectl api cert import*.
+
 *sasl status* [options...]
 	Show current SASL status.
 

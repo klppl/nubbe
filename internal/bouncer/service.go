@@ -322,6 +322,26 @@ func init() {
 					desc:   "show fingerprints of certificate",
 					handle: handleServiceCertFPFingerprints,
 				},
+				"status": {
+					usage:  "[-network name]",
+					desc:   "show the active and pending certificates",
+					handle: handleServiceCertFPStatus,
+				},
+				"stage": {
+					usage:  "[-key-type rsa|ecdsa|ed25519] [-bits N] [-network name]",
+					desc:   "generate a pending certificate to register with NickServ before activating it",
+					handle: handleServiceCertFPStage,
+				},
+				"activate": {
+					usage:  "[-network name]",
+					desc:   "use the pending certificate; the previous one stays pending for a rollback",
+					handle: handleServiceCertFPActivate,
+				},
+				"discard": {
+					usage:  "[-network name]",
+					desc:   "delete the pending certificate",
+					handle: handleServiceCertFPDiscard,
+				},
 			},
 		},
 		"sasl": {
