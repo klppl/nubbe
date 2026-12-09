@@ -148,12 +148,14 @@ CREATE TABLE Message (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	target INTEGER NOT NULL,
 	raw TEXT NOT NULL,
+	msgid TEXT,
 	time TEXT NOT NULL,
 	sender TEXT NOT NULL,
 	text TEXT,
 	FOREIGN KEY(target) REFERENCES MessageTarget(id)
 );
 
+CREATE INDEX MessageMsgIDIndex ON Message(target, msgid) WHERE msgid IS NOT NULL;
 CREATE INDEX MessageIndex ON Message(target, time);
 CREATE INDEX Message_target_index ON Message(target);
 

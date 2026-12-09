@@ -160,4 +160,10 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN away_nick VARCHAR(255);
 		ALTER TABLE "Network" ADD COLUMN buffextras BOOLEAN;
 	`,
+	postgresIndexedMsgIDMigration,
 }
+
+const postgresIndexedMsgIDMigration = `
+	ALTER TABLE "Message" ADD COLUMN msgid TEXT;
+	CREATE INDEX MessageMsgIDIndex ON "Message"(target, md5(msgid)) WHERE msgid IS NOT NULL;
+`

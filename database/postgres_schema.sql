@@ -158,11 +158,13 @@ CREATE TABLE "Message" (
 	id SERIAL PRIMARY KEY,
 	target INTEGER NOT NULL REFERENCES "MessageTarget"(id) ON DELETE CASCADE,
 	raw TEXT NOT NULL,
+	msgid TEXT,
 	time TIMESTAMP WITH TIME ZONE NOT NULL,
 	sender TEXT NOT NULL,
 	text TEXT,
 	text_search tsvector GENERATED ALWAYS AS (to_tsvector('@SCHEMA_PREFIX@search_simple', text)) STORED
 );
+CREATE INDEX MessageMsgIDIndex ON "Message"(target, md5(msgid)) WHERE msgid IS NOT NULL;
 CREATE INDEX "MessageIndex" ON "Message" (target, time);
 CREATE INDEX "Message_target_index" ON "MessageTarget" (target);
 CREATE INDEX "MessageSearchIndex" ON "Message" USING GIN (text_search);

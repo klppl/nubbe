@@ -264,6 +264,7 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN away_nick TEXT;
 		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
 	`,
+	sqliteIndexedMsgIDMigration,
 }
 
 const sqliteMessageIDMigration = `
@@ -302,4 +303,9 @@ CREATE TRIGGER MessageFTSUpdate AFTER UPDATE ON Message BEGIN
 END;
 
 INSERT INTO MessageFTS(MessageFTS) VALUES ('rebuild');
+`
+
+const sqliteIndexedMsgIDMigration = `
+	ALTER TABLE Message ADD COLUMN msgid TEXT;
+	CREATE INDEX MessageMsgIDIndex ON Message(target, msgid) WHERE msgid IS NOT NULL;
 `

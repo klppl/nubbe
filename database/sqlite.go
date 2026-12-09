@@ -133,6 +133,11 @@ func (db *SqliteDB) upgrade() error {
 					return fmt.Errorf("failed to seed SQLite message sequence: %w", err)
 				}
 			}
+			if sqliteMigrations[i] == sqliteIndexedMsgIDMigration {
+				if err := backfillMessageTags(tx, `Message`, `UPDATE Message SET msgid = ? WHERE id = ?`); err != nil {
+					return fmt.Errorf("failed to backfill msgid tags: %w", err)
+				}
+			}
 		}
 	}
 

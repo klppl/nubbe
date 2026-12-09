@@ -129,6 +129,11 @@ func (db *PostgresDB) upgrade() error {
 			if _, err := tx.Exec(db.template(postgresMigrations[i])); err != nil {
 				return fmt.Errorf("failed to execute migration #%v: %v", i, err)
 			}
+			if postgresMigrations[i] == postgresIndexedMsgIDMigration {
+				if err := backfillMessageTags(tx, `"Message"`, `UPDATE "Message" SET msgid = $1 WHERE id = $2`); err != nil {
+					return fmt.Errorf("failed to backfill msgid tags: %w", err)
+				}
+			}
 		}
 	}
 
