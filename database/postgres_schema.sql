@@ -200,3 +200,12 @@ CREATE TABLE BrowserTOTP (
     last_counter BIGINT NOT NULL,
     recovery_hashes TEXT NOT NULL
 );
+
+CREATE TABLE AppPassword (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (user_id, name)
+);
