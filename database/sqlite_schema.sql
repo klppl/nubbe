@@ -212,3 +212,10 @@ CREATE TABLE AdminAudit (
     outcome TEXT NOT NULL
 );
 CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
+
+CREATE TABLE BrowserTOTP (
+    user_id INTEGER PRIMARY KEY REFERENCES User(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    last_counter BIGINT NOT NULL,
+    recovery_hashes TEXT NOT NULL
+);
