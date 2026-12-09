@@ -544,7 +544,8 @@ The following directives are supported:
 		1024, default 5). *timeout* <duration>: ban duration (default 15m).
 		*window* <duration>: period failures are counted over (default
 		15m). *allow* <ip-or-cidr...>: addresses never banned; may be
-		repeated.
+		repeated. Active bans are persisted in the database across restarts
+		and configuration changes.
 
 	*highlight*
 		*keyword* <text...>: a keyword that triggers a notice from

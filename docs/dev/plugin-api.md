@@ -171,9 +171,17 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   `Host.Setting(user, network, key)` (stored value or default) and write them
   with `Host.SetSetting`. `secret` values are write-only for users.
 - **Storage.** `Host.Store()` is persistent key-value storage private to the
-  plugin, per user and optionally per network (`network ""` is user-wide).
-  It lives in the `PluginData` table and is deleted with the user or network.
-  Reads come from memory; writes hit the database synchronously.
+  plugin, per user and optionally per network (`network ""` is user-wide),
+  stored in `PluginData` and deleted with the user or network. Passing both
+  `user == ""` and `network == ""` stores server-wide plugin data in
+  `server_plugin_data` (used by `fail2ban` to persist active bans across
+  restarts and config changes). Reads come from memory; writes hit the
+  database synchronously.
+- **Prometheus metrics.** `Host.Counter(name, help)` returns a monotonically
+  increasing `plugin.Counter` exported as `nubbe_plugin_<plugin>_<name>` when
+  a Prometheus listener is configured. Repeated calls (including after plugin
+  reloads or reconfigurations) reuse the same collector without duplicate
+  registration errors. Used by `fail2ban` and `webhook`.
 - **Holding joins.** From `OnUpstreamConnected`, `ev.HoldJoins()` delays
   rejoining saved channels until the returned release function is called (from
   any goroutine) or 30 seconds pass. Use it to authenticate with services or

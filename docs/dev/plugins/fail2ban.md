@@ -44,6 +44,18 @@ exposes:
 
 The plugin uses the remote IP reported by the IRC listener. If multiple clients
 share a source IPv4 address or IPv6 /64, they share the failure count and ban.
-Nubbe checks bans at connection time and during pre-registration SASL. State
-expires in memory and is cleared on restart. At the 4,096-entry limit, new
-sources replace the oldest non-banned entries.
+Nubbe checks bans at connection time and during pre-registration SASL. Active
+bans are persisted in server-wide plugin storage (`server_plugin_data`, via
+`Host.Store()` with `user == ""` and `network == ""`) so they survive daemon
+restarts and `fail2ban` configuration changes; expired bans and newly
+allowlisted addresses are pruned automatically on load. Recent non-banned
+failure counts remain in memory. At the 4,096-entry limit, new sources replace
+the oldest non-banned entries.
+
+## Prometheus metrics
+
+Registered via `Host.Counter` in `Init`:
+
+- `nubbe_plugin_fail2ban_bans_total`: total IP bans created (automatic and manual).
+- `nubbe_plugin_fail2ban_blocks_total`: total connection attempts blocked by an active ban.
+- `nubbe_plugin_fail2ban_failures_total`: total failed authentication attempts recorded.

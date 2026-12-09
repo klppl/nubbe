@@ -153,8 +153,13 @@ type Plugin struct {
 	queue   chan deliveryJob
 	dropped atomic.Int64
 
-	statsMu sync.Mutex
-	stats   map[string]*userStats
+	statsMu               sync.Mutex
+	stats                 map[string]*userStats
+	sentMetric            plugin.Counter
+	failedMetric          plugin.Counter
+	droppedMetric         plugin.Counter
+	rateLimitedMetric     plugin.Counter
+	quietSuppressedMetric plugin.Counter
 }
 
 var (
@@ -173,20 +178,25 @@ var (
 // New returns a new webhook plugin instance with default settings.
 func New() plugin.Plugin {
 	return &Plugin{
-		queueSize:            defaultQueueSize,
-		rateLimit:            defaultRateLimit,
-		rateWindow:           defaultRateWindow,
-		httpTimeout:          defaultHTTPTimeout,
-		maxRetries:           defaultMaxRetries,
-		maxConcurrent:        defaultMaxConcurrent,
-		maxPerUserConcurrent: defaultMaxPerUserConcurrent,
-		perUserQueueSize:     defaultPerUserQueueSize,
-		pruneInterval:        defaultLimiterPruneInterval,
-		retryBackoffs:        defaultRetryBackoffs,
-		nowFn:                time.Now,
-		nicks:                make(map[userNet]string),
-		queue:                make(chan deliveryJob, defaultQueueSize),
-		stats:                make(map[string]*userStats),
+		queueSize:             defaultQueueSize,
+		rateLimit:             defaultRateLimit,
+		rateWindow:            defaultRateWindow,
+		httpTimeout:           defaultHTTPTimeout,
+		maxRetries:            defaultMaxRetries,
+		maxConcurrent:         defaultMaxConcurrent,
+		maxPerUserConcurrent:  defaultMaxPerUserConcurrent,
+		perUserQueueSize:      defaultPerUserQueueSize,
+		pruneInterval:         defaultLimiterPruneInterval,
+		retryBackoffs:         defaultRetryBackoffs,
+		nowFn:                 time.Now,
+		nicks:                 make(map[userNet]string),
+		queue:                 make(chan deliveryJob, defaultQueueSize),
+		stats:                 make(map[string]*userStats),
+		sentMetric:            plugin.NoopCounter(),
+		failedMetric:          plugin.NoopCounter(),
+		droppedMetric:         plugin.NoopCounter(),
+		rateLimitedMetric:     plugin.NoopCounter(),
+		quietSuppressedMetric: plugin.NoopCounter(),
 	}
 }
 
@@ -326,6 +336,16 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	}
 	p.mu.Unlock()
 
+	if host != nil {
+		p.statsMu.Lock()
+		p.sentMetric = host.Counter("sent_total", "Total number of webhook notifications delivered successfully.")
+		p.failedMetric = host.Counter("failed_total", "Total number of failed webhook notification deliveries.")
+		p.droppedMetric = host.Counter("dropped_total", "Total number of webhook notifications dropped due to full queues.")
+		p.rateLimitedMetric = host.Counter("rate_limited_total", "Total number of webhook notifications suppressed by per-user rate limiting.")
+		p.quietSuppressedMetric = host.Counter("quiet_suppressed_total", "Total number of webhook notifications suppressed during quiet hours.")
+		p.statsMu.Unlock()
+	}
+
 	go p.runWorker(ctx)
 	return nil
 }
@@ -421,7 +441,11 @@ func (p *Plugin) statsLocked(user string) *userStats {
 func (p *Plugin) recordSent(user string) {
 	p.statsMu.Lock()
 	p.statsLocked(user).sent++
+	c := p.sentMetric
 	p.statsMu.Unlock()
+	if c != nil {
+		c.Inc()
+	}
 }
 
 func (p *Plugin) recordFailed(user, rawURL string, err error) {
@@ -430,19 +454,40 @@ func (p *Plugin) recordFailed(user, rawURL string, err error) {
 	st.failed++
 	st.lastErrAt = p.now().UTC()
 	st.lastErrMsg = sanitizeErr(err, rawURL)
+	c := p.failedMetric
 	p.statsMu.Unlock()
+	if c != nil {
+		c.Inc()
+	}
 }
 
 func (p *Plugin) recordDropped(user string) {
 	p.statsMu.Lock()
 	p.statsLocked(user).dropped++
+	c := p.droppedMetric
 	p.statsMu.Unlock()
+	if c != nil {
+		c.Inc()
+	}
 }
 
 func (p *Plugin) recordRateLimited(user string) {
 	p.statsMu.Lock()
 	p.statsLocked(user).rateLimited++
+	c := p.rateLimitedMetric
 	p.statsMu.Unlock()
+	if c != nil {
+		c.Inc()
+	}
+}
+
+func (p *Plugin) recordQuietSuppressed() {
+	p.statsMu.Lock()
+	c := p.quietSuppressedMetric
+	p.statsMu.Unlock()
+	if c != nil {
+		c.Inc()
+	}
 }
 
 func (p *Plugin) snapshotStats(user string) userStats {
@@ -877,6 +922,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 	now := p.now()
 	if inQuietHours(ev.Host, ev.User, now) {
+		p.recordQuietSuppressed()
 		return plugin.Continue
 	}
 
@@ -1178,6 +1224,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 				return
 			}
 			if inQuietHours(p.host, user, now) {
+				p.recordQuietSuppressed()
 				return
 			}
 			dest := p.resolveDestination(p.host, user, st.lastNetwork, "", true, "")

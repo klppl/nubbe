@@ -107,3 +107,13 @@ Settings can be edited via the web admin UI, `BouncerServ`
   when saving the setting) and dialed by resolved IP literal to prevent DNS
   rebinding. Redirects to non-HTTP(S) schemes or disallowed IP ranges are
   refused.
+
+## Prometheus metrics
+
+Registered via `Host.Counter` in `Init`:
+
+- `nubbe_plugin_webhook_sent_total`: total webhook notifications delivered successfully.
+- `nubbe_plugin_webhook_failed_total`: total failed webhook notification deliveries.
+- `nubbe_plugin_webhook_dropped_total`: total notifications dropped because a queue was full.
+- `nubbe_plugin_webhook_rate_limited_total`: total notifications suppressed by per-user rate limiting.
+- `nubbe_plugin_webhook_quiet_suppressed_total`: total notifications suppressed during quiet hours.

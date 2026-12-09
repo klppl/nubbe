@@ -74,6 +74,9 @@ type Database interface {
 	ListServerSettings(context.Context) (map[string]string, error)
 	StoreServerSetting(context.Context, string, string) error
 	DeleteServerSetting(context.Context, string) error
+	ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error)
+	StoreServerPluginData(ctx context.Context, plugin, key, value string) error
+	DeleteServerPluginData(ctx context.Context, plugin, key string) error
 
 	ListPluginData(ctx context.Context, userID int64) ([]PluginData, error)
 	StorePluginData(ctx context.Context, userID int64, d *PluginData) error

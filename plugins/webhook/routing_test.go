@@ -247,4 +247,16 @@ func TestQuietHoursAndTimezone(t *testing.T) {
 	if _, err := env.Command("alice", "libera", false, "webhook", "quiet", "off"); err != nil {
 		t.Fatalf("webhook quiet off: %v", err)
 	}
+
+	if got := env.Backend.CounterValue(pluginName, "quiet_suppressed_total"); got != 1 {
+		t.Fatalf("quiet_suppressed_total = %d, want 1", got)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if env.Backend.CounterValue(pluginName, "sent_total") == 2 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("sent_total = %d, want 2", env.Backend.CounterValue(pluginName, "sent_total"))
 }

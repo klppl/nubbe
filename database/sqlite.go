@@ -1681,3 +1681,21 @@ func (db *SqliteDB) DeleteServerSetting(ctx context.Context, key string) error {
 	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
 	return err
 }
+func (db *SqliteDB) ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return listServerPluginData(ctx, db.db, plugin)
+}
+func (db *SqliteDB) StoreServerPluginData(ctx context.Context, plugin, key, value string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return storeServerPluginData(ctx, db.db, plugin, key, value)
+}
+func (db *SqliteDB) DeleteServerPluginData(ctx context.Context, plugin, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
+	defer cancel()
+
+	return deleteServerPluginData(ctx, db.db, plugin, key)
+}
