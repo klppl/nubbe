@@ -106,6 +106,9 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, err := s.svc.Authenticate(r.Context(), username, password)
+	if verifier, ok := s.svc.(adminapi.BrowserTwoFactor); ok && err == nil {
+		err = verifier.VerifyBrowserTOTP(r.Context(), *user, r.PostForm.Get("otp"))
+	}
 	<-s.authSlots
 	if err != nil {
 		if errors.Is(err, adminapi.ErrUnauthorized) {
@@ -113,7 +116,7 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 				basePageData: basePageData{
 					Title:     "Sign in — Nubbe admin",
 					CSRFToken: csrfCookie.Value,
-					Error:     "Invalid username or password.",
+					Error:     "Invalid username, password, or two-factor code.",
 				},
 				Username: username,
 			}
@@ -222,18 +225,19 @@ func (s *server) handleUsersList(w http.ResponseWriter, r *http.Request) {
 
 type userFormData struct {
 	basePageData
-	IsNew             bool
-	CanEditPrivileged bool
-	Username          string
-	Nick              string
-	Realname          string
-	AwayMessage       string
-	AwayDelay         string
-	AwayNick          string
-	Buffextras        bool
-	Admin             bool
-	Enabled           bool
-	MaxNetworks       string
+	IsNew              bool
+	CanEditPrivileged  bool
+	TwoFactorAvailable bool
+	Username           string
+	Nick               string
+	Realname           string
+	AwayMessage        string
+	AwayDelay          string
+	AwayNick           string
+	Buffextras         bool
+	Admin              bool
+	Enabled            bool
+	MaxNetworks        string
 }
 
 func (s *server) handleUserNewGet(w http.ResponseWriter, r *http.Request) {
@@ -347,20 +351,22 @@ func (s *server) handleUserEditGet(w http.ResponseWriter, r *http.Request) {
 	if !ac.user.Admin {
 		nav = "account"
 	}
+	_, hasTwoFactor := s.svc.(adminapi.BrowserTwoFactor)
 	d := userFormData{
-		basePageData:      s.newBaseData(r, "Edit user — Nubbe admin", nav),
-		IsNew:             false,
-		CanEditPrivileged: ac.user.Admin,
-		Username:          us.Username,
-		Nick:              us.Nick,
-		Realname:          us.Realname,
-		AwayMessage:       us.AwayMessage,
-		AwayDelay:         strconv.Itoa(us.AwayDelay),
-		AwayNick:          us.AwayNick,
-		Buffextras:        us.Buffextras,
-		Admin:             us.Admin,
-		Enabled:           us.Enabled,
-		MaxNetworks:       strconv.Itoa(us.MaxNetworks),
+		TwoFactorAvailable: hasTwoFactor,
+		basePageData:       s.newBaseData(r, "Edit user — Nubbe admin", nav),
+		IsNew:              false,
+		CanEditPrivileged:  ac.user.Admin,
+		Username:           us.Username,
+		Nick:               us.Nick,
+		Realname:           us.Realname,
+		AwayMessage:        us.AwayMessage,
+		AwayDelay:          strconv.Itoa(us.AwayDelay),
+		AwayNick:           us.AwayNick,
+		Buffextras:         us.Buffextras,
+		Admin:              us.Admin,
+		Enabled:            us.Enabled,
+		MaxNetworks:        strconv.Itoa(us.MaxNetworks),
 	}
 	s.renderPage(w, http.StatusOK, "user_form", d)
 }
@@ -390,17 +396,19 @@ func (s *server) handleUserEditPost(w http.ResponseWriter, r *http.Request) {
 	if !ac.user.Admin {
 		nav = "account"
 	}
+	_, hasTwoFactor := s.svc.(adminapi.BrowserTwoFactor)
 	d := userFormData{
-		basePageData:      s.newBaseData(r, "Edit user — Nubbe admin", nav),
-		IsNew:             false,
-		CanEditPrivileged: ac.user.Admin,
-		Username:          target,
-		Nick:              nick,
-		Realname:          realname,
-		AwayMessage:       awayMessage,
-		AwayDelay:         awayDelayRaw,
-		AwayNick:          awayNick,
-		Buffextras:        buffextras,
+		TwoFactorAvailable: hasTwoFactor,
+		basePageData:       s.newBaseData(r, "Edit user — Nubbe admin", nav),
+		IsNew:              false,
+		CanEditPrivileged:  ac.user.Admin,
+		Username:           target,
+		Nick:               nick,
+		Realname:           realname,
+		AwayMessage:        awayMessage,
+		AwayDelay:          awayDelayRaw,
+		AwayNick:           awayNick,
+		Buffextras:         buffextras,
 	}
 
 	params := adminapi.UserParams{

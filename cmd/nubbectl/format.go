@@ -209,6 +209,9 @@ func formatNetworkShow(w io.Writer, format string, n *adminapi.NetworkStatus) er
 	if n.LastError != "" {
 		fmt.Fprintf(tw, "LastError:\t%s\n", n.LastError)
 	}
+	if n.LastConnect != nil {
+		fmt.Fprintf(tw, "LastConnect:\t%s\n", n.LastConnect.Summary())
+	}
 	return tw.Flush()
 }
 

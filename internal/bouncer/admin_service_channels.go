@@ -232,7 +232,8 @@ func (s *adminService) GetChannel(ctx context.Context, username string, networkI
 	return nil, &channelNotFoundError{name}
 }
 
-func (s *adminService) CreateChannel(ctx context.Context, username string, networkID int64, name string, p adminapi.ChannelParams) error {
+func (s *adminService) CreateChannel(ctx context.Context, username string, networkID int64, name string, p adminapi.ChannelParams) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "channel.create", auditNetwork(username, networkID), auditErr) }()
 	ch := &database.Channel{Name: name}
 	if err := applyChannelParams(ch, p); err != nil {
 		return err
@@ -266,7 +267,8 @@ func (s *adminService) CreateChannel(ctx context.Context, username string, netwo
 	return err
 }
 
-func (s *adminService) UpdateChannel(ctx context.Context, username string, networkID int64, name string, p adminapi.ChannelParams) error {
+func (s *adminService) UpdateChannel(ctx context.Context, username string, networkID int64, name string, p adminapi.ChannelParams) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "channel.update", auditNetwork(username, networkID), auditErr) }()
 	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
 		ch := net.channels.Get(name)
 		if ch == nil {
@@ -304,7 +306,8 @@ func (s *adminService) UpdateChannel(ctx context.Context, username string, netwo
 	return err
 }
 
-func (s *adminService) DeleteChannel(ctx context.Context, username string, networkID int64, name string) error {
+func (s *adminService) DeleteChannel(ctx context.Context, username string, networkID int64, name string) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "channel.delete", auditNetwork(username, networkID), auditErr) }()
 	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
 		ch := net.channels.Get(name)
 		if ch == nil {

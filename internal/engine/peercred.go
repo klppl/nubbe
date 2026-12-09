@@ -11,9 +11,9 @@ import (
 // peer-credential socket option.
 var errPeerCredUnsupported = errors.New("peer credentials are not supported on this platform")
 
-// peerUID returns the user ID of the process at the other end of a Unix
+// PeerUID returns the user ID of the process at the other end of a Unix
 // socket connection.
-func peerUID(conn *net.UnixConn) (int, error) {
+func PeerUID(conn *net.UnixConn) (int, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return 0, err
@@ -36,7 +36,7 @@ func (e *Engine) checkPeer(conn net.Conn) error {
 	if !ok {
 		return nil
 	}
-	uid, err := peerUID(uc)
+	uid, err := PeerUID(uc)
 	if errors.Is(err, errPeerCredUnsupported) {
 		return nil
 	} else if err != nil {

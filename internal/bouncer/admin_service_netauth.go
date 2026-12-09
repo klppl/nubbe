@@ -73,7 +73,10 @@ func (s *adminService) SetNetworkSASLPlain(ctx context.Context, username string,
 	return s.SetNetworkSASLPassword(ctx, username, networkID, "PLAIN", saslUser, saslPass)
 }
 
-func (s *adminService) SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, saslPass string) error {
+func (s *adminService) SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, saslPass string) (auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-sasl.set", auditNetwork(username, networkID), auditErr)
+	}()
 	if !adminapi.IsSASLPasswordMechanism(mechanism) {
 		return adminapi.InvalidError(fmt.Sprintf("unsupported SASL mechanism %q (want one of %s)", mechanism, strings.Join(adminapi.SASLPasswordMechanisms, ", ")))
 	}
@@ -86,7 +89,10 @@ func (s *adminService) SetNetworkSASLPassword(ctx context.Context, username stri
 	return err
 }
 
-func (s *adminService) ResetNetworkSASL(ctx context.Context, username string, networkID int64) error {
+func (s *adminService) ResetNetworkSASL(ctx context.Context, username string, networkID int64) (auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-sasl.reset", auditNetwork(username, networkID), auditErr)
+	}()
 	_, err := networkAuthCall(ctx, s, username, networkID, true, func(record *database.Network) (struct{}, error) {
 		record.SASL = database.SASL{}
 		return struct{}{}, nil
@@ -94,7 +100,10 @@ func (s *adminService) ResetNetworkSASL(ctx context.Context, username string, ne
 	return err
 }
 
-func (s *adminService) GenerateNetworkCert(ctx context.Context, username string, networkID int64, keyType string, bits int) (*adminapi.CertFingerprints, error) {
+func (s *adminService) GenerateNetworkCert(ctx context.Context, username string, networkID int64, keyType string, bits int) (_ *adminapi.CertFingerprints, auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-certificate.generate", auditNetwork(username, networkID), auditErr)
+	}()
 	key, cert, err := certfp.Generate(keyType, bits)
 	if err != nil {
 		return nil, err
@@ -157,7 +166,8 @@ func (s *adminService) ListDeviceCertificates(ctx context.Context, username stri
 	return out, nil
 }
 
-func (s *adminService) DeleteDeviceCertificate(ctx context.Context, username string, id int64) error {
+func (s *adminService) DeleteDeviceCertificate(ctx context.Context, username string, id int64) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "credentials.device-certificate.delete", username, auditErr) }()
 	if u := s.lookupUser(username); u != nil {
 		// Serialize the ID lookup and deletion with BouncerServ registration.
 		_, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {

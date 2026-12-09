@@ -84,7 +84,8 @@ func (s *adminService) ResetServerSetting(ctx context.Context, key string) error
 	return s.changeServerSetting(ctx, key, nil)
 }
 
-func (s *adminService) changeServerSetting(ctx context.Context, key string, value *string) error {
+func (s *adminService) changeServerSetting(ctx context.Context, key string, value *string) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "server.setting.update", key, auditErr) }()
 	srv := s.srv
 	srv.settingsMu.Lock()
 	defer srv.settingsMu.Unlock()

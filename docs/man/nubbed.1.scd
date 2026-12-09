@@ -198,7 +198,11 @@ The following directives are supported:
 	The web administration UI is only served if one of the _+admin_ HTTP
 	listeners above is configured. Users log in with their bouncer username
 	and password, checked by the configured *auth* backend; disabled users
-	cannot log in. Users with the admin flag can manage all users, their
+	cannot log in. Accounts can enroll an authenticator on the web admin
+	two-factor page. Save the one-use recovery codes when enabling it. An
+	administrator can reset enrollment. The account configuration page
+	exports JSON and previews an additive import into an existing account.
+	Users with the admin flag can manage all users, their
 	networks and view daemon logs; other users can only edit their own
 	account and manage their own networks. Session cookies are marked
 	_Secure_ on _https+admin_ and _http+admin+unix_ listeners, so the reverse
@@ -246,7 +250,8 @@ The following directives are supported:
 
 	- _db_ stores messages in the database. A full-text search index is used to
 	  speed up search queries. _chathistory_ requests can use _msgid=_
-	  references to the message IDs sent by the IRC server.
+	  references to the message IDs sent by the IRC server. The database
+	  indexes those references, including ones from existing stored history.
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags
@@ -397,12 +402,19 @@ The following directives are supported:
 	For instance, "30d" disables users 30 days after they last disconnect from
 	the bouncer.
 
+*audit-log-expiry* <duration>
+	Keep administrative audit entries for a positive decimal duration with a
+	"d" suffix. The default is "90d". View entries in the web admin or through
+	_nubbectl api server audit_.
+
 *message-expiry* <duration>
 	Automatically delete messages older than the specified duration.
 
 	The duration is a positive decimal number followed by the unit "d"
 	(days). For instance, "30d" deletes messages with timestamps older than
-	30 days. Messages are deleted once per day.
+	30 days. Messages are deleted once per day. Use _History usage_ in the
+	web admin or _nubbectl api server history-usage -expiry 30d_ to preview
+	a policy before changing it.
 
 	Note: When using _db sqlite3_ and _message-store db_, SQLite does not
 	automatically reclaim disk space after deletion. Run _VACUUM_ manually
@@ -535,16 +547,19 @@ The following directives are supported:
 	Bundled plugins (see <https://klppl.github.io/nubbe/plugins/> for each
 	one's per-user settings and commands):
 
+	- _autoop_: auto-op (+o) and auto-voice (+v) for trusted nick!user@host masks
 	- _autoreply_: replies once to private messages while the user is away
 	- _clientnotify_: notices when a client logs in from a new IP address
 	- _fail2ban_: bans IP addresses after repeated failed logins
 	- _fish_: FiSH (Blowfish) encryption of channels and private messages
-	- _highlight_: server-wide keyword alerts
-	- _ignore_: drops messages from ignored masks
+	- _flooddetach_: pauses forwarding flooding channels to clients until traffic calms down (opt-in)
+	- _highlight_: server-wide and per-user highlight rules with a persistent highlight inbox
+	- _ignore_: drops messages from ignored masks (timed, per-channel, optional SILENCE)
+	- _kickrejoin_: rejoins channels after a kick with delay and max attempts (opt-in)
 	- _nickserv_: identifies to NickServ and regains the nick
 	- _qauth_: logs in to QuakeNet's Q and sets the hidden host mode
 	- _watch_: last-seen times and alerts for chosen nicks
-	- _webhook_: push notifications to ntfy, Discord, Slack or any URL
+	- _webhook_: push notifications to ntfy, Discord, Slack or any URL (routing, custom headers, quiet hours)
 
 	Only these plugins take options in the block; the others accept none:
 
@@ -553,7 +568,8 @@ The following directives are supported:
 		1024, default 5). *timeout* <duration>: ban duration (default 15m).
 		*window* <duration>: period failures are counted over (default
 		15m). *allow* <ip-or-cidr...>: addresses never banned; may be
-		repeated.
+		repeated. Active bans are persisted in the database across restarts
+		and configuration changes.
 
 	*highlight*
 		*keyword* <text...>: a keyword that triggers a notice from
@@ -797,7 +813,13 @@ character.
 	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_);
 	"TLS via STS" when a plain-text network was upgraded by the server's STS
 	policy.
-	Networks with a proxy are tagged "via proxy <host:port>".
+	Networks with a proxy are tagged "via proxy <host:port>". With
+	_upstream-engine_, a connected network also says whether its connection
+	is new or was resumed through *nubbe-engine*(1), how long it was
+	detached, how many buffered lines were replayed, and whether the buffer
+	overflowed so that messages may have been missed. After the engine lost
+	the connection, it says how many saved messages *nubbe-engine*(1)
+	recovered (_-buffer-dir_).
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.
@@ -1098,6 +1120,24 @@ character.
 
 *user delete-upload* <upload-id> [username]
 	Delete a filesystem upload. Only administrators can target other accounts.
+
+*server history-usage* [duration]
+	Show message counts and storage by network. Preview the configured
+	expiry or a proposed duration such as _30d_. Use _0_ to preview disabling
+	expiry.
+
+*app-password create* <device-name> [username]
+	Create a per-device password for IRC PASS or SASL PLAIN. Copy it from
+	the response. It is shown once.
+
+*app-password list* [username]
+	List app password IDs and device names.
+
+*app-password revoke* <id> [username]
+	Invalidate the credential and close IRC sessions that use it.
+
+*user history-usage* [username]
+	Show history storage and the current expiry preview for an account.
 
 *server uploads*
 	Show total filesystem upload usage and quota. Administrators only.

@@ -137,7 +137,8 @@ func (s *adminService) UpdateServerPluginConfig(ctx context.Context, name string
 // reset (values == nil) into the persisted server plugin config under pluginMu,
 // preserving existing options even for untyped configurable plugins whose
 // values are not returned by ListServerPlugins.
-func (s *adminService) updateServerPluginOption(ctx context.Context, name, key string, values []string) error {
+func (s *adminService) updateServerPluginOption(ctx context.Context, name, key string, values []string) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "server.plugin.config", name, auditErr) }()
 	srv := s.srv
 	srv.pluginMu.Lock()
 	defer srv.pluginMu.Unlock()
@@ -204,7 +205,8 @@ func (s *adminService) UnloadServerPlugin(ctx context.Context, name string) erro
 	return s.changeServerPlugin(ctx, name, nil, "unload")
 }
 
-func (s *adminService) changeServerPlugin(ctx context.Context, name string, cfg map[string][]string, operation string) error {
+func (s *adminService) changeServerPlugin(ctx context.Context, name string, cfg map[string][]string, operation string) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "server.plugin."+operation, name, auditErr) }()
 	srv := s.srv
 	srv.pluginMu.Lock()
 	defer srv.pluginMu.Unlock()

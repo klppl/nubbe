@@ -61,6 +61,9 @@
 							{{if eq .State "connected"}}
 							<span class="muted">({{.Channels}} ch, since {{formatTime .ConnectedSince}})</span>
 							{{end}}
+							{{if and .LastConnect .LastConnect.Engine}}
+							<span class="{{if .LastConnect.Gap}}err-text{{else}}muted{{end}}">{{.LastConnect.Summary}}</span>
+							{{end}}
 							{{if .LastError}}
 							<span class="err-text">{{.LastError}}</span>
 							{{end}}

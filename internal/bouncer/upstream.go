@@ -264,6 +264,11 @@ type upstreamConn struct {
 	// resumeState is set when the engine resumed a detached session: the
 	// connection is already registered.
 	resumeState *engineproto.SessionState
+	// recoveredLines are lines nubbe-engine saved for an earlier
+	// connection it lost (buffer persistence), delivered once registered;
+	// recovered is set if the engine recovered anything.
+	recoveredLines []string
+	recovered      bool
 	// resumeBuffered counts the buffered lines still to be handled after a
 	// resume, see finishResume.
 	resumeBuffered int
@@ -468,6 +473,9 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			if uc.resumeState == nil {
 				uc.resumeState = &engineproto.SessionState{}
 			}
+		} else if engineReply.Recovered > 0 || engineReply.RecoveredGap {
+			uc.recovered = true
+			uc.recoveredLines = engineReply.RecoveredLines
 		}
 	}
 	uc.lastRead.Store(time.Now().UnixNano())
@@ -571,7 +579,7 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 
 	client := &engineproto.Client{Path: path}
 	session := engineproto.SessionID(network.user.ID, network.ID)
-	conn, rep, err := client.Connect(ctx, session, opts)
+	conn, rep, err := client.ConnectRecover(ctx, session, opts)
 	if err != nil {
 		return nil, nil, engineError(path, err)
 	}
@@ -586,7 +594,7 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 	if err := client.Close(ctx, session, engineQuitMessage); err != nil && !engineproto.IsCode(err, engineproto.CodeNotFound) {
 		return nil, nil, engineError(path, err)
 	}
-	conn, rep, err = client.Connect(ctx, session, opts)
+	conn, rep, err = client.ConnectRecover(ctx, session, opts)
 	if err != nil {
 		return nil, nil, engineError(path, err)
 	}

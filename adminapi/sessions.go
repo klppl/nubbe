@@ -10,11 +10,13 @@ import (
 )
 
 type AccountSession struct {
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"`
-	ClientName string    `json:"client_name,omitempty"`
-	IP         string    `json:"ip,omitempty"`
-	Since      time.Time `json:"since"`
+	ID              string    `json:"id"`
+	Kind            string    `json:"kind"`
+	AppPasswordID   string    `json:"app_password_id,omitempty"`
+	AppPasswordName string    `json:"app_password_name,omitempty"`
+	ClientName      string    `json:"client_name,omitempty"`
+	IP              string    `json:"ip,omitempty"`
+	Since           time.Time `json:"since"`
 }
 
 // SessionService is shared by the administrative transports.

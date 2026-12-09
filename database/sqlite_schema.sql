@@ -153,12 +153,14 @@ CREATE TABLE Message (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	target INTEGER NOT NULL,
 	raw TEXT NOT NULL,
+	msgid TEXT,
 	time TEXT NOT NULL,
 	sender TEXT NOT NULL,
 	text TEXT,
 	FOREIGN KEY(target) REFERENCES MessageTarget(id)
 );
 
+CREATE INDEX MessageMsgIDIndex ON Message(target, msgid) WHERE msgid IS NOT NULL;
 CREATE INDEX MessageIndex ON Message(target, time);
 CREATE INDEX Message_target_index ON Message(target);
 
@@ -200,7 +202,40 @@ CREATE TABLE server_setting (
 	key TEXT PRIMARY KEY NOT NULL,
 	value TEXT NOT NULL
 );
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
 
 CREATE UNIQUE INDEX User_history_id ON User(history_id) WHERE history_id <> '';
 
 CREATE UNIQUE INDEX Network_history_id ON Network(history_id) WHERE history_id <> '';
+
+CREATE TABLE AppPassword (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES User(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, name)
+);
+
+CREATE TABLE BrowserTOTP (
+    user_id INTEGER PRIMARY KEY REFERENCES User(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    last_counter BIGINT NOT NULL,
+    recovery_hashes TEXT NOT NULL
+);
+
+CREATE TABLE AdminAudit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);

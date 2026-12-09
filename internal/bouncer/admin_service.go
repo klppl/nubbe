@@ -296,7 +296,8 @@ func (s *adminService) userStatus(ctx context.Context, record *database.User) (*
 	return st, nil
 }
 
-func (s *adminService) CreateUser(ctx context.Context, username string, p adminapi.UserParams) (*adminapi.User, error) {
+func (s *adminService) CreateUser(ctx context.Context, username string, p adminapi.UserParams) (_ *adminapi.User, auditErr error) {
+	defer func() { s.recordAudit(ctx, "user.create", username, auditErr) }()
 	if err := validateAdminUsername(username); err != nil {
 		return nil, err
 	}
@@ -374,7 +375,32 @@ func (s *adminService) CreateUser(ctx context.Context, username string, p admina
 	return &u, nil
 }
 
-func (s *adminService) UpdateUser(ctx context.Context, username string, p adminapi.UserParams) error {
+func (s *adminService) UpdateUser(ctx context.Context, username string, p adminapi.UserParams) (auditErr error) {
+	defer func() {
+		if p.Admin != nil {
+			action := "user.admin.revoke"
+			if *p.Admin {
+				action = "user.admin.grant"
+			}
+			s.recordAudit(ctx, action, username, auditErr)
+		}
+		if p.Enabled != nil {
+			action := "user.disable"
+			if *p.Enabled {
+				action = "user.enable"
+			}
+			s.recordAudit(ctx, action, username, auditErr)
+		}
+		if p.DisablePassword {
+			s.recordAudit(ctx, "credentials.password.disable", username, auditErr)
+		} else if p.Password != nil {
+			s.recordAudit(ctx, "credentials.password.set", username, auditErr)
+		}
+	}()
+	if s.selfDC != nil && s.selfDC.appPassword.ID != "" && (p.Password != nil || p.DisablePassword) {
+		return adminapi.ErrForbidden
+	}
+
 	if err := adminapi.CheckRevokeOnPasswordChange(p); err != nil {
 		return err
 	}
@@ -472,7 +498,17 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 	return s.srv.persistUserUpdate(ctx, record.ID, update)
 }
 
-func (s *adminService) DeleteUser(ctx context.Context, username string) error {
+func (s *adminService) DeleteUser(ctx context.Context, username string) (auditErr error) {
+	async := false
+	defer func() {
+		if !async {
+			s.recordAudit(ctx, "user.delete", username, auditErr)
+		}
+	}()
+	if s.selfDC != nil && s.selfDC.appPassword.ID != "" {
+		return adminapi.ErrForbidden
+	}
+
 	record, err := s.getUserRecord(ctx, username)
 	if err != nil {
 		return err
@@ -481,7 +517,6 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 	if err != nil {
 		return err
 	}
-	async := false
 	defer func() {
 		if !async {
 			release()
@@ -490,7 +525,7 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 	if u := s.lookupUser(username); u != nil {
 		if u == s.self {
 			async = true
-			s.deleteSelf(record.ID, release)
+			s.deleteSelf(context.WithoutCancel(ctx), record.ID, release)
 			return nil
 		}
 		if slices.Contains(s.busy, u) {
@@ -515,14 +550,11 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) error {
 // deleteSelf deletes the user the caller is running on. The user goroutine
 // can only stop once the caller returns, so the deletion completes
 // asynchronously.
-func (s *adminService) deleteSelf(id int64, release func()) {
+func (s *adminService) deleteSelf(ctx context.Context, id int64, release func()) {
 	u := s.self
 	logger := s.logger()
 	go func() {
 		defer release()
-		// Not bound to ctx: it is cancelled once the user's downstream
-		// connections are closed.
-		ctx := context.Background()
 		if err := u.stop(ctx); err != nil {
 			logger.Error("failed to stop user", "user", u.Username, "err", err)
 			return
@@ -533,6 +565,7 @@ func (s *adminService) deleteSelf(id int64, release func()) {
 		}
 		s.srv.forgetDebugTargets(u.Username)
 		s.srv.pluginData.invalidate(u.Username)
+		s.recordAudit(ctx, "user.delete", u.Username, nil)
 		logger.Info("user deleted itself", "user", u.Username)
 	}()
 }
@@ -585,7 +618,14 @@ func (s *adminService) CreateNetwork(ctx context.Context, username string, p adm
 }
 
 // createNetwork is like CreateNetwork, but returns the stored record.
-func (s *adminService) createNetwork(ctx context.Context, username string, p adminapi.NetworkParams) (*database.Network, error) {
+func (s *adminService) createNetwork(ctx context.Context, username string, p adminapi.NetworkParams) (created *database.Network, auditErr error) {
+	defer func() {
+		target := username
+		if created != nil {
+			target = auditNetwork(username, created.ID)
+		}
+		s.recordAudit(ctx, "network.create", target, auditErr)
+	}()
 	if p.Addr == nil || strings.TrimSpace(*p.Addr) == "" {
 		return nil, adminapi.InvalidError("network address is required")
 	}
@@ -630,7 +670,8 @@ func (s *adminService) UpdateNetwork(ctx context.Context, username string, id in
 }
 
 // updateNetwork is like UpdateNetwork, but returns the stored record.
-func (s *adminService) updateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) (*database.Network, error) {
+func (s *adminService) updateNetwork(ctx context.Context, username string, id int64, p adminapi.NetworkParams) (_ *database.Network, auditErr error) {
+	defer func() { s.recordAudit(ctx, "network.update", auditNetwork(username, id), auditErr) }()
 	if p.Addr != nil && strings.TrimSpace(*p.Addr) == "" {
 		return nil, adminapi.InvalidError("network address is required")
 	}
@@ -675,7 +716,8 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 	return updated, err
 }
 
-func (s *adminService) EditConnectCommands(ctx context.Context, username string, networkID int64, edit adminapi.ConnectCommandEdit) ([]string, error) {
+func (s *adminService) EditConnectCommands(ctx context.Context, username string, networkID int64, edit adminapi.ConnectCommandEdit) (_ []string, auditErr error) {
+	defer func() { s.recordAudit(ctx, "network.connect-commands", auditNetwork(username, networkID), auditErr) }()
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
 		return nil, err
@@ -703,7 +745,8 @@ func (s *adminService) EditConnectCommands(ctx context.Context, username string,
 	return redacted, err
 }
 
-func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) error {
+func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "network.delete", auditNetwork(username, id), auditErr) }()
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
 		return err
@@ -780,6 +823,10 @@ func liveUserStatus(u *user) *adminapi.UserStatus {
 		}
 		if net.lastError != nil {
 			ns.LastError = net.lastError.Error()
+		}
+		if net.lastConnect != nil {
+			info := *net.lastConnect
+			ns.LastConnect = &info
 		}
 		st.Networks = append(st.Networks, ns)
 	}

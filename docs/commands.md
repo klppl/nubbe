@@ -50,7 +50,7 @@ See [Plugins](plugins/) for what each plugin offers.
 
 | Command | Does |
 |---|---|
-| `network status` | List your networks and their connection state |
+| `network status` | List your networks and their connection state; with [`nubbe-engine`](engine), whether the last connect was resumed, how many buffered lines were replayed or saved messages recovered, and whether messages may have been missed |
 | `network create -addr <host> [-name <name>]` | Add a network |
 | `network update [name] -nick <nick> …` | Change a network (including `-auto-away`, `-away-message`, `-away-delay`, `-away-nick`, `-buffextras`). With filesystem history, renaming fails if the destination already has history. |
 | `network update [name] -proxy socks5://127.0.0.1:9050` | Connect through a SOCKS5 proxy (`-proxy ""` connects directly again) |
@@ -157,3 +157,18 @@ can also list and delete uploads for a specified account.
 
 The full list with every flag is in the
 [nubbed(1) man page](https://github.com/klppl/nubbe/blob/main/docs/man/nubbed.1.scd).
+
+### History storage
+
+`user history-usage [username]` shows the account's message counts and storage
+by network, with the current expiry preview. Administrators can use
+`server history-usage [duration]` to preview a server-wide policy such as
+`30d`. Pass `0` to preview disabling expiry.
+
+### App passwords
+
+Use `app-password create <device-name> [username]` to create a named IRC
+credential. Copy the password from the creation reply. Use
+`app-password list [username]` to find its ID, and
+`app-password revoke <id> [username]` to invalidate it and disconnect its
+active sessions. Administrators can specify another account.

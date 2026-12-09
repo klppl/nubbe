@@ -58,6 +58,9 @@ type HistoryQuery struct {
 	After  time.Time
 	Cursor string
 	Limit  int
+	// Export marks the pages of ExportHistory: the first one (without a
+	// cursor) is recorded in the audit log as a history export.
+	Export bool
 }
 
 // IsSearch reports whether q is a search rather than a browse.
@@ -86,6 +89,9 @@ type HistoryService interface {
 	ListHistoryTargets(ctx context.Context, username string, networkID int64) ([]HistoryTarget, error)
 	// QueryHistory returns messages oldest first.
 	QueryHistory(ctx context.Context, username string, networkID int64, q HistoryQuery) ([]HistoryMessage, error)
+	// HistoryUsage applies the current expiry to the preview when proposedExpiry
+	// is empty. A proposed duration of "0" previews disabling expiry.
+	HistoryUsage(ctx context.Context, username, proposedExpiry string) (HistoryUsage, error)
 }
 
 // HistoryFormats lists the export formats.
@@ -103,6 +109,7 @@ func ExportHistory(ctx context.Context, svc HistoryService, username string, net
 		max = MaxHistoryExport
 	}
 	q.Limit = min(MaxHistoryLimit, max)
+	q.Export = true
 	if err := q.Normalize(); err != nil {
 		return 0, err
 	}
@@ -181,4 +188,26 @@ func ctcpAction(text string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSuffix(rest, "\x01"), true
+}
+
+// HistoryUsage reports stored messages and the subset matching an expiry policy.
+type HistoryUsage struct {
+	Store           string           `json:"store"`
+	ExpirySupported bool             `json:"expiry_supported"`
+	Cutoff          *time.Time       `json:"cutoff,omitempty"`
+	Totals          HistoryCounts    `json:"totals"`
+	Networks        []HistoryNetwork `json:"networks"`
+}
+
+type HistoryCounts struct {
+	Messages        int64 `json:"messages"`
+	Bytes           int64 `json:"bytes"`
+	ExpiredMessages int64 `json:"expired_messages"`
+	ExpiredBytes    int64 `json:"expired_bytes"`
+}
+
+type HistoryNetwork struct {
+	Username string `json:"username"`
+	Network  string `json:"network"`
+	HistoryCounts
 }

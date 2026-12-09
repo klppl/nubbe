@@ -9,5 +9,7 @@
 	<a href="{{url "/server/traffic"}}"{{if eq .Tab "traffic"}} class="active"{{end}}>Traffic</a>
 	<a href="{{url "/server/broadcast"}}"{{if eq .Tab "broadcast"}} class="active"{{end}}>Broadcast</a>
 	<a href="{{url "/server/uploads"}}"{{if eq .Tab "uploads"}} class="active"{{end}}>Uploads</a>
+	<a href="{{url "/server/history-usage"}}"{{if eq .Tab "history"}} class="active"{{end}}>History usage</a>
+	<a href="{{url "/server/audit"}}"{{if eq .Tab "audit"}} class="active"{{end}}>Audit log</a>
 </nav>
 {{end}}

@@ -818,3 +818,33 @@ func (*Service) Uploads(context.Context, string) (adminapi.UploadUsage, error) {
 func (*Service) DeleteUpload(context.Context, string, string) error {
 	return adminapi.ErrUploadsUnavailable
 }
+
+func (*Service) HistoryUsage(context.Context, string, string) (adminapi.HistoryUsage, error) {
+	return adminapi.HistoryUsage{}, adminapi.InvalidError("history usage is unavailable")
+}
+
+func (*Service) ListAudit(context.Context, int) ([]adminapi.AuditEntry, error) {
+	return []adminapi.AuditEntry{}, nil
+}
+
+func (*Service) ListAppPasswords(context.Context, string) ([]adminapi.AppPassword, error) {
+	return []adminapi.AppPassword{}, nil
+}
+
+func (*Service) CreateAppPassword(context.Context, string, string) (adminapi.CreatedAppPassword, error) {
+	return adminapi.CreatedAppPassword{}, adminapi.ErrNotImplemented
+}
+
+func (*Service) RevokeAppPassword(context.Context, string, string) error {
+	return adminapi.ErrNotImplemented
+}
+
+func (*Service) ResetBrowserTOTP(context.Context, string) error { return adminapi.ErrNotImplemented }
+
+func (*Service) ExportAccountConfig(context.Context, string, bool) (adminapi.AccountConfig, error) {
+	return adminapi.AccountConfig{}, adminapi.ErrNotImplemented
+}
+
+func (*Service) ImportAccountConfig(context.Context, string, adminapi.AccountConfig, adminapi.AccountConfigImportOptions) (adminapi.AccountConfigSummary, error) {
+	return adminapi.AccountConfigSummary{}, adminapi.ErrNotImplemented
+}

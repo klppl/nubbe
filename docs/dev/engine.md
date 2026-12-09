@@ -36,9 +36,9 @@ sends host names unresolved to the proxy.
 
 | Op | Request fields | Reply / behavior |
 |---|---|---|
-| `connect` (`OpConnect`) | `session`, `dial` (`DialOptions`) | Replies with `resumed`, `state`, `local_addr`, `remote_addr`, then hands the socket over to raw `\r\n`-delimited IRC lines in both directions |
+| `connect` (`OpConnect`) | `session`, `dial` (`DialOptions`), optional `recover` | Replies with `resumed`, `state`, `local_addr`, `remote_addr` (and `recovered`, `recovered_gap`, `recovered_detached_at`, see [buffer persistence](#buffer-persistence)), then hands the socket over to raw `\r\n`-delimited IRC lines in both directions |
 | `close` (`OpClose`) | `session`, optional `quit` | Sends `QUIT` upstream, closes the session, replies `ok: true` |
-| `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`) for admin inspection |
+| `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`, including `buffered_bytes`) for admin inspection and `nubbectl engine list` |
 
 Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 `dial_failed`, `not_found`, `internal`) and human-readable `error`. A
@@ -100,3 +100,61 @@ reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
    sections release the lock with `defer`, and the reader, the stream writer
    and the request handler recover from panics: a panic closes only that
    session's IRC connection, which tears the session down.
+
+## Metrics
+
+`internal/engine/metrics.go` keeps event counters on the `Engine`
+(`counters`: connects, dial errors, resumes, ping timeouts, buffer gaps) and
+`Engine.Stats()` adds per-state gauges computed from the session map under
+each session lock. `Engine.Collector()` exposes them as a
+`prometheus.Collector`; `cmd/nubbe-engine/metrics.go` registers it with the Go
+and process collectors on a private registry when `-metrics-listen` is set.
+A buffer gap is counted when `bufferFrame` overflows a detached buffer or
+`queueFrame` detaches a stream that fell too far behind; carrying an existing
+gap into a new detach is not counted again.
+
+`nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
+`engineproto.Client` directly.
+
+## Resume diagnostics
+
+When a connection is in place (`eventUpstreamConnected`), `nubbed` stores
+`upstreamConn.connectInfo` on `network.lastConnect`
+(`internal/bouncer/resume_diag.go`): whether it went through the engine and,
+from `Reply.State`, the resume, `Buffered` count, `Gap` and `DetachedAt`. It
+is surfaced as `adminapi.NetworkStatus.LastConnect` (`last_connect` in JSON),
+whose `Summary()` is the text BouncerServ, the web admin and `nubbectl` show.
+
+## Buffer persistence
+
+`internal/engine/persist.go`, enabled by `Options.BufferDir` (`-buffer-dir`).
+
+- **File.** `<dir>/<hex(session ID)>.buf`: a JSON header line
+  (`persistHeader`: `v`, `session`, `detached_at`, `gap`) followed by the
+  buffered lines in replay form (with the `time` tag). `detach` opens it
+  (truncating) and `bufferFrame` appends each buffered line, under the session
+  lock. An overflow rewrites it as a header with `gap: true`. A write error
+  logs, closes and deletes the file; the memory buffer carries on.
+- **Sync.** `Options.BufferSync` > 0 marks files dirty and `syncLoop` fsyncs
+  them on a ticker (and once at shutdown); 0 fsyncs after each write.
+- **Lifetime.** `attach` of a resumed session and `OpClose` delete the file;
+  `expireDetached` deletes it after quitting the session, and `expire` scans
+  the directory once a minute for files of gone sessions older than
+  `MaxDetach`. `readServer` only closes the file when the IRC connection
+  ends, and shutdown leaves files in place.
+- **Recovery.** `connect` dials a new connection, then `takeRecovered` reads
+  and deletes the file if the request set `Recover` (otherwise it deletes
+  it). `take` re-applies the buffer limits and drops a trailing partial
+  line, setting `gap`. The frames are marked `recovered`: `attach` puts them
+  ahead of the queue and sets `Reply.Recovered`, `RecoveredGap`,
+  `RecoveredDetachedAt`; `delivered` does not track them and `bufferFrame`
+  drops them if the stream ends first.
+- **Protocol.** `Request.Recover` and the `Reply.Recovered*` fields are
+  optional, so the protocol version is unchanged: an older engine ignores
+  `recover`, and an older `nubbed` never sets it. `engineproto.Client`'s
+  `ConnectRecover` reads the recovered lines into `Reply.RecoveredLines`.
+- **nubbed.** `connectToUpstream` keeps them on `upstreamConn.recoveredLines`;
+  after registration, `deliverRecovered` (`upstream_recover.go`) runs the
+  `PRIVMSG`/`NOTICE` lines through `handleMessage` with `batch` and `label`
+  removed and non-channel targets rewritten to the current nick, sends a
+  service notice, and records the count in `network.lastConnect.Recovered`.

@@ -72,7 +72,14 @@ func (s *adminService) storePending(ctx context.Context, username string, networ
 	return err
 }
 
-func (s *adminService) ImportNetworkCert(ctx context.Context, username string, networkID int64, pem []byte, pending bool) (*adminapi.CertInfo, error) {
+func (s *adminService) ImportNetworkCert(ctx context.Context, username string, networkID int64, pem []byte, pending bool) (_ *adminapi.CertInfo, auditErr error) {
+	defer func() {
+		action := "credentials.network-certificate.import"
+		if pending {
+			action += "-pending"
+		}
+		s.recordAudit(ctx, action, auditNetwork(username, networkID), auditErr)
+	}()
 	if len(pem) > adminapi.MaxCertPEMBytes {
 		return nil, adminapi.InvalidError("the PEM data is too large")
 	}
@@ -91,7 +98,10 @@ func (s *adminService) ImportNetworkCert(ctx context.Context, username string, n
 	return certInfo(cert), nil
 }
 
-func (s *adminService) StageNetworkCert(ctx context.Context, username string, networkID int64, keyType string, bits int) (*adminapi.CertInfo, error) {
+func (s *adminService) StageNetworkCert(ctx context.Context, username string, networkID int64, keyType string, bits int) (_ *adminapi.CertInfo, auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-certificate.stage", auditNetwork(username, networkID), auditErr)
+	}()
 	// Check the network before the (slow) key generation.
 	if _, err := s.NetworkCerts(ctx, username, networkID); err != nil {
 		return nil, err
@@ -106,7 +116,10 @@ func (s *adminService) StageNetworkCert(ctx context.Context, username string, ne
 	return certInfo(cert), nil
 }
 
-func (s *adminService) ActivateNetworkCert(ctx context.Context, username string, networkID int64) (*adminapi.NetworkCerts, error) {
+func (s *adminService) ActivateNetworkCert(ctx context.Context, username string, networkID int64) (_ *adminapi.NetworkCerts, auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-certificate.activate", auditNetwork(username, networkID), auditErr)
+	}()
 	var cert, key []byte
 	_, err := networkAuthCall(ctx, s, username, networkID, false, func(record *database.Network) (struct{}, error) {
 		var err error
@@ -130,6 +143,9 @@ func (s *adminService) ActivateNetworkCert(ctx context.Context, username string,
 	return &adminapi.NetworkCerts{Active: certInfo(cert), Pending: certInfo(oldCert)}, nil
 }
 
-func (s *adminService) DiscardPendingNetworkCert(ctx context.Context, username string, networkID int64) error {
+func (s *adminService) DiscardPendingNetworkCert(ctx context.Context, username string, networkID int64) (auditErr error) {
+	defer func() {
+		s.recordAudit(ctx, "credentials.network-certificate.discard", auditNetwork(username, networkID), auditErr)
+	}()
 	return s.storePending(ctx, username, networkID, nil, nil)
 }

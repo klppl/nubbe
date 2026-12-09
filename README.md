@@ -9,22 +9,27 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Detects hung IRC servers (PING timeout) and reconnects
 - Per-network SOCKS5 proxy, including Tor `.onion` servers
 - Flood protection: lines to IRC servers are paced so pastes don't cause Excess Flood
-- Chat history for clients (IRCv3 `chathistory`, by time or message ID; ZNC `*playback`; opt-in `*buffextras` event replay), detached channels, push
+- Chat history for clients (IRCv3 `chathistory`, by time or indexed message ID on SQL stores; ZNC `*playback`; opt-in `*buffextras` event replay), detached channels, push
 - Multiline messages (IRCv3 `draft/multiline`) when the IRC server supports them
 - IRCv3 bot mode passed through; BouncerServ is tagged as a bot
 - Channel renames (IRCv3 `draft/channel-rename`) keep the saved channel and its history
 - Plain-text networks upgrade to TLS when the IRC server asks (IRCv3 STS)
 - Configurable auto-away (reason, delay, away nick) and ordered post-auth perform commands
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP), with certificate import and staged rotation
+- Revocable per-device IRC app passwords
+- Authenticator-based two-factor sign-in for the web admin
+- Per-account configuration import and export with a dry run
+- Administrative audit log in the web admin and CLI
+- History storage summaries and a read-only retention preview
 - Filesystem history stays with the account and network across renames
 - View and revoke active IRC and browser sessions
 - Browse, search and export your history in the web admin, `/msg *nubbe` or `nubbectl`
 - Live IRC traffic inspector with credentials redacted, nothing logged
 - Filesystem uploads with storage quotas, expiry and removal
 - Web admin for users, networks, channels, plugins, logs and traffic
-- Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
+- Plugins loaded live: FiSH, NickServ, QuakeNet Q, highlight inbox, ignore, webhooks, fail2ban, autoop, kickrejoin, flooddetach, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`
-- Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC
+- Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC, with Prometheus metrics, resume diagnostics and optional on-disk buffers
 - [Backup and restore guide](https://klppl.github.io/nubbe/backup) for SQLite, PostgreSQL, history and uploads
 - Static binaries and a container image for amd64 and arm64
 

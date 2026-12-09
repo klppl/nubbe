@@ -20,6 +20,7 @@ import (
 	"github.com/SherClockHolmes/webpush-go"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/msgstore"
@@ -104,9 +105,10 @@ type eventAwayTimer struct {
 }
 
 type eventUserRun struct {
-	params []string
-	ch     chan userRunMsg
-	busy   []*user // users blocked waiting for the command to complete
+	auditActor adminapi.AuditActor
+	params     []string
+	ch         chan userRunMsg
+	busy       []*user // users blocked waiting for the command to complete
 }
 
 type deliveredClientMap map[string]string // client name -> msg ID
@@ -176,6 +178,9 @@ type network struct {
 	casemap   xirc.CaseMapping
 	// connectedAt is the time conn was set, only meaningful if conn != nil
 	connectedAt time.Time
+	// lastConnect describes how the last connection was set up (nil
+	// before the first one), for network status.
+	lastConnect *adminapi.ConnectInfo
 
 	// engineClosed is closed once stop has ended the network's nubbe-engine
 	// session (or left it detached). prevEngineClosed is the engine-closed
@@ -850,6 +855,7 @@ func (u *user) run() {
 
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
+			uc.network.lastConnect = uc.connectInfo(uc.network.connectedAt)
 			u.updatePluginUpstreamNicks()
 
 			uc.updateAway(ctx)
@@ -880,6 +886,7 @@ func (u *user) run() {
 				u.startResumed(ctx, uc)
 			} else {
 				u.startJoin(ctx, uc, e.delayJoin)
+				uc.deliverRecovered(ctx)
 			}
 		case eventJoinRelease:
 			u.handleJoinRelease(ctx, e)
@@ -942,7 +949,7 @@ func (u *user) run() {
 				dc.monitored.SetCaseMapping(dc.network.casemap)
 			}
 
-			if !u.Enabled && u.srv.Config().EnableUsersOnAuth {
+			if !u.Enabled && dc.appPassword.ID == "" && u.srv.Config().EnableUsersOnAuth {
 				enabled := true
 				err := u.updateUser(ctx, database.UserUpdate{Enabled: &enabled})
 				if err != nil {
@@ -957,6 +964,15 @@ func (u *user) run() {
 				})
 				e.admitted <- false
 				break
+			}
+
+			if id := dc.appPassword.ID; id != "" {
+				valid, err := u.srv.db.AppPasswords().Exists(ctx, u.ID, id)
+				if err != nil || !valid {
+					dc.SendMessage(ctx, &irc.Message{Command: "ERROR", Params: []string{"App password unavailable"}})
+					e.admitted <- false
+					break
+				}
 			}
 
 			if err := dc.welcome(ctx, u); err != nil {
@@ -1050,7 +1066,7 @@ func (u *user) run() {
 			e.uc.handleAwayTimer(ctx, e.gen)
 		case eventUserRun:
 			err := handleServiceCommand(&serviceContext{
-				Context: ctx,
+				Context: adminapi.WithAuditActor(ctx, e.auditActor),
 				user:    u,
 				srv:     u.srv,
 				busy:    e.busy,

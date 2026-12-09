@@ -35,7 +35,7 @@ var sensitiveServiceCommands = map[string]bool{
 // sensitiveVerbs are message text prefixes carrying credentials when sent to
 // any target.
 var sensitiveVerbs = []string{
-	"IDENTIFY", "AUTH", "LOGIN", "REGISTER",
+	"IDENTIFY", "AUTH", "LOGIN", "REGISTER", "APP-PASSWORD",
 	"GHOST", "REGAIN", "RECOVER", "CHALLENGEAUTH",
 }
 

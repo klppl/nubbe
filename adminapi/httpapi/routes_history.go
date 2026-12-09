@@ -41,6 +41,7 @@ func ParseHistoryQuery(v url.Values) (adminapi.HistoryQuery, error) {
 		Text:   v.Get("text"),
 		From:   v.Get("from"),
 		Cursor: v.Get("cursor"),
+		Export: v.Get("export") == "1",
 	}
 	for _, f := range []struct {
 		name string
@@ -79,6 +80,9 @@ func historyQueryValues(q adminapi.HistoryQuery) url.Values {
 	}
 	if q.Limit != 0 {
 		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Export {
+		v.Set("export", "1")
 	}
 	return v
 }

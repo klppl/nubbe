@@ -21,6 +21,7 @@ import (
 
 const usage = `usage: nubbectl [-config path] <bouncerserv command...>
        nubbectl [-config path] [-socket path] [-o text|json] api <subcommand> [args...]
+       nubbectl [-config path] [-o text|json] engine [-socket path] list|close <session> [quit...]
 
 API subcommands:
   api status
@@ -29,6 +30,13 @@ API subcommands:
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user delete <name>
+  api user export-config <name> [-include-secrets]
+  api user import-config <name> <file|-> [-dry-run] [-include-secrets]
+  api user app-passwords <name>
+  api user create-app-password <name> <device-name>
+  api user revoke-app-password <name> <id>
+  api user reset-totp <name>
+  api user history-usage <name> [-expiry duration]
   api user uploads <name>
   api user delete-upload <name> <upload-id>
   api user sessions <name>
@@ -71,6 +79,8 @@ API subcommands:
   api server plugins
   api server plugin list|load|unload|config
   api server settings show|set|reset
+  api server audit [-limit n]
+  api server history-usage [-expiry duration]
   api server uploads
   api server traffic [-user <name>]
   api server broadcast <message...>
@@ -159,6 +169,30 @@ func main() {
 
 	ctx := context.Background()
 	args := flag.Args()
+	if len(args) > 0 && args[0] == "engine" {
+		opts := &engineOptions{
+			output: outputFmt,
+			stdout: os.Stdout,
+			stderr: os.Stderr,
+			configSocket: func() (string, error) {
+				if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+					return "", nil // use the default socket
+				}
+				cfg, err := loadConfigFile(configPath)
+				if err != nil {
+					return "", err
+				}
+				return cfg.UpstreamEngine, nil
+			},
+		}
+		if err := runEngine(ctx, opts, args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				os.Exit(2)
+			}
+			log.Fatalln(err)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "api" {
 		opts := &apiOptions{
 			output: outputFmt,

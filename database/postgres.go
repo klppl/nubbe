@@ -129,6 +129,11 @@ func (db *PostgresDB) upgrade() error {
 			if _, err := tx.Exec(db.template(postgresMigrations[i])); err != nil {
 				return fmt.Errorf("failed to execute migration #%v: %v", i, err)
 			}
+			if postgresMigrations[i] == postgresIndexedMsgIDMigration {
+				if err := backfillMessageTags(tx, `"Message"`, `UPDATE "Message" SET msgid = $1 WHERE id = $2`); err != nil {
+					return fmt.Errorf("failed to backfill msgid tags: %w", err)
+				}
+			}
 		}
 	}
 
@@ -408,6 +413,10 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *Network) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()
+	return storeNetworkPostgres(ctx, db.db, userID, network)
+}
+
+func storeNetworkPostgres(ctx context.Context, db configExecutor, userID int64, network *Network) error {
 
 	netName := toNullString(network.Name)
 	nick := toNullString(network.Nick)
@@ -442,7 +451,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 	var err error
 	if network.ID == 0 {
 		historyID := newHistoryID()
-		err = db.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			INSERT INTO "Network" ("user", name, addr, nick, username, realname, certfp, pass, connect_commands,
 				sasl_mechanism, sasl_plain_username, sasl_plain_password, sasl_external_cert,
 				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify, proxy,
@@ -457,7 +466,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 			network.HistoryID = historyID
 		}
 	} else {
-		_, err = db.db.ExecContext(ctx, `
+		_, err = db.ExecContext(ctx, `
 			UPDATE "Network"
 			SET name = $2, addr = $3, nick = $4, username = $5, realname = $6, certfp = $7, pass = $8,
 				connect_commands = $9, sasl_mechanism = $10, sasl_plain_username = $11,
@@ -534,13 +543,17 @@ func (db *PostgresDB) ListChannels(ctx context.Context, networkID int64) ([]Chan
 func (db *PostgresDB) StoreChannel(ctx context.Context, networkID int64, ch *Channel) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()
+	return storeChannelPostgres(ctx, db.db, networkID, ch)
+}
+
+func storeChannelPostgres(ctx context.Context, db configExecutor, networkID int64, ch *Channel) error {
 
 	key := toNullString(ch.Key)
 	detachAfter := int64(math.Ceil(ch.DetachAfter.Seconds()))
 
 	var err error
 	if ch.ID == 0 {
-		err = db.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			INSERT INTO "Channel" (network, name, key, detached, detached_internal_msgid, relay_detached, reattach_on,
 				detach_after, detach_on)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -548,7 +561,7 @@ func (db *PostgresDB) StoreChannel(ctx context.Context, networkID int64, ch *Cha
 			networkID, ch.Name, key, ch.Detached, toNullString(ch.DetachedInternalMsgID),
 			ch.RelayDetached, ch.ReattachOn, detachAfter, ch.DetachOn).Scan(&ch.ID)
 	} else {
-		_, err = db.db.ExecContext(ctx, `
+		_, err = db.ExecContext(ctx, `
 			UPDATE "Channel"
 			SET name = $2, key = $3, detached = $4, detached_internal_msgid = $5,
 				relay_detached = $6, reattach_on = $7, detach_after = $8, detach_on = $9
@@ -1011,10 +1024,10 @@ func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name s
 	}
 
 	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO "Message" (target, raw, time, sender, text)
-		SELECT id, $1, $2, $3, $4
+		INSERT INTO "Message" (target, raw, time, sender, text, msgid)
+		SELECT id, $1, $2, $3, $4, $5
 		FROM "MessageTarget" as t
-		WHERE network = $5 AND target = $6
+		WHERE network = $6 AND target = $7
 		RETURNING id`)
 	if err != nil {
 		return nil, err
@@ -1052,6 +1065,7 @@ func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name s
 			t,
 			msg.Name,
 			text,
+			toNullString(strings.ToValidUTF8(msg.Tags["msgid"], string(unicode.ReplacementChar))),
 			networkID,
 			name,
 		).Scan(&ids[i])
@@ -1175,12 +1189,9 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 		query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
 	}
 	if options.MsgID != "" {
-		var conds []string
-		for _, p := range MsgIDTagPatterns(options.MsgID) {
-			parameters = append(parameters, p)
-			conds = append(conds, fmt.Sprintf(`strpos(raw, $%d) > 0`, len(parameters)))
-		}
-		query += `AND (` + strings.Join(conds, " OR ") + `) `
+		// Index a fixed-size key for long tags, then verify the exact value.
+		parameters = append(parameters, options.MsgID)
+		query += fmt.Sprintf(`AND msgid IS NOT NULL AND md5(msgid) = md5($%[1]d) AND msgid = $%[1]d `, len(parameters))
 	}
 	if !options.Events {
 		query += `AND text IS NOT NULL `
@@ -1389,4 +1400,13 @@ func (db *PostgresDB) StoreServerSetting(ctx context.Context, key, value string)
 func (db *PostgresDB) DeleteServerSetting(ctx context.Context, key string) error {
 	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
 	return err
+}
+func (db *PostgresDB) ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error) {
+	return listServerPluginData(ctx, db.db, plugin)
+}
+func (db *PostgresDB) StoreServerPluginData(ctx context.Context, plugin, key, value string) error {
+	return storeServerPluginData(ctx, db.db, plugin, key, value)
+}
+func (db *PostgresDB) DeleteServerPluginData(ctx context.Context, plugin, key string) error {
+	return deleteServerPluginData(ctx, db.db, plugin, key)
 }

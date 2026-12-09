@@ -53,9 +53,18 @@ func (s *adminService) ListHistoryTargets(ctx context.Context, username string, 
 	})
 }
 
-func (s *adminService) QueryHistory(ctx context.Context, username string, networkID int64, q adminapi.HistoryQuery) ([]adminapi.HistoryMessage, error) {
+func (s *adminService) QueryHistory(ctx context.Context, username string, networkID int64, q adminapi.HistoryQuery) (_ []adminapi.HistoryMessage, auditErr error) {
 	if err := q.Normalize(); err != nil {
 		return nil, err
+	}
+	if q.Export && q.Cursor == "" {
+		defer func() {
+			target := auditNetwork(username, networkID)
+			if q.Target != "" {
+				target += "/" + q.Target
+			}
+			s.recordAudit(ctx, "history.export", target, auditErr)
+		}()
 	}
 	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) ([]adminapi.HistoryMessage, error) {
 		store, err := historyStore(net)

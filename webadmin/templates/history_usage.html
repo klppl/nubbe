@@ -1,0 +1,30 @@
+{{define "content"}}
+{{if .Username}}
+<h1>History usage for {{.Username}}</h1>
+{{else}}
+{{template "server_nav" .}}
+<h2>History usage</h2>
+{{end}}
+{{if .Usage.ExpirySupported}}
+<form method="get">
+    <label for="expiry">Proposed retention duration</label>
+    <input id="expiry" name="expiry" value="{{.Expiry}}" placeholder="30d">
+    <button class="btn" type="submit">Preview retention</button>
+    <p>Leave blank to preview the configured policy. Use 0 to preview disabling expiry.</p>
+</form>
+{{else}}<p>Memory history expires by buffer capacity.</p>{{end}}
+<p>{{.Usage.Totals.Messages}} messages, {{.Usage.Totals.Bytes}} bytes stored.
+{{if .Usage.Cutoff}}Before {{.Usage.Cutoff.Format "2006-01-02 15:04:05 MST"}}, the policy would delete {{.Usage.Totals.ExpiredMessages}} messages and {{.Usage.Totals.ExpiredBytes}} bytes.{{end}}</p>
+{{if .Usage.Networks}}
+<div class="card">
+<table>
+<thead><tr><th>User</th><th>Network</th><th>Messages</th><th>Bytes</th>{{if .Usage.Cutoff}}<th>Messages to delete</th><th>Bytes to delete</th>{{end}}</tr></thead>
+<tbody>
+{{range .Usage.Networks}}
+<tr><td>{{.Username}}</td><td>{{.Network}}</td><td>{{.Messages}}</td><td>{{.Bytes}}</td>{{if $.Usage.Cutoff}}<td>{{.ExpiredMessages}}</td><td>{{.ExpiredBytes}}</td>{{end}}</tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}
+{{end}}

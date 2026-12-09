@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,15 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/v1/users/{username}", h.handleUser)
 	mux.HandleFunc("GET /v1/users/{username}/sessions", h.handleSessions)
 	mux.HandleFunc("DELETE /v1/users/{username}/sessions/{session}", h.handleRevokeSessions)
+	mux.HandleFunc("GET /v1/users/{username}/config", h.handleExportAccountConfig)
+	mux.HandleFunc("POST /v1/users/{username}/config", h.handleImportAccountConfig)
+	mux.HandleFunc("GET /v1/users/{username}/app-passwords", h.handleAppPasswords)
+	mux.HandleFunc("POST /v1/users/{username}/app-passwords", h.handleCreateAppPassword)
+	mux.HandleFunc("DELETE /v1/users/{username}/app-passwords/{id}", h.handleRevokeAppPassword)
+	mux.HandleFunc("DELETE /v1/users/{username}/browser-totp", h.handleResetBrowserTOTP)
+	mux.HandleFunc("GET /v1/server/audit", h.handleAudit)
+	mux.HandleFunc("GET /v1/server/history-usage", h.handleHistoryUsage)
+	mux.HandleFunc("GET /v1/users/{username}/history-usage", h.handleHistoryUsage)
 	mux.HandleFunc("GET /v1/server/uploads", h.handleUploads)
 	mux.HandleFunc("GET /v1/users/{username}/uploads", h.handleUploads)
 	mux.HandleFunc("DELETE /v1/users/{username}/uploads/{upload}", h.handleDeleteUpload)
@@ -58,7 +68,12 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	h.registerInspectorRoutes(mux)
 	h.registerCertRotationRoutes(mux)
 	mux.HandleFunc("/", h.handleNotFound)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if adminapi.AuditActorFromContext(r.Context()).Surface == "" {
+			r = r.WithContext(adminapi.WithAuditActor(r.Context(), adminapi.AuditActor{Surface: "unix", Name: "operator"}))
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (h *handler) handleNotFound(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +101,19 @@ func (h *handler) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	var req AuthenticateRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
+	}
+	if service, ok := h.svc.(interface {
+		AuthenticateAppPassword(context.Context, string, string) (*adminapi.User, error)
+	}); ok {
+		u, err := service.AuthenticateAppPassword(r.Context(), req.Username, req.Password)
+		if err == nil {
+			writeJSON(w, http.StatusOK, FromUser(*u))
+			return
+		}
+		if !errors.Is(err, adminapi.ErrUnauthorized) {
+			h.writeServiceError(w, r, err)
+			return
+		}
 	}
 	u, err := h.svc.Authenticate(r.Context(), req.Username, req.Password)
 	if err != nil {

@@ -171,3 +171,19 @@ func (rb *messageRingBuffer) LoadLatestSeq(seq uint64, limit int, events bool) (
 	}
 	return rev, nil
 }
+
+// HistoryUsage reports the serialized payload size of a network's retained messages.
+func (ms *memoryMessageStore) HistoryUsage(network *database.Network) (messages, bytes int64) {
+	for key, buffer := range ms.buffers {
+		if key.networkID != network.ID {
+			continue
+		}
+		for _, msg := range buffer.buf {
+			if msg != nil {
+				messages++
+				bytes += int64(len(msg.String()))
+			}
+		}
+	}
+	return messages, bytes
+}

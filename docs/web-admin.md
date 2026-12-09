@@ -32,7 +32,7 @@ accepts usernames of up to 256 bytes.
 
 | Page | What you can do |
 |---|---|
-| **Dashboard** | Version, uptime and live connection state of every network |
+| **Dashboard** | Version, uptime and live connection state of every network; for [`nubbe-engine`](engine) connections, whether they were resumed and with how many replayed lines or a gap |
 | **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates (generate, import a PEM, staged rotation) |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Traffic** | Live IRC lines of an account, one network or all, with credentials redacted |
@@ -135,3 +135,50 @@ Open **Uploads** from the user edit page to view and delete that account's
 filesystem uploads. Administrators can manage any account and see total
 storage usage in **Server → Uploads**. Deleting a file invalidates its
 public download URL.
+
+### History usage
+
+Open **Server operations → History usage** for the server totals, or
+**History usage** on an account to see its networks. Enter a proposed policy
+such as `30d` to preview how many messages and bytes it would remove.
+
+### Administrative audit log
+
+Administrators can open **Server operations → Audit log** to see who changed
+accounts, credentials, networks, plugins or server settings, and when. The log
+records the type and target of a change and omits passwords and secret values.
+Client certificate rotation steps (import, stage, activate, discard) and
+history exports are recorded too; reading history is not.
+
+### Two-factor authentication
+
+Open your account and select **Two-factor authentication**. Enter your
+current password, import the `otpauth:` URI or enter the key manually, and
+confirm with a six-digit code. Save the recovery codes shown after setup.
+Each recovery code works once. Setup signs your browser sessions out.
+Subsequent web sign-ins require your account password and an authenticator
+or recovery code.
+
+An administrator can reset an account's two-factor setup from this page.
+A Unix operator can reset it with `nubbectl api user reset-totp <name>`.
+Resetting removes the enrolled authenticator and recovery codes and revokes
+that account's browser sessions.
+
+### App passwords
+
+Open **App passwords** on your account to create, list or revoke named IRC
+credentials. The page shows the credential once when you create it. The
+session inventory includes the device name for sessions authenticated with
+an app password. Sign in to the web admin with your account password.
+
+### Import or export an account configuration
+
+Open **Import or export** on the account to download the configuration as
+JSON. Paste a configuration into the import form and preview it before
+applying it. An import adds networks and their channels and plugin settings
+to the account. Resolve conflicts before applying.
+
+The **Include credentials and sensitive settings** checkbox includes
+network credentials, perform commands, and secret or unclassified plugin
+settings. Use **Allow credentials and sensitive settings** to load such a
+document. Protect it like a password.

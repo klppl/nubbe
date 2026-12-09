@@ -57,6 +57,19 @@ On update, omit `-pass` and `-connect-command` to keep their saved values.
 Repeat `-connect-command` for each command in the replacement list. Pass an
 empty string to either flag to clear the corresponding value.
 
+## Engine sessions
+
+`nubbectl engine` talks to the `nubbe-engine` socket directly, even while
+`nubbed` is stopped:
+
+```sh
+nubbectl engine list
+nubbectl engine -socket /run/nubbe-engine/engine.sock list
+nubbectl engine close u1/n2 "Moving servers"
+```
+
+See [Restart without disconnecting](engine#inspecting-sessions).
+
 ## JSON API
 
 The same operations are a REST API on the `unix+adminapi` socket, for your own
@@ -73,6 +86,12 @@ Network creation and update still accept `pass` and `connect_commands`, and
 `POST /v1/users/{username}/networks/{id}/connect-commands` supports ordered
 `add`, `remove`, `move`, `clear` and `replace` edits. Send an empty string or
 empty array, respectively, to clear them.
+
+Network status has `last_connect` once the network has connected since
+`nubbed` started: `engine` (through `nubbe-engine`), `resumed`, `replayed`
+(buffered lines), `recovered` (saved messages recovered after the engine lost
+the connection), `gap` (messages may have been missed), `detached_at`, `at`
+and a readable `summary`.
 
 `proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
 a direct connection). Responses redact its password as `xxxxx`; sending the
@@ -149,3 +168,60 @@ print the next cursor on standard error.
   The JSON endpoint is `DELETE /v1/users/{username}/uploads/{upload}`.
 - `nubbectl api server uploads` shows total filesystem usage and quota.
   The JSON endpoint is `GET /v1/server/uploads`.
+
+### History usage and retention
+
+Use `nubbectl api server history-usage -expiry 30d` to preview a proposed
+server-wide policy, or `nubbectl api user history-usage <name> -expiry 30d`
+to inspect one account. Omit `-expiry` to preview the configured policy, or
+pass `-expiry 0` to preview disabling expiry. The equivalent JSON routes are
+`GET /v1/server/history-usage` and `GET /v1/users/{username}/history-usage`,
+with optional `?expiry=30d`.
+
+### Administrative audit log
+
+`nubbectl api server audit [-limit n]` shows recent administrative changes.
+The equivalent JSON route is `GET /v1/server/audit?limit=n`. The default limit
+is 100 entries. On supported platforms, Unix-socket entries include the
+operator's peer UID.
+
+`nubbectl api user reset-totp <name>` removes the account's web admin
+authenticator and recovery codes and revokes browser sessions. The JSON
+equivalent is `DELETE /v1/users/{username}/browser-totp`.
+
+### App passwords
+
+- `nubbectl api user create-app-password <name> <device-name>` prints the
+  generated credential once.
+- `nubbectl api user app-passwords <name>` lists device names and IDs.
+- `nubbectl api user revoke-app-password <name> <id>` invalidates the app
+  password and disconnects its IRC sessions.
+
+On the Unix JSON API, list or create credentials with
+`GET /v1/users/{username}/app-passwords` and
+`POST /v1/users/{username}/app-passwords` (body `{"name":"phone"}`).
+Delete one with `DELETE /v1/users/{username}/app-passwords/{id}`.
+The existing `POST /v1/authenticate` accepts app passwords for verification.
+
+### Account configuration
+
+```sh
+nubbectl api user export-config alice > alice.json
+nubbectl api user import-config alice-copy alice.json -dry-run
+nubbectl api user import-config alice-copy alice.json
+```
+
+The versioned JSON contains networks, saved channels, plugin settings, and
+away settings. Add `-include-secrets` to both export and import for channel
+keys, network PASS and SASL credentials, proxy authentication, perform
+commands, and secret or unclassified plugin settings. Store that document
+as a credential. Account passwords, app passwords, authenticators, plugin
+runtime data, and chat history are outside the format.
+
+Import adds networks and settings to an existing account. It rejects
+conflicts and applies the entire document in one transaction. Use `-` for
+stdin in place of a filename.
+
+The Unix API uses `GET /v1/users/{username}/config` (optional
+`?include_secrets=true`) and `POST /v1/users/{username}/config`. Send an
+import as `{"config": {...}, "dry_run": true, "include_secrets": false}`.

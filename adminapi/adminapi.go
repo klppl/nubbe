@@ -85,6 +85,9 @@ type NetworkStatus struct {
 	LastError      string
 	Channels       int
 	ConnectedSince time.Time
+	// LastConnect describes how the last connection was set up, nil if
+	// the network has not connected since nubbed started.
+	LastConnect *ConnectInfo
 }
 
 // ServerStatus summarizes daemon identity, uptime, and live connection totals.
@@ -170,7 +173,11 @@ type Service interface {
 	HistoryService
 	InspectorService
 	CertRotationService
+	AuditService
+	AppPasswordService
+	AccountConfigService
 
+	ResetBrowserTOTP(ctx context.Context, username string) error
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)
 

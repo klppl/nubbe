@@ -161,6 +161,45 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN buffextras BOOLEAN;
 	`,
 	`
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
+	`,
+	postgresIndexedMsgIDMigration,
+	`
+CREATE TABLE AppPassword (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (user_id, name)
+);
+	`,
+	`
+CREATE TABLE BrowserTOTP (
+    user_id INTEGER PRIMARY KEY REFERENCES "User"(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    last_counter BIGINT NOT NULL,
+    recovery_hashes TEXT NOT NULL
+);
+	`,
+	`
+CREATE TABLE AdminAudit (
+    id BIGSERIAL PRIMARY KEY,
+    time TIMESTAMPTZ NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
+	`,
+	`
 		ALTER TABLE "Network" ADD COLUMN sasl_external_pending_cert BYTEA;
 		ALTER TABLE "Network" ADD COLUMN sasl_external_pending_key BYTEA;
 	`,
@@ -170,3 +209,8 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN sts_expires_at TIMESTAMP WITH TIME ZONE;
 	`,
 }
+
+const postgresIndexedMsgIDMigration = `
+	ALTER TABLE "Message" ADD COLUMN msgid TEXT;
+	CREATE INDEX MessageMsgIDIndex ON "Message"(target, md5(msgid)) WHERE msgid IS NOT NULL;
+`

@@ -7,7 +7,8 @@ nubbectl - Manage a running instance of the Nubbe IRC bouncer
 # SYNOPSIS
 
 *nubbectl* [options...] <command...>++
-*nubbectl* [options...] *api* <subcommand> [args...]
+*nubbectl* [options...] *api* <subcommand> [args...]++
+*nubbectl* [options...] *engine* [-socket <path>] list|close <session> [quit...]
 
 # DESCRIPTION
 
@@ -17,6 +18,8 @@ nubbectl manages a running *nubbed*(1) instance in two ways:
   socket. See the _IRC SERVICE_ section in *nubbed*(1) for available commands.
 - Under the *api* subcommand, nubbectl talks to the JSON administration API
   over the _unix+adminapi://_ socket (default path: _/run/nubbe/adminapi_).
+- Under the *engine* subcommand, nubbectl talks to the *nubbe-engine*(1)
+  socket directly, without *nubbed*. See *ENGINE SUBCOMMANDS*.
 
 Both modes require the corresponding _listen_ directive in the Nubbe
 configuration file (unless *-socket* is specified for *api*) and read/write
@@ -36,7 +39,7 @@ permissions on the Unix domain socket.
 	config file (used by *api* subcommands).
 
 *-o* text|json
-	Output format for *api* subcommands. _text_ (default) prints aligned
+	Output format for *api* and *engine* subcommands. _text_ (default) prints aligned
 	human-readable tables and summaries; _json_ prints indented JSON suitable
 	for scripting.
 
@@ -114,6 +117,42 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api user export-config* <name> [*-include-secrets*]
+	Output a versioned account configuration document with networks, saved
+	channels, away settings and plugin settings. Add *-include-secrets* to
+	include upstream credentials, perform commands and sensitive settings.
+
+*api user import-config* <name> <file|-> [*-dry-run*] [*-include-secrets*]
+	Add an account configuration from JSON in a file or from standard
+	input. Conflicts abort the transaction. Use *-dry-run* to validate and
+	preview without applying. Both export and import require an explicit
+	*-include-secrets* flag to transfer sensitive settings.
+
+*api user app-passwords* <name>
+	List the account's app password IDs and device names.
+
+*api user create-app-password* <name> <device-name>
+	Create a per-device IRC credential and print it once.
+
+*api user revoke-app-password* <name> <id>
+	Invalidate the credential and disconnect its IRC sessions.
+
+*api user reset-totp* <name>
+	Remove web admin two-factor authentication and recovery codes for an
+	account and revoke its browser sessions.
+
+*api server audit* [*-limit* <n>]
+	List recent administrative changes and the actor, target and outcome.
+	The default limit is 100 and the maximum is 1000.
+
+*api server history-usage* [*-expiry* <duration>]
+	Show message counts and storage by network. With *-expiry 30d*, preview
+	which stored messages would expire under that policy. Use *-expiry 0*
+	to preview disabling expiry.
+
+*api user history-usage* <name> [*-expiry* <duration>]
+	Show history usage and expiry preview for one account.
+
 *api server uploads*
 	Show total filesystem upload usage and quota.
 
@@ -153,6 +192,11 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api network show* <user> <id>
 	Show details and live status for network _id_ belonging to _user_.
+	_LastConnect_ (JSON: _last_connect_) says how the last connection since
+	*nubbed* started was set up: directly, newly through *nubbe-engine*(1),
+	or resumed from a detached engine session, with the number of buffered
+	lines replayed (or saved messages recovered after the engine lost the
+	connection) and whether a gap occurred.
 
 *api network create* <user> *-addr* <url> [options...]
 	Create a new upstream IRC network for _user_.
@@ -420,6 +464,24 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api help*
 	Print a summary of every *api* subcommand.
+
+# ENGINE SUBCOMMANDS
+
+The *engine* subcommand connects to the *nubbe-engine*(1) socket given by
+*-socket* (after *engine*), else the _upstream-engine_ directive of the
+config file, else _/run/nubbe-engine/engine.sock_. It needs permission to
+open the socket and must run as a user the engine accepts. It works while
+*nubbed* is stopped.
+
+*engine list*
+	List the engine's sessions: session ID (_u<user ID>/n<network ID>_),
+	server address, nick, state (_attached_ or _detached_, with _gap_ if the
+	buffer overflowed), channels, buffered lines and bytes, and since when
+	the session is connected or detached.
+
+*engine close* <session> [quit message...]
+	Send QUIT (default message _Leaving_) and end the session. If *nubbed*
+	is attached to it, the network reconnects.
 
 # AUTHORS
 

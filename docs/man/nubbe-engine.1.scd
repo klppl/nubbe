@@ -41,6 +41,15 @@ connects through the proxy, which resolves the server's host name.
 	Maximum number of bytes to buffer per detached session. Defaults to
 	8388608 (8 MiB).
 
+*-buffer-dir* <path>
+	Save the buffers of detached sessions in this directory, one file per
+	session, so that they survive an engine restart or crash. Off by
+	default. See *BUFFER PERSISTENCE*.
+
+*-buffer-sync* <duration>
+	With *-buffer-dir*, sync buffer files to disk this often. _0_ syncs
+	after every line. Defaults to _1s_.
+
 *-max-detach* <duration>
 	Maximum time to keep a detached session open before closing it (Go
 	duration syntax, e.g. _24h_, _30m_). Set to _0_ to keep detached
@@ -61,11 +70,71 @@ connects through the proxy, which resolves the server's host name.
 	Can be given several times. Connections from the engine's own user are
 	always accepted. See *SECURITY*.
 
+*-metrics-listen* <host:port>
+	Serve Prometheus metrics over plain HTTP at _/metrics_ on this address.
+	The host must be loopback unless *-metrics-insecure* is set. The
+	endpoint has no authentication. See *METRICS*.
+
+*-metrics-insecure*
+	Allow a non-loopback *-metrics-listen* address.
+
 *-debug*
 	Enable debug logging.
 
 *-version*
 	Print the version and exit.
+
+# BUFFER PERSISTENCE
+
+With *-buffer-dir*, a detached session appends what it buffers to a file
+(mode 0600; the directory is created with mode 0700). The file holds at most
+*-buffer-lines* lines and *-buffer-bytes* bytes; on overflow it is reduced to
+a header recording the gap.
+
+When *nubbed* connects a session the engine no longer holds (after an engine
+restart or crash, or after the server closed a detached connection), the
+engine dials a new connection and sends the saved lines ahead of its
+traffic. *nubbed* stores the saved PRIVMSG and NOTICE lines in chat history
+with their original time and relays them to clients, and tells clients that
+later messages may have been missed.
+
+Every line is written as it arrives, so a crash of the engine process loses
+nothing written. Files are synced to disk every *-buffer-sync*: a power loss
+or kernel crash can lose the last interval. A line cut short is dropped.
+
+Files are removed on resume, on recovery, when the session is closed, and
+once they are older than *-max-detach*. If a write fails, the session's
+buffer is kept in memory only and a warning is logged.
+
+# METRICS
+
+With *-metrics-listen*, nubbe-engine exports:
+
+*nubbe_engine_sessions*{state="attached"|"detached"}
+	Gauge: IRC sessions held, by state.
+
+*nubbe_engine_buffered_lines*, *nubbe_engine_buffered_bytes*
+	Gauges: lines and bytes detached sessions hold for replay.
+
+*nubbe_engine_sessions_with_gap*
+	Gauge: detached sessions whose buffer overflowed.
+
+*nubbe_engine_connects_total*, *nubbe_engine_dial_errors_total*
+	Counters: IRC connections dialed, and failed dials.
+
+*nubbe_engine_resumes_total*
+	Counter: detached sessions resumed by *nubbed*.
+
+*nubbe_engine_ping_timeouts_total*
+	Counter: connections closed by the liveness check.
+
+*nubbe_engine_buffer_gaps_total*
+	Counter: times a session's buffer overflowed and lines were dropped.
+
+Go runtime and process metrics are exported as well.
+
+Use *nubbectl engine list* and *nubbectl engine close* (see *nubbectl*(1))
+to inspect and close sessions over the socket.
 
 # SIGNALS
 

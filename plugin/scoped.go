@@ -209,6 +209,20 @@ func (h *scopedHost) Users() []string {
 	return h.backend.Users()
 }
 
+func (h *scopedHost) Counter(name, help string) Counter {
+	if h.backend == nil {
+		return NoopCounter()
+	}
+	if _, ok := MetricName(h.entry.name, name); !ok {
+		return NoopCounter()
+	}
+	c := h.backend.PluginCounter(h.entry.name, name, help)
+	if c == nil {
+		return NoopCounter()
+	}
+	return c
+}
+
 // validateSetting checks a setting write and returns the network to store it
 // under and the normalized value ("" resets).
 func (e *pluginEntry) validateSetting(network, key, value string) (string, string, error) {

@@ -1,0 +1,36 @@
+{{define "content"}}
+<h1>Configuration for {{.Username}}</h1>
+{{if .Summary}}
+<h2>{{if .Summary.Applied}}Import complete{{else}}Import preview{{end}}</h2>
+<p>{{.Summary.Networks}} networks, {{.Summary.Channels}} channels, {{.Summary.Settings}} plugin settings{{if .Summary.Away}}, and an away profile{{end}}.</p>
+{{if not .Summary.Applied}}
+<form method="post" action="{{url (printf "/users/%s/config/apply" (pathEscape .Username))}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if .IncludeSecrets}}<input type="hidden" name="include_secrets" value="true">{{end}}
+    <textarea name="configuration" hidden>{{.Document}}</textarea>
+    <button class="btn btn-primary" type="submit">Apply import</button>
+    <a class="btn" href="{{url (printf "/users/%s/config" (pathEscape .Username))}}">Cancel</a>
+</form>
+{{else}}
+<a href="{{url (printf "/users/%s/config" (pathEscape .Username))}}">Back to configuration</a>
+{{end}}
+{{else}}
+<section>
+<h2>Export</h2>
+<form method="get" action="{{url (printf "/users/%s/config/export" (pathEscape .Username))}}">
+    <label><input type="checkbox" name="include_secrets" value="true"> Include credentials and sensitive settings</label>
+    <button class="btn" type="submit">Download JSON</button>
+</form>
+</section>
+<section>
+<h2>Import</h2>
+<form method="post" action="{{url (printf "/users/%s/config/preview" (pathEscape .Username))}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="configuration">Configuration JSON</label>
+    <textarea id="configuration" name="configuration" rows="12" required></textarea>
+    <label><input type="checkbox" name="include_secrets" value="true"> Allow credentials and sensitive settings</label>
+    <button class="btn btn-primary" type="submit">Preview import</button>
+</form>
+</section>
+{{end}}
+{{end}}

@@ -20,6 +20,7 @@ import (
 	"github.com/emersion/go-sasl"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/auth"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
@@ -383,6 +384,7 @@ type downstreamConn struct {
 	network       *network // can be nil
 	clientName    string
 	impersonating bool
+	appPassword   adminapi.AppPassword
 
 	multilineIn *downstreamMultiline // draft/multiline batch being received
 
@@ -817,6 +819,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 
 		var username, clientName, networkName string
 		var impersonating bool
+		var appPassword adminapi.AppPassword
 		switch credentials.mechanism {
 		case "PLAIN":
 			username, clientName, networkName = unmarshalUsername(credentials.plain.Username)
@@ -828,12 +831,16 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 				break
 			}
 
-			if err = auth.AuthPlain(ctx, dc.srv.db, username, password); err != nil {
+			if appPassword, err = dc.srv.authenticateDownstreamPlain(ctx, username, password); err != nil {
 				err = fmt.Errorf("%v (username %q)", err, username)
 				break
 			}
 
 			if credentials.plain.Identity != "" && credentials.plain.Identity != credentials.plain.Username {
+				if appPassword.ID != "" {
+					err = fmt.Errorf("app passwords cannot impersonate other accounts")
+					break
+				}
 				var u *database.User
 				u, err = dc.srv.db.GetUser(ctx, username)
 				if err != nil {
@@ -927,6 +934,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 		}
 		dc.setAuthUsername(username, clientName, networkName)
 		dc.impersonating = impersonating
+		dc.appPassword = appPassword
 		dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, credentials.mechanism, nil)
 
 		// Technically we should send RPL_LOGGEDIN here. However we use
@@ -1631,7 +1639,8 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 		}
 
 		username, clientName, networkName := unmarshalUsername(dc.registration.username)
-		if err := plainAuth.AuthPlain(ctx, dc.srv.db, username, password); err != nil {
+		appPassword, err := dc.srv.authenticateDownstreamPlain(ctx, username, password)
+		if err != nil {
 			dc.logger.Warn("PASS authentication error", "username", dc.registration.username, "err", err)
 			dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, "PASS", err)
 			return ircError{&irc.Message{
@@ -1640,6 +1649,7 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 			}}
 		}
 
+		dc.appPassword = appPassword
 		dc.setAuthUsername(username, clientName, networkName)
 		dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), username, "PASS", nil)
 	}
@@ -1667,6 +1677,10 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 	dc.username = dc.registration.authUsername
 	dc.logger.Info("registration complete", "username", dc.username)
 	return nil
+}
+
+func (dc *downstreamConn) isAdmin() bool {
+	return dc.user.Admin && dc.appPassword.ID == ""
 }
 
 func (dc *downstreamConn) loadNetwork(ctx context.Context) error {
@@ -1796,7 +1810,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 			Params:  []string{dc.nick, "+" + string(uc.modes)},
 		})
 	}
-	if dc.network == nil && dc.user.Admin {
+	if dc.network == nil && dc.isAdmin() {
 		dc.SendMessage(ctx, &irc.Message{
 			Command: irc.RPL_UMODEIS,
 			Params:  []string{dc.nick, "+o"},
@@ -2501,7 +2515,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			if dc.away != nil {
 				flags = "G"
 			}
-			if dc.user.Admin {
+			if dc.isAdmin() {
 				flags += "*"
 			}
 			info := xirc.WHOXInfo{
@@ -2631,7 +2645,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				Command: irc.RPL_WHOISSERVER,
 				Params:  []string{dc.nick, dc.nick, dc.srv.Config().Hostname, "nubbe"},
 			})
-			if dc.user.Admin {
+			if dc.isAdmin() {
 				dc.SendMessage(ctx, &irc.Message{
 					Command: irc.RPL_WHOISOPERATOR,
 					Params:  []string{dc.nick, dc.nick, "is a bouncer administrator"},
@@ -2711,7 +2725,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			if name == "$"+dc.srv.Config().Hostname || (name == "$*" && dc.network == nil) {
 				// "$" means a server mask follows. If it's the bouncer's
 				// hostname, broadcast the message to all bouncer users.
-				if !dc.user.Admin {
+				if !dc.isAdmin() {
 					return ircError{&irc.Message{
 						Command: irc.ERR_BADMASK,
 						Params:  []string{dc.nick, name, "Permission denied to broadcast message to all bouncer users"},
@@ -2768,13 +2782,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				}
 				if msg.Command == "PRIVMSG" {
 					if err := handleServicePRIVMSG(&serviceContext{
-						Context: ctx,
+						Context: adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "irc", Name: dc.username}),
 						nick:    dc.nick,
 						network: dc.network,
 						user:    dc.user,
 						dc:      dc,
 						srv:     dc.user.srv,
-						admin:   dc.user.Admin,
+						admin:   dc.isAdmin(),
 						print: func(text string) {
 							sendServicePRIVMSGFrom(ctx, dc, replyPrefix, text)
 						},

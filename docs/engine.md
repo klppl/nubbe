@@ -79,6 +79,19 @@ on the engine they were dialed through. You can confirm the engine is
 reachable and inspect held sessions on the **Server** page in the web admin
 or with `nubbectl api server info`.
 
+## Resume diagnostics
+
+After a restart, `network status` (`/msg *nubbe`), the web admin dashboard and
+networks page, and `nubbectl api network show` say for each network whether
+the connection was resumed through the engine, how long it was detached, how
+many buffered lines were replayed, and whether the buffer overflowed. After
+the engine lost a connection, they say how many saved messages were
+recovered:
+
+```
+Libera (ircs://irc.libera.chat) [connected]: 12 channels; resumed through nubbe-engine after 42s, 318 buffered lines replayed
+```
+
 ## Updating
 
 Pull and recreate only `nubbe` — leave `nubbe-engine` running:
@@ -101,21 +114,111 @@ Pass flags as the container `command:` or on the command line when running
 | `-listen <path>` | `/run/nubbe-engine/engine.sock` | Unix socket path (created with mode `0600`) |
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
 | `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
+| `-buffer-dir <path>` | — | Save detached-session buffers there so they survive an engine restart or crash ([persistence](#buffer-persistence)) |
+| `-buffer-sync <duration>` | `1s` | With `-buffer-dir`, sync buffer files to disk this often (`0` after every line) |
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
 | `-ping-interval <duration>` | `2m` | Send a `PING` after this long without a line from the server (`0` disables the liveness check) |
 | `-ping-timeout <duration>` | `1m` | Close the server connection if nothing arrives this long after that `PING` |
 | `-allow-uid <uid>` | — | Also accept socket connections from this user ID (repeatable) |
+| `-metrics-listen <host:port>` | — | Serve [Prometheus metrics](#metrics) at `/metrics` (loopback only) |
+| `-metrics-insecure` | `false` | Allow a non-loopback `-metrics-listen` address |
 | `-debug` | `false` | Enable debug logging |
 | `-version` | — | Print version and exit |
 
 Sending `SIGTERM` stops `nubbe-engine` cleanly and sends `QUIT` to every
 connected IRC network.
 
+## Buffer persistence
+
+By default the buffer of a detached session lives in the engine's memory, so
+a crash or restart of `nubbe-engine` loses it along with the IRC connections.
+With `-buffer-dir`, the engine also appends what it buffers to one file per
+session in that directory (created with mode `0700`, files `0600`):
+
+```yaml
+  nubbe-engine:
+    image: ghcr.io/klppl/nubbe-engine:0.3
+    command: ["-buffer-dir", "/var/lib/nubbe-engine"]
+    volumes:
+      - engine_sock:/run/nubbe-engine
+      - ./engine-buffers:/var/lib/nubbe-engine
+```
+
+When `nubbed` reconnects a network whose IRC connection the engine lost (the
+engine restarted, crashed, or the server dropped a detached session), the
+engine dials a new connection and sends the saved lines first. `nubbed`
+registers as usual, then stores the saved `PRIVMSG`s and `NOTICE`s in chat
+history with their original time and relays them to clients. Joins, modes
+and other saved lines described the lost connection and are skipped. Clients
+get a notice: *"N saved messages recovered, later messages may have been
+missed"*: whatever was said between losing the connection and the new one
+cannot be recovered.
+
+- **Size.** A file holds at most what the memory buffer holds
+  (`-buffer-lines`, `-buffer-bytes`). When the buffer overflows, the file is
+  cut down to a header that records the gap.
+- **Durability.** Every line is written to the file as it arrives, so a
+  crash of the engine process loses nothing written. Files are synced to
+  disk every `-buffer-sync` (default `1s`): a power loss or kernel crash can
+  lose the lines of the last interval. `-buffer-sync 0` syncs every line,
+  which costs a disk flush per message. A line cut short by a crash is
+  dropped and counted as a gap.
+- **Lifetime.** A file is removed when its session resumes (the lines are
+  still in memory), when it is recovered, on `nubbectl engine close` or
+  network deletion, and once it is older than `-max-detach`.
+- **Disk errors.** If a write fails, the engine logs a warning and keeps the
+  session's buffer in memory only.
+- **Compatibility.** Recovery needs `nubbed` from the same release or newer.
+  An older `nubbed` doesn't ask for the saved lines and the engine discards
+  them.
+
+## Metrics
+
+With `-metrics-listen 127.0.0.1:9101`, the engine serves Prometheus metrics
+at `http://127.0.0.1:9101/metrics`. The address must be loopback unless you
+add `-metrics-insecure` (for example to scrape it from another container on a
+private network). The endpoint has no authentication.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `nubbe_engine_sessions{state="attached"\|"detached"}` | gauge | IRC sessions held, by state |
+| `nubbe_engine_buffered_lines` | gauge | Lines detached sessions hold for replay |
+| `nubbe_engine_buffered_bytes` | gauge | Bytes detached sessions hold for replay |
+| `nubbe_engine_sessions_with_gap` | gauge | Detached sessions whose buffer overflowed |
+| `nubbe_engine_connects_total` | counter | IRC connections dialed |
+| `nubbe_engine_dial_errors_total` | counter | Failed dials |
+| `nubbe_engine_resumes_total` | counter | Detached sessions resumed by `nubbed` |
+| `nubbe_engine_ping_timeouts_total` | counter | Connections closed by the liveness check |
+| `nubbe_engine_buffer_gaps_total` | counter | Times a session's buffer overflowed |
+
+Go runtime and process metrics (`go_*`, `process_*`) are included too.
+
+## Inspecting sessions
+
+`nubbectl engine` talks to the engine socket directly, so it works while
+`nubbed` is stopped. It uses `-socket`, else `upstream-engine` from the
+config file, else `/run/nubbe-engine/engine.sock`:
+
+```sh
+nubbectl engine list                  # sessions, state, buffered lines
+nubbectl -o json engine list
+nubbectl engine close u1/n2 Bye       # send QUIT and end a session
+```
+
+Session IDs are `u<user ID>/n<network ID>`. Closing a session that
+`nubbed` is attached to makes `nubbed` reconnect the network. The web admin
+**Server** page and `nubbectl api server info` show the same sessions with
+user and network names.
+
 ## Limits
 
 - **Updating the engine drops connections.** `nubbe-engine` is intentionally
   small and changes rarely, but restarting or upgrading it disconnects IRC
-  networks.
+  networks. A live TLS connection can't be handed to a new process: Go's TLS
+  stack has no way to export its keys and record state, and most IRC
+  connections use TLS. With [buffer persistence](#buffer-persistence)
+  (`-buffer-dir`), lines buffered while `nubbed` was away survive the
+  upgrade and are recovered on the new connection.
 - **Buffer limits.** If a detached session exceeds `-buffer-lines` or
   `-buffer-bytes`, the engine drops the buffered lines while continuing to
   track IRC state. When `nubbed` resumes the session, users receive a

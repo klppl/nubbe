@@ -265,6 +265,45 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
 	`,
 	`
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
+	`,
+	sqliteIndexedMsgIDMigration,
+	`
+CREATE TABLE AppPassword (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES User(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, name)
+);
+	`,
+	`
+CREATE TABLE BrowserTOTP (
+    user_id INTEGER PRIMARY KEY REFERENCES User(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    last_counter BIGINT NOT NULL,
+    recovery_hashes TEXT NOT NULL
+);
+	`,
+	`
+CREATE TABLE AdminAudit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL,
+    surface TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
+	`,
+	`
 		ALTER TABLE Network ADD COLUMN sasl_external_pending_cert BLOB;
 		ALTER TABLE Network ADD COLUMN sasl_external_pending_key BLOB;
 	`,
@@ -311,4 +350,9 @@ CREATE TRIGGER MessageFTSUpdate AFTER UPDATE ON Message BEGIN
 END;
 
 INSERT INTO MessageFTS(MessageFTS) VALUES ('rebuild');
+`
+
+const sqliteIndexedMsgIDMigration = `
+	ALTER TABLE Message ADD COLUMN msgid TEXT;
+	CREATE INDEX MessageMsgIDIndex ON Message(target, msgid) WHERE msgid IS NOT NULL;
 `

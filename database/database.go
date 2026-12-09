@@ -14,6 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/irc.v4"
+
+	"github.com/klppl/nubbe/adminapi"
 )
 
 var ErrDuplicateDeviceCertificate = fmt.Errorf("duplicate device certificate")
@@ -32,14 +34,19 @@ type MessageOptions struct {
 	Sender     string
 	Text       string
 	TakeLast   bool
-	// MsgID restricts the results to messages whose raw line carries this
-	// msgid tag. The match is on the raw text: callers must check the
-	// parsed tag of the returned messages.
+	// MsgID restricts the results to messages with this exact msgid tag.
 	MsgID string
 }
 
 type Database interface {
 	Close() error
+	AppendAudit(ctx context.Context, entry adminapi.AuditEntry) error
+	ListAudit(ctx context.Context, limit int, cutoff time.Time) ([]adminapi.AuditEntry, error)
+	PruneAudit(ctx context.Context, cutoff time.Time) error
+	BrowserTOTP() BrowserTOTPStore
+	AppPasswords() AppPasswordStore
+	ImportAccountConfig(context.Context, int64, *AccountConfigImport) error
+	HistoryUsage(ctx context.Context, username string, cutoff time.Time) ([]HistoryUsage, error)
 	Stats(ctx context.Context) (*DatabaseStats, error)
 
 	ListUsers(ctx context.Context) ([]User, error)
@@ -83,6 +90,9 @@ type Database interface {
 	ListServerSettings(context.Context) (map[string]string, error)
 	StoreServerSetting(context.Context, string, string) error
 	DeleteServerSetting(context.Context, string) error
+	ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error)
+	StoreServerPluginData(ctx context.Context, plugin, key, value string) error
+	DeleteServerPluginData(ctx context.Context, plugin, key string) error
 
 	ListPluginData(ctx context.Context, userID int64) ([]PluginData, error)
 	StorePluginData(ctx context.Context, userID int64, d *PluginData) error
@@ -473,14 +483,4 @@ func toNullTime(t time.Time) sql.NullTime {
 type DebugTarget struct {
 	Username string
 	Network  string
-}
-
-// MsgIDTagPatterns returns the substrings a raw IRC line contains when it
-// carries the given msgid tag: the tag can be first or not, and last or
-// not. The value is escaped the way it appears on the wire.
-func MsgIDTagPatterns(msgID string) []string {
-	raw := (&irc.Message{Tags: irc.Tags{"msgid": msgID}, Command: "X"}).String()
-	// raw is "@msgid=<escaped> X"
-	tag := strings.TrimSuffix(raw, " X")[1:]
-	return []string{"@" + tag + ";", "@" + tag + " ", ";" + tag + ";", ";" + tag + " "}
 }

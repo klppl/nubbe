@@ -179,6 +179,9 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 		return ctx.withSuggestion(err, words)
 	}
 	if cmd.admin && !ctx.admin {
+		if ctx.srv != nil {
+			ctx.adminService().RecordAuditDenial(ctx, "admin command")
+		}
 		return fmt.Errorf("you must be an admin to use this command")
 	}
 	if !cmd.global && ctx.user == nil {
@@ -384,6 +387,12 @@ func init() {
 					handle: handleUserSessions,
 					global: true,
 				},
+				"history-usage": {
+					usage:  "[username]",
+					desc:   "show history storage and the current retention preview",
+					handle: handleUserHistoryUsage,
+					global: true,
+				},
 				"uploads": {
 					usage:  "[username]",
 					desc:   "list uploads and storage usage",
@@ -530,6 +539,13 @@ func init() {
 				},
 			},
 		},
+		"app-password": {
+			children: serviceCommandSet{
+				"list":   {usage: "[username]", desc: "list app passwords", handle: handleAppPasswordList, global: true},
+				"create": {usage: "<device-name> [username]", desc: "create an app password", handle: handleAppPasswordCreate, global: true},
+				"revoke": {usage: "<id> [username]", desc: "revoke an app password and disconnect its sessions", handle: handleAppPasswordRevoke, global: true},
+			},
+		},
 		"device-certificate": {
 			children: serviceCommandSet{
 				"status": {
@@ -550,6 +566,13 @@ func init() {
 		},
 		"server": {
 			children: serviceCommandSet{
+				"history-usage": {
+					usage:  "[duration]",
+					desc:   "show history storage and preview a retention duration",
+					handle: handleServerHistoryUsage,
+					admin:  true,
+					global: true,
+				},
 				"uploads": {
 					desc:   "show global upload storage usage",
 					handle: handleServerUploads,
@@ -914,6 +937,9 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 				statuses = append(statuses, "connected")
 			}
 			details = fmt.Sprintf("%v channels", uc.channels.Len())
+			if net.lastConnect != nil && net.lastConnect.Engine {
+				details += "; " + net.lastConnect.Summary()
+			}
 		} else if !net.Enabled {
 			statuses = append(statuses, "disabled")
 		} else {
@@ -1668,9 +1694,10 @@ func handleUserRun(ctx *serviceContext, params []string) error {
 
 	msgCh := make(chan userRunMsg, 1)
 	ev := eventUserRun{
-		params: params,
-		ch:     msgCh,
-		busy:   busy,
+		auditActor: adminapi.AuditActorFromContext(ctx),
+		params:     params,
+		ch:         msgCh,
+		busy:       busy,
 	}
 	select {
 	case <-ctx.Done():
@@ -1961,6 +1988,10 @@ func handleServiceDeviceCertificateStatus(ctx *serviceContext, params []string) 
 }
 
 func handleServiceDeviceCertificateCreate(ctx *serviceContext, params []string) error {
+	if ctx.dc != nil && ctx.dc.appPassword.ID != "" {
+		ctx.adminService().RecordAuditDenial(ctx, "credentials.device-certificate.create")
+		return adminapi.ErrForbidden
+	}
 	fs := newFlagSet()
 	fingerprint := fs.String("fingerprint", "", "")
 	label := fs.String("label", "", "")
@@ -2016,6 +2047,7 @@ func handleServiceDeviceCertificateCreate(ctx *serviceContext, params []string) 
 		return fmt.Errorf("could not create device certificate: %v", err)
 	}
 
+	ctx.adminService().recordAudit(ctx, "credentials.device-certificate.create", ctx.user.Username, nil)
 	ctx.print(fmt.Sprintf("created device certificate %q", *fingerprint))
 	return nil
 }

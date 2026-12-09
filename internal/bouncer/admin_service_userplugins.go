@@ -143,7 +143,8 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 	return out, nil
 }
 
-func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string, networkID int64, name string, enabled *bool) error {
+func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string, networkID int64, name string, enabled *bool) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "plugin.enable", username+"/"+name, auditErr) }()
 	info, err := userPluginInfo(s.srv.pluginManager(), name)
 	if err != nil {
 		return err
@@ -161,7 +162,8 @@ func (s *adminService) SetUserPluginEnabled(ctx context.Context, username string
 	return s.srv.pluginData.set(ctx, name, plugin.KindSetting, username, network, plugin.EnabledKey, fmt.Sprint(*enabled))
 }
 
-func (s *adminService) SetUserPluginSettings(ctx context.Context, username string, networkID int64, name string, values map[string]string) error {
+func (s *adminService) SetUserPluginSettings(ctx context.Context, username string, networkID int64, name string, values map[string]string) (auditErr error) {
+	defer func() { s.recordAudit(ctx, "plugin.settings", username+"/"+name, auditErr) }()
 	manager := s.srv.pluginManager()
 	info, err := userPluginInfo(manager, name)
 	if err != nil {

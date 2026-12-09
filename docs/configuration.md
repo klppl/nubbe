@@ -70,7 +70,8 @@ in the man page.
 | `max-user-networks <n>` | Networks per user, `-1` for unlimited *(editable live)* |
 | `max-unauth-conns-per-ip <n>` | Client connections one IP may hold open before logging in (default `10`, `0` for no limit) |
 | `max-conn-rate-per-ip <n>` | Client connections one IP may open per minute (default `30`, `0` for no limit) |
-| `message-expiry <duration>` | Delete history older than this |
+| `audit-log-expiry <duration>` | How long to keep administrative audit entries (default `90d`) |
+| `message-expiry <duration>` | Delete history older than this. Preview a policy under **History usage** before editing this directive. |
 | `disable-inactive-user <duration>` | Disable users who haven't connected for this long |
 | `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |
 | `http-origin <pattern…>` | Web origins allowed to open WebSocket connections |
@@ -99,7 +100,8 @@ Review warnings before moving any leftover data manually. Legacy directories
 left behind are outside automatic retention.
 
 Clients can page history by timestamp or by message ID (`msgid=` in IRCv3
-`chathistory`). With `db`, history keeps the message IDs the IRC server sent.
+`chathistory`). With `db`, history indexes the message IDs the IRC server sent, including
+IDs from history stored before upgrading.
 `fs` logs drop message tags, so its history lines get IDs that only the
 history store knows: a client can page from those, but not from the ID of a
 live message. They also replay [multiline messages](clients#multiline-messages)

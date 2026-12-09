@@ -79,6 +79,10 @@ mechanism and updates its credentials.
 
 ## Chat history references
 
+SQLite and PostgreSQL index IRC `msgid` tags by message target. The schema
+upgrade extracts tags from stored IRC lines in batches. PostgreSQL uses a
+fixed-size digest in its index and compares the full tag for equality.
+
 `CHATHISTORY` bounds are `timestamp=` or `msgid=`, advertised as
 `MSGREFTYPES=timestamp,msgid` when the store implements
 `msgstore.MsgIDStore`. A msgid is resolved to its stored message
@@ -189,3 +193,47 @@ records completion under the active root.
 The offline `contrib/migrate-logs` importer recognizes both layouts. For the
 ID-keyed layout, it needs the account and network IDs from the database used
 with that history directory.
+
+## History usage and expiry preview
+
+The admin service reports per-network payload bytes and message counts. The
+database query uses the same strict timestamp cutoff as pruning. Filesystem
+history uses the same date-file walker and compares calendar days, including
+logs for deleted accounts and networks in server-wide totals. The memory
+store takes its snapshot on the user goroutine and reports serialized payload
+size. Memory retention follows ring capacity.
+
+## Administrative audit log
+
+The shared administration service writes audit entries after successful
+mutations. The web and IRC callers supply an authenticated account, and the
+Unix JSON server identifies the caller using peer credentials where available.
+Entries store the action and target without command payloads or setting values.
+History exports are recorded once per export: `adminapi.ExportHistory` sets
+`HistoryQuery.Export` (`export=1` on the JSON API), and `QueryHistory`
+records `history.export` for the first page, the one without a cursor.
+Authentication and authorization remain independent of the audit database
+insert. Failed inserts are reported to the daemon log. The daemon expires
+entries on startup and daily afterward.
+
+## App passwords
+
+Nubbe stores a SHA-256 digest of each random app password and associates its
+public ID with admitted IRC sessions. It rechecks the credential on the user
+goroutine before admission. Revocation deletes the credential and closes
+matching sessions on that same goroutine. App-authenticated connections
+can manage their normal IRC networks, but lack IRC admin permissions and
+cannot change the account password, create replacement credentials or delete
+the account. Browser authentication uses the account password.
+
+## Account configuration transfer
+
+Version 1 uses a portable JSON document with settings scoped by their
+position inside the account or a network. It omits local database IDs and
+assigns new network and channel IDs on import. The default export excludes
+credentials, raw perform commands, and secret and unclassified plugin
+values. The import builds and validates a plan on the account goroutine.
+It serializes with plugin setting writes, commits the plan in one database
+transaction, and publishes the new networks and invalidates the settings
+cache only after commit. The web session binds its preview to the document
+checksum and destination account.

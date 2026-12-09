@@ -47,8 +47,12 @@ func runAPIUserSessions(ctx context.Context, opts *apiOptions, command string, a
 		return err
 	}
 	for _, session := range sessions {
-		if _, err := fmt.Fprintf(opts.stdout, "%s %s client=%q ip=%q since=%s\n", session.ID, session.Kind,
-			session.ClientName, session.IP, session.Since.UTC().Format(time.RFC3339)); err != nil {
+		var credential string
+		if session.AppPasswordName != "" {
+			credential = fmt.Sprintf(" app-password=%q", session.AppPasswordName)
+		}
+		if _, err := fmt.Fprintf(opts.stdout, "%s %s client=%q ip=%q since=%s%s\n", session.ID, session.Kind,
+			session.ClientName, session.IP, session.Since.UTC().Format(time.RFC3339), credential); err != nil {
 			return err
 		}
 	}

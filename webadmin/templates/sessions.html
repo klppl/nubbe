@@ -12,7 +12,7 @@
 		<tbody>
 		{{range .Sessions}}
 		<tr>
-			<td>{{.ID}}</td><td>{{.Kind}}</td><td>{{.ClientName}}</td><td>{{.IP}}</td><td>{{.Since.UTC.Format "2006-01-02 15:04:05 MST"}}</td>
+			<td>{{.ID}}</td><td>{{.Kind}}</td><td>{{.ClientName}}{{if .AppPasswordName}} (app password: {{.AppPasswordName}}){{end}}</td><td>{{.IP}}</td><td>{{.Since.UTC.Format "2006-01-02 15:04:05 MST"}}</td>
 			<td>
 				<form method="post" action="{{url (printf "%s/%s" $path (pathEscape .ID))}}">
 					<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

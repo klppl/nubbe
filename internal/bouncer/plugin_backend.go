@@ -40,22 +40,73 @@ type userWriteLock struct {
 }
 
 // pluginDataCache serves plugin storage and settings from memory, backed by
-// the PluginData table. Users are loaded lazily on first access.
+// the PluginData table (and server_plugin_data for server-wide plugin data
+// when user == "" and network == ""). Users are loaded lazily on first access.
 type pluginDataCache struct {
 	db database.Database
 
-	mu        sync.Mutex
-	users     map[string]*pluginUserData
-	userLocks map[string]*userWriteLock
-	gen       uint64
+	mu          sync.Mutex
+	users       map[string]*pluginUserData
+	userLocks   map[string]*userWriteLock
+	serverData  map[string]map[string]string // plugin -> key -> value
+	serverLocks map[string]*userWriteLock
+	gen         uint64
 }
 
 func newPluginDataCache(db database.Database) *pluginDataCache {
 	return &pluginDataCache{
-		db:        db,
-		users:     make(map[string]*pluginUserData),
-		userLocks: make(map[string]*userWriteLock),
+		db:          db,
+		users:       make(map[string]*pluginUserData),
+		userLocks:   make(map[string]*userWriteLock),
+		serverData:  make(map[string]map[string]string),
+		serverLocks: make(map[string]*userWriteLock),
 	}
+}
+
+func (c *pluginDataCache) lockServerWrite(pluginName string) func() {
+	c.mu.Lock()
+	l := c.serverLocks[pluginName]
+	if l == nil {
+		l = &userWriteLock{}
+		c.serverLocks[pluginName] = l
+	}
+	l.waiters++
+	c.mu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		c.mu.Lock()
+		l.waiters--
+		if l.waiters == 0 && c.serverLocks[pluginName] == l {
+			delete(c.serverLocks, pluginName)
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *pluginDataCache) loadServer(pluginName string) (map[string]string, error) {
+	c.mu.Lock()
+	m := c.serverData[pluginName]
+	c.mu.Unlock()
+	if m != nil {
+		return m, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), pluginDataTimeout)
+	defer cancel()
+	rows, err := c.db.ListServerPluginData(ctx, pluginName)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur := c.serverData[pluginName]; cur != nil {
+		return cur, nil
+	}
+	c.serverData[pluginName] = rows
+	return rows, nil
 }
 
 // lockUserWrite serializes DB writes and cache updates for a single user
@@ -148,7 +199,20 @@ func (d *pluginUserData) networkID(network string) (int64, bool) {
 	return id, ok
 }
 
-func (c *pluginDataCache) get(plugin, kind, user, network, key string) (string, bool) {
+func (c *pluginDataCache) get(pluginName, kind, user, network, key string) (string, bool) {
+	if user == "" {
+		if kind != plugin.KindData || network != "" {
+			return "", false
+		}
+		m, err := c.loadServer(pluginName)
+		if err != nil {
+			return "", false
+		}
+		c.mu.Lock()
+		v, ok := m[key]
+		c.mu.Unlock()
+		return v, ok
+	}
 	d, err := c.load(user)
 	if err != nil {
 		return "", false
@@ -159,12 +223,29 @@ func (c *pluginDataCache) get(plugin, kind, user, network, key string) (string, 
 	if !ok {
 		return "", false
 	}
-	v, ok := d.values[pluginDataKey{plugin, kind, netID, key}]
+	v, ok := d.values[pluginDataKey{pluginName, kind, netID, key}]
 	return v, ok
 }
 
-func (c *pluginDataCache) list(plugin, kind, user, network, prefix string) map[string]string {
+func (c *pluginDataCache) list(pluginName, kind, user, network, prefix string) map[string]string {
 	out := make(map[string]string)
+	if user == "" {
+		if kind != plugin.KindData || network != "" {
+			return out
+		}
+		m, err := c.loadServer(pluginName)
+		if err != nil {
+			return out
+		}
+		c.mu.Lock()
+		for k, v := range m {
+			if strings.HasPrefix(k, prefix) {
+				out[k] = v
+			}
+		}
+		c.mu.Unlock()
+		return out
+	}
 	d, err := c.load(user)
 	if err != nil {
 		return out
@@ -176,7 +257,7 @@ func (c *pluginDataCache) list(plugin, kind, user, network, prefix string) map[s
 		return out
 	}
 	for k, v := range d.values {
-		if k.plugin == plugin && k.kind == kind && k.networkID == netID && strings.HasPrefix(k.key, prefix) {
+		if k.plugin == pluginName && k.kind == kind && k.networkID == netID && strings.HasPrefix(k.key, prefix) {
 			out[k.key] = v
 		}
 	}
@@ -207,7 +288,31 @@ func (c *pluginDataCache) resolve(user, network string) (*pluginUserData, int64,
 	return d, netID, nil
 }
 
-func (c *pluginDataCache) set(ctx context.Context, plugin, kind, user, network, key, value string) error {
+func (c *pluginDataCache) set(ctx context.Context, pluginName, kind, user, network, key, value string) error {
+	if user == "" {
+		if kind != plugin.KindData {
+			return fmt.Errorf("server-wide plugin settings are not stored via PluginData")
+		}
+		if network != "" {
+			return fmt.Errorf("server-wide plugin data cannot specify a network")
+		}
+		unlock := c.lockServerWrite(pluginName)
+		defer unlock()
+		if _, err := c.loadServer(pluginName); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
+		defer cancel()
+		if err := c.db.StoreServerPluginData(ctx, pluginName, key, value); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		if cur := c.serverData[pluginName]; cur != nil {
+			cur[key] = value
+		}
+		c.mu.Unlock()
+		return nil
+	}
 	unlock := c.lockUserWrite(user)
 	defer unlock()
 
@@ -217,20 +322,44 @@ func (c *pluginDataCache) set(ctx context.Context, plugin, kind, user, network, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
 	defer cancel()
-	row := database.PluginData{Plugin: plugin, NetworkID: netID, Kind: kind, Key: key, Value: value}
+	row := database.PluginData{Plugin: pluginName, NetworkID: netID, Kind: kind, Key: key, Value: value}
 	if err := c.db.StorePluginData(ctx, d.userID, &row); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.gen++
 	if cur := c.users[user]; cur != nil && cur.userID == d.userID {
-		cur.values[pluginDataKey{plugin, kind, netID, key}] = value
+		cur.values[pluginDataKey{pluginName, kind, netID, key}] = value
 	}
 	c.mu.Unlock()
 	return nil
 }
 
-func (c *pluginDataCache) delete(ctx context.Context, plugin, kind, user, network, key string) error {
+func (c *pluginDataCache) delete(ctx context.Context, pluginName, kind, user, network, key string) error {
+	if user == "" {
+		if kind != plugin.KindData {
+			return fmt.Errorf("server-wide plugin settings are not stored via PluginData")
+		}
+		if network != "" {
+			return fmt.Errorf("server-wide plugin data cannot specify a network")
+		}
+		unlock := c.lockServerWrite(pluginName)
+		defer unlock()
+		if _, err := c.loadServer(pluginName); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
+		defer cancel()
+		if err := c.db.DeleteServerPluginData(ctx, pluginName, key); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		if cur := c.serverData[pluginName]; cur != nil {
+			delete(cur, key)
+		}
+		c.mu.Unlock()
+		return nil
+	}
 	unlock := c.lockUserWrite(user)
 	defer unlock()
 
@@ -240,14 +369,14 @@ func (c *pluginDataCache) delete(ctx context.Context, plugin, kind, user, networ
 	}
 	ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
 	defer cancel()
-	row := database.PluginData{Plugin: plugin, NetworkID: netID, Kind: kind, Key: key}
+	row := database.PluginData{Plugin: pluginName, NetworkID: netID, Kind: kind, Key: key}
 	if err := c.db.DeletePluginData(ctx, d.userID, &row); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.gen++
 	if cur := c.users[user]; cur != nil && cur.userID == d.userID {
-		delete(cur.values, pluginDataKey{plugin, kind, netID, key})
+		delete(cur.values, pluginDataKey{pluginName, kind, netID, key})
 	}
 	c.mu.Unlock()
 	return nil
@@ -320,6 +449,10 @@ func (h *serverPluginHost) Users() []string {
 	h.srv.lock.Unlock()
 	slices.Sort(names)
 	return names
+}
+
+func (h *serverPluginHost) PluginCounter(pluginName, name, help string) plugin.Counter {
+	return h.srv.pluginMetrics.counter(h.srv.MetricsRegistry, pluginName, name, help)
 }
 
 // updatePluginClientCounts recomputes the per-network downstream counts
