@@ -268,6 +268,11 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN sasl_external_pending_cert BLOB;
 		ALTER TABLE Network ADD COLUMN sasl_external_pending_key BLOB;
 	`,
+	`
+		ALTER TABLE Network ADD COLUMN sts_host TEXT;
+		ALTER TABLE Network ADD COLUMN sts_port INTEGER;
+		ALTER TABLE Network ADD COLUMN sts_expires_at TEXT;
+	`,
 }
 
 const sqliteMessageIDMigration = `

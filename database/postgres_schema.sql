@@ -45,6 +45,9 @@ CREATE TABLE "Network" (
 	buffextras BOOLEAN,
 	sasl_external_pending_cert BYTEA,
 	sasl_external_pending_key BYTEA,
+	sts_host VARCHAR(255),
+	sts_port INTEGER,
+	sts_expires_at TIMESTAMP WITH TIME ZONE,
 	UNIQUE("user", addr, nick),
 	UNIQUE("user", name)
 );

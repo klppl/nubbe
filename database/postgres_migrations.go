@@ -164,4 +164,9 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN sasl_external_pending_cert BYTEA;
 		ALTER TABLE "Network" ADD COLUMN sasl_external_pending_key BYTEA;
 	`,
+	`
+		ALTER TABLE "Network" ADD COLUMN sts_host VARCHAR(255);
+		ALTER TABLE "Network" ADD COLUMN sts_port INTEGER;
+		ALTER TABLE "Network" ADD COLUMN sts_expires_at TIMESTAMP WITH TIME ZONE;
+	`,
 }

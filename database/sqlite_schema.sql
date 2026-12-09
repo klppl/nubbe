@@ -43,6 +43,9 @@ CREATE TABLE Network (
 	buffextras INTEGER,
 	sasl_external_pending_cert BLOB,
 	sasl_external_pending_key BLOB,
+	sts_host TEXT,
+	sts_port INTEGER,
+	sts_expires_at TEXT,
 	FOREIGN KEY(user) REFERENCES User(id),
 	UNIQUE(user, addr, nick),
 	UNIQUE(user, name)
