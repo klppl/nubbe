@@ -79,6 +79,10 @@ mechanism and updates its credentials.
 
 ## Chat history references
 
+SQLite and PostgreSQL index IRC `msgid` tags by message target. The schema
+upgrade extracts tags from stored IRC lines in batches. PostgreSQL uses a
+fixed-size digest in its index and compares the full tag for equality.
+
 `CHATHISTORY` bounds are `timestamp=` or `msgid=`, advertised as
 `MSGREFTYPES=timestamp,msgid` when the store implements
 `msgstore.MsgIDStore`. A msgid is resolved to its stored message

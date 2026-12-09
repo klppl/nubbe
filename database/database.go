@@ -32,9 +32,7 @@ type MessageOptions struct {
 	Sender     string
 	Text       string
 	TakeLast   bool
-	// MsgID restricts the results to messages whose raw line carries this
-	// msgid tag. The match is on the raw text: callers must check the
-	// parsed tag of the returned messages.
+	// MsgID restricts the results to messages with this exact msgid tag.
 	MsgID string
 }
 
@@ -458,14 +456,4 @@ func toNullTime(t time.Time) sql.NullTime {
 type DebugTarget struct {
 	Username string
 	Network  string
-}
-
-// MsgIDTagPatterns returns the substrings a raw IRC line contains when it
-// carries the given msgid tag: the tag can be first or not, and last or
-// not. The value is escaped the way it appears on the wire.
-func MsgIDTagPatterns(msgID string) []string {
-	raw := (&irc.Message{Tags: irc.Tags{"msgid": msgID}, Command: "X"}).String()
-	// raw is "@msgid=<escaped> X"
-	tag := strings.TrimSuffix(raw, " X")[1:]
-	return []string{"@" + tag + ";", "@" + tag + " ", ";" + tag + ";", ";" + tag + " "}
 }

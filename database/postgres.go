@@ -1016,10 +1016,10 @@ func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name s
 	}
 
 	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO "Message" (target, raw, time, sender, text)
-		SELECT id, $1, $2, $3, $4
+		INSERT INTO "Message" (target, raw, time, sender, text, msgid)
+		SELECT id, $1, $2, $3, $4, $5
 		FROM "MessageTarget" as t
-		WHERE network = $5 AND target = $6
+		WHERE network = $6 AND target = $7
 		RETURNING id`)
 	if err != nil {
 		return nil, err
@@ -1057,6 +1057,7 @@ func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name s
 			t,
 			msg.Name,
 			text,
+			toNullString(strings.ToValidUTF8(msg.Tags["msgid"], string(unicode.ReplacementChar))),
 			networkID,
 			name,
 		).Scan(&ids[i])
@@ -1180,12 +1181,9 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 		query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
 	}
 	if options.MsgID != "" {
-		var conds []string
-		for _, p := range MsgIDTagPatterns(options.MsgID) {
-			parameters = append(parameters, p)
-			conds = append(conds, fmt.Sprintf(`strpos(raw, $%d) > 0`, len(parameters)))
-		}
-		query += `AND (` + strings.Join(conds, " OR ") + `) `
+		// Index a fixed-size key for long tags, then verify the exact value.
+		parameters = append(parameters, options.MsgID)
+		query += fmt.Sprintf(`AND msgid IS NOT NULL AND md5(msgid) = md5($%[1]d) AND msgid = $%[1]d `, len(parameters))
 	}
 	if !options.Events {
 		query += `AND text IS NOT NULL `

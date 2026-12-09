@@ -1292,8 +1292,8 @@ func (db *SqliteDB) StoreMessages(ctx context.Context, networkID int64, name str
 	}
 
 	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO Message(target, raw, time, sender, text)
-		SELECT id, :raw, :time, :sender, :text
+		INSERT INTO Message(target, raw, time, sender, text, msgid)
+		SELECT id, :raw, :time, :sender, :text, :msgid
 		FROM MessageTarget as t
 		WHERE network = :network AND target = :target`)
 	if err != nil {
@@ -1326,6 +1326,7 @@ func (db *SqliteDB) StoreMessages(ctx context.Context, networkID int64, name str
 			sql.Named("network", networkID),
 			sql.Named("target", name),
 			sql.Named("raw", msg.String()),
+			sql.Named("msgid", toNullString(msg.Tags["msgid"])),
 			sql.Named("time", sqliteTime{t}),
 			sql.Named("sender", msg.Name),
 			sql.Named("text", text),
@@ -1441,7 +1442,7 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 		query += `AND m.id IN (SELECT ROWID FROM MessageFTS WHERE MessageFTS MATCH :text) `
 	}
 	if options.MsgID != "" {
-		query += `AND (instr(m.raw, :msgid0) > 0 OR instr(m.raw, :msgid1) > 0 OR instr(m.raw, :msgid2) > 0 OR instr(m.raw, :msgid3) > 0) `
+		query += `AND m.msgid = :msgid `
 	}
 	if !options.Events {
 		query += `AND m.text IS NOT NULL `
@@ -1453,20 +1454,10 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 	}
 	query += `LIMIT :limit`
 
-	var msgIDPatterns []string
-	if options.MsgID != "" {
-		msgIDPatterns = MsgIDTagPatterns(options.MsgID)
-	} else {
-		msgIDPatterns = make([]string, 4)
-	}
-
 	rows, err := db.db.QueryContext(ctx, query,
 		sql.Named("network", networkID),
 		sql.Named("target", name),
-		sql.Named("msgid0", msgIDPatterns[0]),
-		sql.Named("msgid1", msgIDPatterns[1]),
-		sql.Named("msgid2", msgIDPatterns[2]),
-		sql.Named("msgid3", msgIDPatterns[3]),
+		sql.Named("msgid", options.MsgID),
 		sql.Named("afterID", options.AfterID),
 		sql.Named("after", sqliteTime{options.AfterTime}),
 		sql.Named("before", sqliteTime{options.BeforeTime}),

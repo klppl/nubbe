@@ -9,7 +9,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Detects hung IRC servers (PING timeout) and reconnects
 - Per-network SOCKS5 proxy, including Tor `.onion` servers
 - Flood protection: lines to IRC servers are paced so pastes don't cause Excess Flood
-- Chat history for clients (IRCv3 `chathistory`, by time or message ID; ZNC `*playback`; opt-in `*buffextras` event replay), detached channels, push
+- Chat history for clients (IRCv3 `chathistory`, by time or indexed message ID on SQL stores; ZNC `*playback`; opt-in `*buffextras` event replay), detached channels, push
 - Multiline messages (IRCv3 `draft/multiline`) when the IRC server supports them
 - Configurable auto-away (reason, delay, away nick) and ordered post-auth perform commands
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP)

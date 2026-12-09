@@ -237,7 +237,8 @@ The following directives are supported:
 
 	- _db_ stores messages in the database. A full-text search index is used to
 	  speed up search queries. _chathistory_ requests can use _msgid=_
-	  references to the message IDs sent by the IRC server.
+	  references to the message IDs sent by the IRC server. The database
+	  indexes those references, including ones from existing stored history.
 	- _fs_ stores messages on disk, in the same format as ZNC. _source_ is
 	  required and is the root directory path for the database. This on-disk
 	  format is lossy: some IRCv3 messages (e.g. TAGMSG) and all message tags

@@ -99,7 +99,8 @@ Review warnings before moving any leftover data manually. Legacy directories
 left behind are outside automatic retention.
 
 Clients can page history by timestamp or by message ID (`msgid=` in IRCv3
-`chathistory`). With `db`, history keeps the message IDs the IRC server sent.
+`chathistory`). With `db`, history indexes the message IDs the IRC server sent, including
+IDs from history stored before upgrading.
 `fs` logs drop message tags, so its history lines get IDs that only the
 history store knows: a client can page from those, but not from the ID of a
 live message. They also replay [multiline messages](clients#multiline-messages)
