@@ -478,13 +478,19 @@ func (p *clientIDTestPlugin) OnDownstreamDisconnected(_ context.Context, ev *plu
 	p.mu.Unlock()
 }
 
+// clientIDTestCurrent is the clientIDTestPlugin the manager last created.
+var clientIDTestCurrent atomic.Pointer[clientIDTestPlugin]
+
 func TestServer_pluginClientIdentityAndTargetedSends(t *testing.T) {
-	var inst *clientIDTestPlugin
 	const pName = "test-client-id-e2e"
+	// The plugin registry is global and registration happens once per
+	// process, so the factory stores the instance in a package variable
+	// rather than in this run's locals (go test -count>1 reruns this test).
 	if !slices.Contains(plugin.Registered(), pName) {
 		plugin.Register(func() plugin.Plugin {
-			inst = &clientIDTestPlugin{}
-			return inst
+			p := &clientIDTestPlugin{}
+			clientIDTestCurrent.Store(p)
+			return p
 		})
 	}
 
@@ -525,6 +531,7 @@ func TestServer_pluginClientIdentityAndTargetedSends(t *testing.T) {
 	registerDownstreamConn(t, dc2, network)
 	roundtrip(t, dc2)
 
+	inst := clientIDTestCurrent.Load()
 	inst.mu.Lock()
 	if len(inst.connected) != 2 {
 		inst.mu.Unlock()
@@ -593,16 +600,23 @@ func TestServer_pluginClientIdentityAndTargetedSends(t *testing.T) {
 	}
 
 	// Disconnect dc2 and verify disconnect event carries ev2.ClientID.
+	// The disconnect reaches the user goroutine from dc2's reader, so it can
+	// arrive after a round trip on dc1: wait for it.
 	dc2.Close()
-	roundtrip(t, dc1)
-	inst.mu.Lock()
 	var sawDC2 bool
-	for _, ev := range inst.disconnected {
-		if ev.ClientID == ev2.ClientID {
-			sawDC2 = true
+	for deadline := time.Now().Add(10 * time.Second); !sawDC2 && time.Now().Before(deadline); {
+		roundtrip(t, dc1)
+		inst.mu.Lock()
+		for _, ev := range inst.disconnected {
+			if ev.ClientID == ev2.ClientID {
+				sawDC2 = true
+			}
+		}
+		inst.mu.Unlock()
+		if !sawDC2 {
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	inst.mu.Unlock()
 	if !sawDC2 {
 		t.Fatalf("disconnected events did not contain client ID %d", ev2.ClientID)
 	}

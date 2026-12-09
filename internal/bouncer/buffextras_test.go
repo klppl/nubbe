@@ -273,10 +273,17 @@ func TestServer_buffextrasWithMultilineAndPlayback(t *testing.T) {
 	uc := mustAccept(t, upstream)
 	defer uc.Close()
 	registerUpstreamConnCaps(t, uc, "message-tags", "server-time", "batch", "echo-message", "draft/multiline=max-bytes=4096,max-lines=10")
+	// Channels are joined from another goroutine after registration, so the
+	// JOIN can arrive after the first round trip on a slow machine.
 	var sawJoin bool
-	for _, m := range roundtrip(t, uc) {
-		if m.Command == "JOIN" && len(m.Params) > 0 && m.Params[0] == "#go" {
-			sawJoin = true
+	for deadline := time.Now().Add(10 * time.Second); !sawJoin && time.Now().Before(deadline); {
+		for _, m := range roundtrip(t, uc) {
+			if m.Command == "JOIN" && len(m.Params) > 0 && m.Params[0] == "#go" {
+				sawJoin = true
+			}
+		}
+		if !sawJoin {
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 	if !sawJoin {

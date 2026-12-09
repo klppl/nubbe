@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,17 +70,22 @@ func (p *performAuthHoldPlugin) OnUpstreamDisconnected(context.Context, *plugin.
 func (p *performAuthHoldPlugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
 func (p *performAuthHoldPlugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
+// performAuthHoldCurrent is the performAuthHoldPlugin the manager last created.
+var performAuthHoldCurrent atomic.Pointer[performAuthHoldPlugin]
+
 func TestServer_orderedPerformAndHoldJoins(t *testing.T) {
 	origDelay := joinDelay
 	joinDelay = 50 * time.Millisecond
 	t.Cleanup(func() { joinDelay = origDelay })
 
-	var authPlug *performAuthHoldPlugin
 	const plugName = "test-perform-auth-hold"
+	// Registration happens once per process: store the instance in a package
+	// variable so reruns (go test -count>1) see the current one.
 	if !slices.Contains(plugin.Registered(), plugName) {
 		plugin.Register(func() plugin.Plugin {
-			authPlug = &performAuthHoldPlugin{heldCh: make(chan struct{}, 2)}
-			return authPlug
+			p := &performAuthHoldPlugin{heldCh: make(chan struct{}, 2)}
+			performAuthHoldCurrent.Store(p)
+			return p
 		})
 	}
 
@@ -117,6 +123,7 @@ func TestServer_orderedPerformAndHoldJoins(t *testing.T) {
 	registerUpstreamConn(t, uc)
 
 	// Wait until auth plugin holds joins.
+	authPlug := performAuthHoldCurrent.Load()
 	select {
 	case <-authPlug.heldCh:
 	case <-time.After(3 * time.Second):
