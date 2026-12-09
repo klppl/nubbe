@@ -30,7 +30,7 @@ updates don't restart it.
 ```yaml
 services:
   nubbe-engine:
-    image: ghcr.io/klppl/nubbe-engine:0.3
+    image: ghcr.io/klppl/nubbe-engine:0.5
     restart: unless-stopped
     volumes:
       - engine_sock:/run/nubbe-engine
@@ -137,7 +137,7 @@ session in that directory (created with mode `0700`, files `0600`):
 
 ```yaml
   nubbe-engine:
-    image: ghcr.io/klppl/nubbe-engine:0.3
+    image: ghcr.io/klppl/nubbe-engine:0.5
     command: ["-buffer-dir", "/var/lib/nubbe-engine"]
     volumes:
       - engine_sock:/run/nubbe-engine

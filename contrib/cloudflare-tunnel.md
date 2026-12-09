@@ -25,7 +25,7 @@ To build it locally instead (Docker or OrbStack), run `make image`, or
 # compose.yaml
 services:
   nubbe:
-    image: ghcr.io/klppl/nubbe:edge
+    image: ghcr.io/klppl/nubbe:latest
     container_name: nubbe
     restart: unless-stopped
     mem_limit: 256m
