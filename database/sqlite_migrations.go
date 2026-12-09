@@ -264,6 +264,10 @@ CREATE TABLE server_setting (
 		ALTER TABLE Network ADD COLUMN away_nick TEXT;
 		ALTER TABLE Network ADD COLUMN buffextras INTEGER;
 	`,
+	`
+		ALTER TABLE Network ADD COLUMN sasl_external_pending_cert BLOB;
+		ALTER TABLE Network ADD COLUMN sasl_external_pending_key BLOB;
+	`,
 }
 
 const sqliteMessageIDMigration = `

@@ -43,6 +43,8 @@ CREATE TABLE "Network" (
 	away_delay INTEGER NOT NULL DEFAULT -1,
 	away_nick VARCHAR(255),
 	buffextras BOOLEAN,
+	sasl_external_pending_cert BYTEA,
+	sasl_external_pending_key BYTEA,
 	UNIQUE("user", addr, nick),
 	UNIQUE("user", name)
 );

@@ -41,6 +41,8 @@ CREATE TABLE Network (
 	away_delay INTEGER NOT NULL DEFAULT -1,
 	away_nick TEXT,
 	buffextras INTEGER,
+	sasl_external_pending_cert BLOB,
+	sasl_external_pending_key BLOB,
 	FOREIGN KEY(user) REFERENCES User(id),
 	UNIQUE(user, addr, nick),
 	UNIQUE(user, name)
