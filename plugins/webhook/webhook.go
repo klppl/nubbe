@@ -103,6 +103,7 @@ type deliveryJob struct {
 	at       time.Time
 	url      string
 	format   string
+	headers  map[string]string
 }
 
 type userRateState struct {
@@ -111,6 +112,7 @@ type userRateState struct {
 	lastNetwork string
 	lastFormat  string
 	lastURL     string
+	lastHeaders map[string]string
 	inFlight    int
 	pending     []deliveryJob
 }
@@ -247,6 +249,37 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Type:  plugin.SettingList,
 			Scope: plugin.ScopeUser,
 		},
+		{
+			Key:   "quiet-hours",
+			Label: "Quiet hours",
+			Help:  "Mute notifications during a daily window in 24-hour HH:MM-HH:MM format (for example 22:00-08:00; empty disables).",
+			Type:  plugin.SettingText,
+			Scope: plugin.ScopeUser,
+		},
+		{
+			Key:     "quiet-timezone",
+			Label:   "Quiet hours time zone",
+			Help:    "IANA time zone for quiet hours (for example UTC, Europe/Stockholm, America/New_York).",
+			Type:    plugin.SettingText,
+			Scope:   plugin.ScopeUser,
+			Default: "UTC",
+		},
+		{
+			Key:   "network-url",
+			Label: "Network webhook URL override",
+			Help:  "Optional http:// or https:// URL for this network instead of your default webhook URL (write-only).",
+			Type:  plugin.SettingSecret,
+			Scope: plugin.ScopeNetwork,
+		},
+		{
+			Key:     "network-format",
+			Label:   "Network payload format override",
+			Help:    "Payload format override for this network (default inherits your user-wide format).",
+			Type:    plugin.SettingSelect,
+			Scope:   plugin.ScopeNetwork,
+			Options: []string{"default", "discord", "slack", "ntfy", "generic"},
+			Default: "default",
+		},
 	}
 }
 
@@ -307,8 +340,51 @@ func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{
 		{
 			Name:    "webhook test",
-			Desc:    "send a test notification to your configured webhook",
+			Usage:   "[-network name] [-channel #chan]",
+			Desc:    "send a test notification to your configured webhook (or a network/channel route)",
 			Handler: p.handleTestCommand,
+		},
+		{
+			Name:    "webhook route list",
+			Usage:   "[-network name]",
+			Desc:    "list per-channel webhook routes on a network",
+			Handler: p.handleRouteList,
+		},
+		{
+			Name:    "webhook route set",
+			Usage:   "[-network name] [-format fmt] [-header \"Name: Value\"] <#channel> <url>",
+			Desc:    "route a channel (or glob like #ops-*) to a dedicated webhook URL",
+			Handler: p.handleRouteSet,
+		},
+		{
+			Name:    "webhook route del",
+			Usage:   "[-network name] <#channel>",
+			Desc:    "remove a per-channel webhook route",
+			Handler: p.handleRouteDel,
+		},
+		{
+			Name:    "webhook header list",
+			Usage:   "[-network name]",
+			Desc:    "list custom HTTP header names (user-wide or for one network)",
+			Handler: p.handleHeaderList,
+		},
+		{
+			Name:    "webhook header set",
+			Usage:   "[-network name] <Name> <Value...>",
+			Desc:    "set a write-only custom HTTP header (for example Authorization Bearer ...)",
+			Handler: p.handleHeaderSet,
+		},
+		{
+			Name:    "webhook header del",
+			Usage:   "[-network name] <Name>",
+			Desc:    "remove a custom HTTP header",
+			Handler: p.handleHeaderDel,
+		},
+		{
+			Name:    "webhook quiet",
+			Usage:   "[HH:MM-HH:MM [timezone] | off]",
+			Desc:    "show, set, or disable quiet hours",
+			Handler: p.handleQuietCommand,
 		},
 	}
 }
@@ -380,41 +456,129 @@ func (p *Plugin) snapshotStats(user string) userStats {
 
 // Panels implements plugin.PanelProvider.
 func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
-	if req.Scope != plugin.ScopeUser {
+	h := p.getHost()
+	switch req.Scope {
+	case plugin.ScopeUser:
+		st := p.snapshotStats(req.User)
+		errTime := "—"
+		errMsg := "—"
+		if !st.lastErrAt.IsZero() {
+			errTime = st.lastErrAt.UTC().Format(time.RFC3339)
+			errMsg = st.lastErrMsg
+		}
+		panels := []plugin.Panel{{
+			Key:     "delivery",
+			Title:   "Delivery",
+			Columns: []string{"Sent", "Failed", "Dropped", "Rate-limited", "Last error time", "Last error"},
+			Rows: []plugin.PanelRow{{
+				Cells: []string{
+					strconv.FormatInt(st.sent, 10),
+					strconv.FormatInt(st.failed, 10),
+					strconv.FormatInt(st.dropped, 10),
+					strconv.FormatInt(st.rateLimited, 10),
+					errTime,
+					errMsg,
+				},
+			}},
+		}}
+		if h != nil {
+			panels = append(panels, buildHeadersPanel(h, req.User, ""))
+		}
+		return panels, nil
+	case plugin.ScopeNetwork:
+		if h == nil {
+			return nil, nil
+		}
+		return []plugin.Panel{
+			buildRoutesPanel(h, req.User, req.Network),
+			buildHeadersPanel(h, req.User, req.Network),
+		}, nil
+	default:
 		return nil, nil
 	}
-	st := p.snapshotStats(req.User)
-	errTime := "—"
-	errMsg := "—"
-	if !st.lastErrAt.IsZero() {
-		errTime = st.lastErrAt.UTC().Format(time.RFC3339)
-		errMsg = st.lastErrMsg
-	}
-	return []plugin.Panel{{
-		Key:     "delivery",
-		Title:   "Delivery",
-		Columns: []string{"Sent", "Failed", "Dropped", "Rate-limited", "Last error time", "Last error"},
-		Rows: []plugin.PanelRow{{
-			Cells: []string{
-				strconv.FormatInt(st.sent, 10),
-				strconv.FormatInt(st.failed, 10),
-				strconv.FormatInt(st.dropped, 10),
-				strconv.FormatInt(st.rateLimited, 10),
-				errTime,
-				errMsg,
-			},
-		}},
-	}}, nil
 }
 
 // Actions implements plugin.ActionProvider.
 func (p *Plugin) Actions() []plugin.Action {
-	return []plugin.Action{{
-		Key:   "test",
-		Label: "Send test notification",
-		Help:  "Send a test notification to your configured webhook URL.",
-		Scope: plugin.ScopeUser,
-	}}
+	return []plugin.Action{
+		{
+			Key:   "test",
+			Label: "Send test notification",
+			Help:  "Send a test notification to your configured webhook URL.",
+			Scope: plugin.ScopeUser,
+		},
+		{
+			Key:   "set-header",
+			Label: "Set custom HTTP header",
+			Help:  "Add or update a write-only HTTP header sent on every webhook request (for example Authorization).",
+			Scope: plugin.ScopeUser,
+			Fields: []plugin.Setting{
+				{Key: "name", Label: "Header name", Help: "For example Authorization or X-Gotify-Key", Type: plugin.SettingText},
+				{Key: "value", Label: "Header value", Help: "Write-only value (for example Bearer my-token)", Type: plugin.SettingSecret},
+			},
+		},
+		{
+			Key:    "del-header",
+			Label:  "Remove custom HTTP header",
+			Help:   "Remove a custom HTTP header.",
+			Scope:  plugin.ScopeUser,
+			Danger: true,
+			Fields: []plugin.Setting{
+				{Key: "name", Label: "Header name", Type: plugin.SettingText},
+			},
+		},
+		{
+			Key:   "test",
+			Label: "Send test notification",
+			Help:  "Send a test notification using this network's resolved webhook destination.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "channel", Label: "Channel (optional)", Help: "Optional #channel to test a channel-specific route", Type: plugin.SettingText},
+			},
+		},
+		{
+			Key:   "set-route",
+			Label: "Set channel route",
+			Help:  "Route a channel (or glob like #ops-*) on this network to a dedicated webhook URL.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "channel", Label: "Channel or glob", Help: "For example #ops or #prod-*", Type: plugin.SettingText},
+				{Key: "url", Label: "Webhook URL", Help: "Target http:// or https:// URL (write-only)", Type: plugin.SettingSecret},
+				{Key: "format", Label: "Payload format", Type: plugin.SettingSelect, Options: []string{"default", "discord", "slack", "ntfy", "generic"}, Default: "default"},
+				{Key: "header", Label: "Custom header (optional)", Help: "Optional single header in 'Name: Value' format (write-only)", Type: plugin.SettingSecret},
+			},
+		},
+		{
+			Key:    "del-route",
+			Label:  "Remove channel route",
+			Help:   "Remove a per-channel webhook route on this network.",
+			Scope:  plugin.ScopeNetwork,
+			Danger: true,
+			Fields: []plugin.Setting{
+				{Key: "channel", Label: "Channel or glob", Type: plugin.SettingText},
+			},
+		},
+		{
+			Key:   "set-header",
+			Label: "Set network HTTP header",
+			Help:  "Add or override a write-only HTTP header for notifications on this network.",
+			Scope: plugin.ScopeNetwork,
+			Fields: []plugin.Setting{
+				{Key: "name", Label: "Header name", Type: plugin.SettingText},
+				{Key: "value", Label: "Header value", Type: plugin.SettingSecret},
+			},
+		},
+		{
+			Key:    "del-header",
+			Label:  "Remove network HTTP header",
+			Help:   "Remove a network-scoped custom HTTP header.",
+			Scope:  plugin.ScopeNetwork,
+			Danger: true,
+			Fields: []plugin.Setting{
+				{Key: "name", Label: "Header name", Type: plugin.SettingText},
+			},
+		},
+	}
 }
 
 // RunAction implements plugin.ActionProvider.
@@ -423,47 +587,92 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	if h == nil {
 		return nil, errors.New("plugin not initialized")
 	}
+	network := ""
+	if req.Scope == plugin.ScopeNetwork {
+		network = req.Network
+	}
 	switch key {
 	case "test":
-		status, err := p.sendTest(ctx, h, req.User, "")
+		channel := strings.TrimSpace(req.Values["channel"])
+		status, err := p.sendTest(ctx, h, req.User, network, channel)
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: fmt.Sprintf("Test notification delivered (HTTP %d)", status)}, nil
+	case "set-header":
+		msg, err := p.setCustomHeader(ctx, h, req.User, network, req.Values["name"], req.Values["value"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "del-header":
+		msg, err := p.delCustomHeader(ctx, h, req.User, network, req.Values["name"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "set-route":
+		if req.Scope != plugin.ScopeNetwork {
+			return nil, plugin.ErrUnknownAction
+		}
+		var hdrs map[string]string
+		if rawHdr := strings.TrimSpace(req.Values["header"]); rawHdr != "" {
+			k, v, err := parseHeaderPair(rawHdr)
+			if err != nil {
+				return nil, err
+			}
+			hdrs = map[string]string{k: v}
+		}
+		msg, err := p.setChannelRoute(ctx, h, req.User, network, req.Values["channel"], req.Values["url"], req.Values["format"], hdrs)
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
+	case "del-route":
+		if req.Scope != plugin.ScopeNetwork {
+			return nil, plugin.ErrUnknownAction
+		}
+		msg, err := p.delChannelRoute(ctx, h, req.User, network, req.Values["channel"])
+		if err != nil {
+			return nil, err
+		}
+		return &plugin.ActionResult{Message: msg}, nil
 	default:
 		return nil, plugin.ErrUnknownAction
 	}
 }
 
-func (p *Plugin) prepareTestJob(host plugin.Host, user, network string) (deliveryJob, bool, error) {
-	targetURL := strings.TrimSpace(host.Setting(user, network, "url"))
-	if targetURL == "" {
+func (p *Plugin) prepareTestJob(host plugin.Host, user, network, channel string) (deliveryJob, bool, error) {
+	isPrivate := channel == ""
+	dest := p.resolveDestination(host, user, network, channel, isPrivate, "")
+	if dest.url == "" {
 		return deliveryJob{}, false, errors.New("no URL configured (set the 'url' setting first)")
 	}
-	if _, err := validateWebhookURL(targetURL); err != nil {
-		p.recordFailed(user, targetURL, err)
+	if _, err := validateWebhookURL(dest.url); err != nil {
+		p.recordFailed(user, dest.url, err)
 		return deliveryJob{}, true, err
 	}
 
-	format := host.Setting(user, network, "format")
-	if format == "" {
-		format = "generic"
-	}
 	netName := network
 	if netName == "" {
 		netName = "bouncer"
+	}
+	target := "*"
+	if channel != "" {
+		target = channel
 	}
 
 	return deliveryJob{
 		user:    user,
 		network: netName,
-		target:  "*",
+		target:  target,
 		sender:  "BouncerServ",
 		text:    "Test notification from Nubbe webhook plugin",
 		kind:    "test",
 		at:      p.now(),
-		url:     targetURL,
-		format:  format,
+		url:     dest.url,
+		format:  dest.format,
+		headers: dest.headers,
 	}, true, nil
 }
 
@@ -480,19 +689,58 @@ func (p *Plugin) deliverTestJob(ctx context.Context, job deliveryJob) (int, erro
 	return status, nil
 }
 
-func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network string) (int, error) {
-	job, _, err := p.prepareTestJob(host, user, network)
+func (p *Plugin) sendTest(ctx context.Context, host plugin.Host, user, network, channel string) (int, error) {
+	job, _, err := p.prepareTestJob(host, user, network, channel)
 	if err != nil {
 		return 0, err
 	}
 	return p.deliverTestJob(ctx, job)
 }
 
-func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandContext, _ []string) error {
+func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
 	if cmdCtx == nil || cmdCtx.Host == nil {
 		return errors.New("webhook: missing command context")
 	}
-	job, hasURL, err := p.prepareTestJob(cmdCtx.Host, cmdCtx.User, cmdCtx.Network)
+	network := cmdCtx.Network
+	var channel string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			return fmt.Errorf("unexpected argument %q", a)
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		switch name {
+		case "network", "n":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return errors.New("flag needs an argument: -network")
+				}
+				i++
+				value = args[i]
+			}
+			if !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), value) {
+				return fmt.Errorf("unknown network %q", value)
+			}
+			network = value
+		case "channel", "c":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return errors.New("flag needs an argument: -channel")
+				}
+				i++
+				value = args[i]
+			}
+			ch, err := validateChannelPattern(value)
+			if err != nil {
+				return err
+			}
+			channel = ch
+		default:
+			return fmt.Errorf("unknown flag %q", a)
+		}
+	}
+
+	job, hasURL, err := p.prepareTestJob(cmdCtx.Host, cmdCtx.User, network, channel)
 	if err != nil {
 		if !hasURL {
 			cmdCtx.Reply("webhook test: " + err.Error())
@@ -502,10 +750,14 @@ func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandCont
 		return nil
 	}
 
-	cmdCtx.Reply("webhook test: sending test notification...")
+	if inQuietHours(cmdCtx.Host, cmdCtx.User, p.now()) {
+		cmdCtx.Reply("webhook test: sending test notification (note: quiet hours are currently active)...")
+	} else {
+		cmdCtx.Reply("webhook test: sending test notification...")
+	}
 	host := cmdCtx.Host
 	user := cmdCtx.User
-	network := cmdCtx.Network
+	replyNet := cmdCtx.Network
 	bgCtx := p.pluginCtx()
 	go func() {
 		status, err := p.deliverTestJob(bgCtx, job)
@@ -520,7 +772,7 @@ func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandCont
 			Command: "NOTICE",
 			Params:  []string{"*", text},
 		}
-		_ = host.SendToDownstreams(user, network, notice)
+		_ = host.SendToDownstreams(user, replyNet, notice)
 	}()
 	return nil
 }
@@ -618,9 +870,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 
-	// Check attachment condition early.
+	// Check attachment and quiet-hours conditions early.
 	when := ev.Host.Setting(ev.User, ev.Network, "when")
 	if when != "always" && ev.Host.ClientCount(ev.User, ev.Network) > 0 {
+		return plugin.Continue
+	}
+	now := p.now()
+	if inQuietHours(ev.Host, ev.User, now) {
 		return plugin.Continue
 	}
 
@@ -654,13 +910,9 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		kind = "highlight"
 	}
 
-	targetURL := strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, "url"))
-	if targetURL == "" {
+	dest := p.resolveDestination(ev.Host, ev.User, ev.Network, target, isPrivate, ev.StatusMsg)
+	if dest.url == "" {
 		return plugin.Continue
-	}
-	format := ev.Host.Setting(ev.User, ev.Network, "format")
-	if format == "" {
-		format = "generic"
 	}
 
 	job := deliveryJob{
@@ -671,9 +923,10 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		text:     text,
 		kind:     kind,
 		isAction: isAction,
-		at:       p.now(),
-		url:      targetURL,
-		format:   format,
+		at:       now,
+		url:      dest.url,
+		format:   dest.format,
+		headers:  dest.headers,
 	}
 
 	p.enqueue(job, ev.Host)
@@ -919,16 +1172,21 @@ func (p *Plugin) runWorker(ctx context.Context) {
 
 		targetURL := st.lastURL
 		format := st.lastFormat
+		headers := st.lastHeaders
 		if p.host != nil {
 			if !p.host.Enabled(user, st.lastNetwork) {
 				return
 			}
-			targetURL = strings.TrimSpace(p.host.Setting(user, "", "url"))
-			if targetURL == "" {
+			if inQuietHours(p.host, user, now) {
 				return
 			}
-			if f := p.host.Setting(user, "", "format"); f != "" {
-				format = f
+			dest := p.resolveDestination(p.host, user, st.lastNetwork, "", true, "")
+			if dest.url != "" {
+				targetURL = dest.url
+				format = dest.format
+				headers = dest.headers
+			} else if targetURL == "" {
+				return
 			}
 		}
 		if format == "" {
@@ -949,6 +1207,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 			at:      now,
 			url:     targetURL,
 			format:  format,
+			headers: headers,
 		}
 		st.sent = append(st.sent, now)
 		dispatch(st, summaryJob)
@@ -994,6 +1253,7 @@ func (p *Plugin) runWorker(ctx context.Context) {
 				st.lastNetwork = job.network
 				st.lastFormat = job.format
 				st.lastURL = job.url
+				st.lastHeaders = job.headers
 				armTimer()
 			}
 		case <-flushCh:
@@ -1117,6 +1377,11 @@ func (p *Plugin) deliverOnce(ctx context.Context, job deliveryJob) (int, error) 
 	req.Header.Set("User-Agent", "nubbe-webhook")
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
+	}
+	for k, v := range job.headers {
+		if canon, err := validateHeaderName(k); err == nil {
+			req.Header.Set(canon, v)
+		}
 	}
 
 	resp, err := p.httpClient().Do(req)
