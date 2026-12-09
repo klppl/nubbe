@@ -214,8 +214,11 @@ user and network names.
 
 - **Updating the engine drops connections.** `nubbe-engine` is intentionally
   small and changes rarely, but restarting or upgrading it disconnects IRC
-  networks. With [buffer persistence](#buffer-persistence), messages that
-  arrived while `nubbed` was away are recovered.
+  networks. A live TLS connection can't be handed to a new process: Go's TLS
+  stack has no way to export its keys and record state, and most IRC
+  connections use TLS. With [buffer persistence](#buffer-persistence)
+  (`-buffer-dir`), lines buffered while `nubbed` was away survive the
+  upgrade and are recovered on the new connection.
 - **Buffer limits.** If a detached session exceeds `-buffer-lines` or
   `-buffer-bytes`, the engine drops the buffered lines while continuing to
   track IRC state. When `nubbed` resumes the session, users receive a
