@@ -1,5 +1,3 @@
-//go:build !nosqlite
-
 package database
 
 import (
@@ -7,19 +5,15 @@ import (
 	"testing"
 )
 
-func TestSqliteBuffextrasRoundTrip(t *testing.T) {
+func testBuffextrasRoundTrip(t *testing.T, db Database) {
+	t.Helper()
 	ctx := context.Background()
-	db, err := OpenSqliteDB(":memory:")
-	if err != nil {
-		t.Fatalf("OpenSqliteDB: %v", err)
-	}
-	defer db.Close()
 
-	u := NewUser("alice")
+	u := NewUser("buffextrasuser")
 	if err := db.StoreUser(ctx, u); err != nil {
 		t.Fatalf("StoreUser: %v", err)
 	}
-	gotU, err := db.GetUser(ctx, "alice")
+	gotU, err := db.GetUser(ctx, "buffextrasuser")
 	if err != nil {
 		t.Fatalf("GetUser: %v", err)
 	}
@@ -31,7 +25,7 @@ func TestSqliteBuffextrasRoundTrip(t *testing.T) {
 	if err := db.UpdateUser(ctx, gotU.ID, UserUpdate{Buffextras: &on}); err != nil {
 		t.Fatalf("UpdateUser: %v", err)
 	}
-	gotU, err = db.GetUser(ctx, "alice")
+	gotU, err = db.GetUser(ctx, "buffextrasuser")
 	if err != nil {
 		t.Fatalf("GetUser after update: %v", err)
 	}

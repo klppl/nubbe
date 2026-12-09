@@ -181,7 +181,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx,
-		`SELECT id, username, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, username, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
 		FROM "User"`)
 	if err != nil {
@@ -194,7 +194,7 @@ func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
 		var user User
 		var password, nick, realname, awayMessage, awayNick sql.NullString
 		var downstreamInteractedAt sql.NullTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
 			return nil, err
 		}
 		user.Password = password.String
@@ -221,11 +221,11 @@ func (db *PostgresDB) GetUser(ctx context.Context, username string) (*User, erro
 	var password, nick, realname, awayMessage, awayNick sql.NullString
 	var downstreamInteractedAt sql.NullTime
 	row := db.db.QueryRowContext(ctx,
-		`SELECT id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
+		`SELECT id, history_id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
 		FROM "User"
 		WHERE username = $1`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
+	if err := row.Scan(&user.ID, &user.HistoryID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
 		return nil, err
 	}
 	user.Password = password.String
@@ -293,15 +293,19 @@ func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
 
 	var err error
 	if user.ID == 0 {
+		historyID := newHistoryID()
 		err = db.db.QueryRowContext(ctx, `
 			INSERT INTO "User" (username, password, admin, nick, realname,
 				enabled, downstream_interacted_at, max_networks, away_message,
-				away_delay, away_nick, buffextras)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+				away_delay, away_nick, buffextras, history_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING id, created_at`,
 			user.Username, password, user.Admin, nick, realname, user.Enabled,
 			downstreamInteractedAt, user.MaxNetworks, awayMessage,
-			user.AwayDelay, awayNick, user.Buffextras).Scan(&user.ID, &user.CreatedAt)
+			user.AwayDelay, awayNick, user.Buffextras, historyID).Scan(&user.ID, &user.CreatedAt)
+		if err == nil {
+			user.HistoryID = historyID
+		}
 	} else {
 		_, err = db.db.ExecContext(ctx, `
 			UPDATE "User"
@@ -349,9 +353,9 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, name, addr, nick, username, realname, certfp, pass, connect_commands, sasl_mechanism,
+		SELECT id, history_id, name, addr, nick, username, realname, certfp, pass, connect_commands, sasl_mechanism,
 			sasl_plain_username, sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
-			tls_insecure_skip_verify, away_message, away_delay, away_nick, buffextras
+			tls_insecure_skip_verify, proxy, away_message, away_delay, away_nick, buffextras
 		FROM "Network"
 		WHERE "user" = $1`, userID)
 	if err != nil {
@@ -363,13 +367,13 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 	for rows.Next() {
 		var net Network
 		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
-		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
+		var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
 		var awayMessage, awayNick sql.NullString
 		var buffextras sql.NullBool
-		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
+		err := rows.Scan(&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
 			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
-			&net.TLSInsecureSkipVerify, &awayMessage, &net.AwayDelay, &awayNick, &buffextras)
+			&net.TLSInsecureSkipVerify, &proxy, &awayMessage, &net.AwayDelay, &awayNick, &buffextras)
 		if err != nil {
 			return nil, err
 		}
@@ -379,6 +383,7 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 		net.Realname = realname.String
 		net.CertFP = certfp.String
 		net.Pass = pass.String
+		net.Proxy = proxy.String
 		net.AwayMessage = awayMessage.String
 		net.AwayNick = awayNick.String
 		if buffextras.Valid {
@@ -422,7 +427,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 	if network.SASL.Mechanism != "" {
 		saslMechanism = toNullString(network.SASL.Mechanism)
 		switch network.SASL.Mechanism {
-		case "PLAIN":
+		case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
 			saslPlainUsername = toNullString(network.SASL.Plain.Username)
 			saslPlainPassword = toNullString(network.SASL.Plain.Password)
 			network.SASL.External.CertBlob = nil
@@ -436,30 +441,34 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 
 	var err error
 	if network.ID == 0 {
+		historyID := newHistoryID()
 		err = db.db.QueryRowContext(ctx, `
 			INSERT INTO "Network" ("user", name, addr, nick, username, realname, certfp, pass, connect_commands,
 				sasl_mechanism, sasl_plain_username, sasl_plain_password, sasl_external_cert,
-				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify,
-				away_message, away_delay, away_nick, buffextras)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify, proxy,
+				away_message, away_delay, away_nick, buffextras, history_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 			RETURNING id`,
 			userID, netName, network.Addr, nick, netUsername, realname, certfp, pass, connectCommands,
 			saslMechanism, saslPlainUsername, saslPlainPassword, network.SASL.External.CertBlob,
 			network.SASL.External.PrivKeyBlob, network.AutoAway, network.Enabled,
-			network.TLSInsecureSkipVerify, awayMessage, network.AwayDelay, awayNick, buffextras).Scan(&network.ID)
+			network.TLSInsecureSkipVerify, toNullString(network.Proxy), awayMessage, network.AwayDelay, awayNick, buffextras, historyID).Scan(&network.ID)
+		if err == nil {
+			network.HistoryID = historyID
+		}
 	} else {
 		_, err = db.db.ExecContext(ctx, `
 			UPDATE "Network"
 			SET name = $2, addr = $3, nick = $4, username = $5, realname = $6, certfp = $7, pass = $8,
 				connect_commands = $9, sasl_mechanism = $10, sasl_plain_username = $11,
 				sasl_plain_password = $12, sasl_external_cert = $13, sasl_external_key = $14,
-				auto_away = $15, enabled = $16, tls_insecure_skip_verify = $17,
-				away_message = $18, away_delay = $19, away_nick = $20, buffextras = $21
+				auto_away = $15, enabled = $16, tls_insecure_skip_verify = $17, proxy = $18,
+				away_message = $19, away_delay = $20, away_nick = $21, buffextras = $22
 			WHERE id = $1`,
 			network.ID, netName, network.Addr, nick, netUsername, realname, certfp, pass, connectCommands,
 			saslMechanism, saslPlainUsername, saslPlainPassword, network.SASL.External.CertBlob,
 			network.SASL.External.PrivKeyBlob, network.AutoAway, network.Enabled,
-			network.TLSInsecureSkipVerify, awayMessage, network.AwayDelay, awayNick, buffextras)
+			network.TLSInsecureSkipVerify, toNullString(network.Proxy), awayMessage, network.AwayDelay, awayNick, buffextras)
 	}
 	return err
 }
@@ -1164,6 +1173,14 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 	if options.Text != "" {
 		parameters = append(parameters, options.Text)
 		query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
+	}
+	if options.MsgID != "" {
+		var conds []string
+		for _, p := range MsgIDTagPatterns(options.MsgID) {
+			parameters = append(parameters, p)
+			conds = append(conds, fmt.Sprintf(`strpos(raw, $%d) > 0`, len(parameters)))
+		}
+		query += `AND (` + strings.Join(conds, " OR ") + `) `
 	}
 	if !options.Events {
 		query += `AND text IS NOT NULL `

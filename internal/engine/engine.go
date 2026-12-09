@@ -19,12 +19,18 @@ import (
 	"time"
 
 	"github.com/klppl/nubbe/internal/engineproto"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 )
 
 const (
 	DefaultBufferLines = 20000
 	DefaultBufferBytes = 8 << 20
 	DefaultMaxDetach   = 24 * time.Hour
+	// DefaultPingInterval and DefaultPingTimeout configure the liveness
+	// check: a PING after this long without a line from the server, and
+	// the connection is closed if nothing arrives within the timeout.
+	DefaultPingInterval = 2 * time.Minute
+	DefaultPingTimeout  = time.Minute
 	// dialTimeout is shorter than engineproto.Client's default 30s reply
 	// timeout, so a slow dial fails here before nubbed gives up on the
 	// request and leaves a fresh session to be detached unregistered.
@@ -38,6 +44,13 @@ type Options struct {
 	BufferLines int
 	BufferBytes int
 	MaxDetach   time.Duration
+	// PingInterval and PingTimeout configure the upstream liveness check.
+	// Zero means the defaults; a negative PingInterval disables it.
+	PingInterval time.Duration
+	PingTimeout  time.Duration
+	// AllowedUIDs are user IDs, besides the engine's own, allowed to
+	// connect to the socket.
+	AllowedUIDs []int
 	Logger      *slog.Logger
 	Now         func() time.Time
 }
@@ -77,7 +90,9 @@ func Listen(path string) (*net.UnixListener, error) {
 }
 
 type Engine struct {
-	options    Options
+	options Options
+	// uid is the engine's user ID, always allowed to connect.
+	uid        int
 	mu         sync.Mutex
 	sessions   map[string]*session
 	operations map[string]*operation
@@ -102,8 +117,15 @@ func New(options Options) *Engine {
 	if options.BufferBytes <= 0 {
 		options.BufferBytes = DefaultBufferBytes
 	}
+	if options.PingInterval == 0 {
+		options.PingInterval = DefaultPingInterval
+	}
+	if options.PingTimeout <= 0 {
+		options.PingTimeout = DefaultPingTimeout
+	}
 	return &Engine{
 		options:    options,
+		uid:        os.Getuid(),
 		sessions:   make(map[string]*session),
 		operations: make(map[string]*operation),
 	}
@@ -118,6 +140,9 @@ func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
 	defer stop()
 	if e.options.MaxDetach > 0 {
 		go e.expire(ctx)
+	}
+	if _, err := peerUIDFD(-1); errors.Is(err, errPeerCredUnsupported) {
+		e.options.Logger.Warn("peer credentials are not supported on this platform, relying on the socket's 0600 mode")
 	}
 
 	var serveErr error
@@ -195,6 +220,11 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			e.options.Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
 		}
 	}()
+	if err := e.checkPeer(conn); err != nil {
+		// No reply: the peer learns nothing about the engine.
+		e.options.Logger.Warn("rejected engine connection", "err", err)
+		return
+	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	// A stalled request gets its own deadline, independent of upstream I/O.
 	conn.SetReadDeadline(time.Now().Add(dialTimeout))
@@ -206,17 +236,24 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if err != nil {
-		replyError(conn, engineproto.CodeBadRequest, err)
+		replyError(conn, engineproto.Version, engineproto.CodeBadRequest, err)
 		return
 	}
-	if req.Version != engineproto.Version {
-		replyError(conn, engineproto.CodeVersion, fmt.Errorf("protocol version %d, want %d", req.Version, engineproto.Version))
+	if !engineproto.SupportedVersion(req.Version) {
+		replyError(conn, engineproto.Version, engineproto.CodeVersion, fmt.Errorf("protocol version %d, want %d to %d", req.Version, engineproto.MinVersion, engineproto.Version))
+		return
+	}
+	// Replies echo the request's version, so an older nubbed understands
+	// them.
+	version := req.Version
+	if version < req.MinVersion() {
+		replyError(conn, version, engineproto.CodeBadRequest, fmt.Errorf("request needs protocol version %d", req.MinVersion()))
 		return
 	}
 	switch req.Op {
 	case engineproto.OpConnect:
 		if req.Session == "" || req.Dial == nil || req.Dial.Addr == "" {
-			replyError(conn, engineproto.CodeBadRequest, errors.New("connect requires a session ID and dial address"))
+			replyError(conn, version, engineproto.CodeBadRequest, errors.New("connect requires a session ID and dial address"))
 			return
 		}
 		conn.SetReadDeadline(time.Time{})
@@ -226,20 +263,20 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			if errors.Is(err, errShuttingDown) {
 				code = engineproto.CodeInternal
 			}
-			replyError(conn, code, err)
+			replyError(conn, version, code, err)
 			return
 		}
 		s.readClient(st, r)
 	case engineproto.OpClose:
 		if req.Session == "" || strings.ContainsAny(req.Quit, "\r\n\x00") {
-			replyError(conn, engineproto.CodeBadRequest, errors.New("close requires a session ID and a valid QUIT message"))
+			replyError(conn, version, engineproto.CodeBadRequest, errors.New("close requires a session ID and a valid QUIT message"))
 			return
 		}
 		unlock := e.lockOperation(req.Session)
 		defer unlock()
 		s := e.lookup(req.Session)
 		if s == nil {
-			replyError(conn, engineproto.CodeNotFound, errors.New("session not found"))
+			replyError(conn, version, engineproto.CodeNotFound, errors.New("session not found"))
 			return
 		}
 		quit := req.Quit
@@ -247,7 +284,7 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			quit = "Leaving"
 		}
 		s.quit(quit, time.Now().Add(closeTimeout))
-		engineproto.WriteReply(conn, &engineproto.Reply{OK: true})
+		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, OK: true})
 	case engineproto.OpList:
 		var infos []engineproto.SessionInfo
 		for _, s := range e.allSessions() {
@@ -258,14 +295,14 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		slices.SortFunc(infos, func(a, b engineproto.SessionInfo) int {
 			return strings.Compare(a.Session, b.Session)
 		})
-		engineproto.WriteReply(conn, &engineproto.Reply{OK: true, Sessions: infos})
+		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, OK: true, Sessions: infos})
 	default:
-		replyError(conn, engineproto.CodeBadRequest, fmt.Errorf("unknown operation %q", req.Op))
+		replyError(conn, version, engineproto.CodeBadRequest, fmt.Errorf("unknown operation %q", req.Op))
 	}
 }
 
-func replyError(conn net.Conn, code string, err error) {
-	engineproto.WriteReply(conn, &engineproto.Reply{Code: code, Error: err.Error()})
+func replyError(conn net.Conn, version int, code string, err error) {
+	engineproto.WriteReply(conn, &engineproto.Reply{Version: version, Code: code, Error: err.Error()})
 }
 
 func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net.Conn) (*session, *stream, error) {
@@ -274,7 +311,7 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 	fingerprint := req.Dial.Fingerprint()
 	if s := e.lookup(req.Session); s != nil {
 		if s.fingerprint == fingerprint {
-			if st := s.attach(conn); st != nil {
+			if st := s.attach(conn, req.Version); st != nil {
 				return s, st, nil
 			}
 			// Not resumable: the session never registered, or it is
@@ -310,8 +347,10 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 	if testHookSessionAdded != nil {
 		testHookSessionAdded(s)
 	}
-	st := s.attach(conn)
+	s.lastRead.Store(time.Now().UnixNano())
+	st := s.attach(conn, req.Version)
 	go s.readServer()
+	go s.watchLiveness(e.options.PingInterval, e.options.PingTimeout)
 	if st == nil {
 		// Shutdown quit the session between dialing and attaching.
 		return nil, nil, errShuttingDown
@@ -336,6 +375,9 @@ func dial(ctx context.Context, opts *engineproto.DialOptions) (net.Conn, error) 
 		}
 		d.LocalAddr = &net.TCPAddr{IP: ip}
 	}
+	if opts.Proxy != "" {
+		return dialProxy(ctx, opts, &d)
+	}
 	if opts.TLS == nil {
 		return d.DialContext(ctx, "tcp", opts.Addr)
 	}
@@ -345,6 +387,31 @@ func dial(ctx context.Context, opts *engineproto.DialOptions) (net.Conn, error) 
 	}
 	td := tls.Dialer{NetDialer: &d, Config: cfg}
 	return td.DialContext(ctx, "tcp", opts.Addr)
+}
+
+// dialProxy connects through a SOCKS5 proxy, which resolves the server's
+// host name, then does the TLS handshake if needed.
+func dialProxy(ctx context.Context, opts *engineproto.DialOptions, d *net.Dialer) (net.Conn, error) {
+	var cfg *tls.Config
+	if opts.TLS != nil {
+		var err error
+		if cfg, err = opts.TLS.Config(); err != nil {
+			return nil, fmt.Errorf("configure TLS: %w", err)
+		}
+	}
+	conn, err := upstreamproxy.Dial(ctx, opts.Proxy, d, opts.Addr)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil {
+		return conn, nil
+	}
+	tlsConn := tls.Client(conn, cfg)
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return tlsConn, nil
 }
 
 func (e *Engine) expire(ctx context.Context) {

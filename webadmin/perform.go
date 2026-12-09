@@ -99,6 +99,7 @@ func (s *server) renderNetworkEditWithPerformError(w http.ResponseWriter, r *htt
 		PerformError:            msg,
 		CertFP:                  ns.CertFP,
 		TLSInsecureSkipVerify:   ns.TLSInsecureSkipVerify,
+		Proxy:                   ns.Proxy,
 		AutoAway:                ns.AutoAway,
 		AwayMessage:             ns.AwayMessage,
 		AwayDelay:               strconv.Itoa(ns.AwayDelay),
@@ -107,7 +108,7 @@ func (s *server) renderNetworkEditWithPerformError(w http.ResponseWriter, r *htt
 		Enabled:                 ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
-	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify ||
+	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify || d.Proxy != "" ||
 		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0 || ns.Buffextras != nil
 	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusBadRequest, "network_form", d)

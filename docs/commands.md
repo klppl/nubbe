@@ -53,12 +53,30 @@ See [Plugins](plugins/) for what each plugin offers.
 | `network status` | List your networks and their connection state |
 | `network create -addr <host> [-name <name>]` | Add a network |
 | `network update [name] -nick <nick> …` | Change a network (including `-auto-away`, `-away-message`, `-away-delay`, `-away-nick`, `-buffextras`). With filesystem history, renaming fails if the destination already has history. |
+| `network update [name] -proxy socks5://127.0.0.1:9050` | Connect through a SOCKS5 proxy (`-proxy ""` connects directly again) |
 | `network delete [name]` | Remove a network |
 | `network quote [name] <line>` | Send a raw IRC line |
 | `network perform list\|add\|remove\|move\|clear` | View (redacted) and edit ordered post-auth perform commands (`%nick%`, `%username%`, `%realname%`, `%network%`) |
 | `sasl set-plain <account> <password>` | Log in with SASL on connect |
+| `sasl set-scram [-sha512] <account> <password>` | Same with SCRAM-SHA-256 (or -512): the password is never sent. The server must offer it. |
 | `sasl status` / `sasl reset` | Show or remove SASL login |
 | `certfp generate` / `certfp fingerprint` | Client certificate for SASL EXTERNAL |
+
+### SOCKS5 proxy and Tor
+
+`-proxy socks5://[user:pass@]host:port` (on `network create` or `update`)
+connects that network through a SOCKS5 proxy. The proxy also looks up the IRC
+server's name, so DNS doesn't leak and Tor `.onion` addresses work:
+
+```
+network create -name libera-tor -addr ircs://libera75jm6of4wxpxt4aynol3xjmbtxgfyjpu34ss4d7r7q2v5zrpyd.onion -proxy socks5://127.0.0.1:9050
+```
+
+`socks5h://` is accepted as the same thing. Interfaces show the proxy password
+as `xxxxx`; sending that value back keeps it. A proxy can't be used with
+`irc+unix://`, and `upstream-user-ip` doesn't apply. `network status` tags the
+network `via proxy host:port`. With [`nubbe-engine`](engine), the engine dials
+the proxy.
 
 ## Channels
 
@@ -73,13 +91,25 @@ See [Plugins](plugins/) for what each plugin offers.
 
 | Command | Does |
 |---|---|
-| `user update -password <new>` | Change your password |
+| `user sessions [username]` | List active IRC and browser sessions |
+| `user revoke-session <session-id\|all> [username]` | Disconnect one session or all sessions |
+| `user update -password <new> [-revoke-all-sessions]` | Change your password and optionally disconnect the issuing IRC client |
 | `user update -nick <nick> -realname <name>` | Defaults for new networks |
 | `user update -away-message <msg> -away-delay <dur> -away-nick <nick>` | Auto-away reason, detach delay (e.g. `2m`) and optional away nick (`%nick%_away`) |
 | `user update -buffextras true\|false` | Replay missed joins/parts/quits/kicks/topics/modes/nicks as `*buffextras` notices for clients without `draft/event-playback` |
 | `device-certificate status` | Certificates that log you in without a password |
+| `user uploads [username]` | List uploads with IDs, sizes and download URLs |
+| `user delete-upload <upload-id> [username]` | Delete a filesystem upload |
+
+Password changes invalidate browser sessions and disconnect other IRC clients.
+Use `-revoke-all-sessions` to disconnect the client issuing the change too.
+Only administrators can list or revoke another account’s sessions. If you
+revoke your current session, the connection closes immediately.
 
 ## Server *(admins)*
+
+Use `server uploads` to see global filesystem upload usage. Administrators
+can also list and delete uploads for a specified account.
 
 | Command | Does |
 |---|---|

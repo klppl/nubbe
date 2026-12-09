@@ -19,7 +19,7 @@ func runAPIServer(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api server <info|plugins|plugin|settings|traffic|broadcast> [args...]")
+		return fmt.Errorf("usage: nubbectl api server <info|plugins|plugin|settings|traffic|broadcast|uploads> [args...]")
 	}
 	switch rest[0] {
 	case "info":
@@ -30,12 +30,14 @@ func runAPIServer(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPIServerSettings(ctx, opts, rest[1:])
 	case "plugins":
 		return runAPIServerPlugins(ctx, opts, rest[1:])
+	case "uploads":
+		return runAPIUploads(ctx, opts, "server uploads", rest[1:])
 	case "traffic":
 		return runAPIServerTraffic(ctx, opts, rest[1:])
 	case "broadcast":
 		return runAPIServerBroadcast(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown api server subcommand %q (expected info, plugins, plugin, settings, traffic, or broadcast)", rest[0])
+		return fmt.Errorf("unknown api server subcommand %q (expected info, plugins, plugin, settings, traffic, broadcast or uploads)", rest[0])
 	}
 }
 

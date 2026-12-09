@@ -20,7 +20,8 @@ PINGs, tracks session state and buffers incoming lines. When *nubbed* starts
 again, it resumes every session without networks seeing a quit or rejoin.
 
 Networks using _irc+unix://_ addresses are dialed directly by *nubbed* and do
-not go through nubbe-engine.
+not go through nubbe-engine. For networks with a SOCKS5 proxy, nubbe-engine
+connects through the proxy, which resolves the server's host name.
 
 # OPTIONS
 
@@ -45,6 +46,21 @@ not go through nubbe-engine.
 	duration syntax, e.g. _24h_, _30m_). Set to _0_ to keep detached
 	sessions indefinitely. Defaults to _24h_.
 
+*-ping-interval* <duration>
+	Send a PING to an IRC server after this long without a line from it,
+	whether *nubbed* is attached or not. Set to _0_ to disable the liveness
+	check. Defaults to _2m_.
+
+*-ping-timeout* <duration>
+	Close the IRC connection if nothing arrives this long after the liveness
+	PING. An attached *nubbed* then sees the stream end and reconnects; a
+	detached session is forgotten. Defaults to _1m_.
+
+*-allow-uid* <uid>
+	Also accept socket connections from processes running as this user ID.
+	Can be given several times. Connections from the engine's own user are
+	always accepted. See *SECURITY*.
+
 *-debug*
 	Enable debug logging.
 
@@ -65,6 +81,13 @@ sessions and closing them).
 nubbe-engine creates the socket with mode 0600. Run nubbe-engine and
 *nubbed*(1) under the same dedicated user account (for example _nubbe_,
 UID 1000) and keep the socket directory private to that user.
+
+On each connection, nubbe-engine reads the peer's user ID from the kernel
+(_SO_PEERCRED_ on Linux, _LOCAL_PEERCRED_ on macOS and FreeBSD) and closes
+the connection without a reply unless it is the engine's own user ID or one
+given with *-allow-uid*. This holds even if the socket mode is loosened. On
+other platforms the check is unavailable: nubbe-engine logs a warning at
+startup and relies on the socket mode alone.
 
 # AUTHORS
 

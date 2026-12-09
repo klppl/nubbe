@@ -151,6 +151,7 @@ func TestRoundTrip(t *testing.T) {
 		ConnectCommands:       slicePtr([]string{"MODE al_irc +i", "PRIVMSG NickServ :IDENTIFY al_irc cmdsecret"}),
 		CertFP:                strPtr("AABBCC"),
 		TLSInsecureSkipVerify: boolPtr(false),
+		Proxy:                 strPtr("socks5://tor:torpass@127.0.0.1:9050"),
 		AutoAway:              boolPtr(true),
 		Enabled:               boolPtr(true),
 	})
@@ -169,8 +170,9 @@ func TestRoundTrip(t *testing.T) {
 	if raw.Code != http.StatusOK || strings.Contains(body, `"pass":`) || strings.Contains(body, `"connect_commands":`) ||
 		strings.Contains(body, "netpass") || strings.Contains(body, "cmdsecret") ||
 		!strings.Contains(body, `"has_pass":true`) || !strings.Contains(body, `"has_connect_commands":true`) ||
-		!strings.Contains(body, `"connect_commands_redacted":`) || !strings.Contains(body, "IDENTIFY \\u003credacted\\u003e") {
-		t.Fatalf("network JSON must report credential presence and redacted commands without returning secrets:\n%s", body)
+		!strings.Contains(body, `"connect_commands_redacted":`) || !strings.Contains(body, "IDENTIFY \\u003credacted\\u003e") ||
+		strings.Contains(body, "torpass") || !strings.Contains(body, `"proxy":"socks5://tor:xxxxx@127.0.0.1:9050"`) {
+		t.Fatalf("network JSON must report credential presence and redacted fields without returning secrets:\n%s", body)
 	}
 
 	// Set simulated live state and verify GetNetwork + ListNetworks + ServerStatus

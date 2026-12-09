@@ -538,6 +538,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		"connect_commands":         {"MODE %nick% +i\nPRIVMSG NickServ :IDENTIFY bob cmdsecret\n"},
 		"certfp":                   {"AABBCC"},
 		"tls_insecure_skip_verify": {"on"},
+		"proxy":                    {"socks5://tor:torpass@127.0.0.1:9050"},
 		"auto_away":                {"on"},
 		"enabled":                  {"on"},
 	}
@@ -553,7 +554,8 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		t.Fatalf("ListNetworks(bob): len=%d err=%v", len(nets), err)
 	}
 	n := nets[0]
-	if n.Name != "EFnet" || !n.HasConnectCommands || !n.TLSInsecureSkipVerify || !n.AutoAway || !n.HasPass {
+	if n.Name != "EFnet" || !n.HasConnectCommands || !n.TLSInsecureSkipVerify || !n.AutoAway || !n.HasPass ||
+		n.Proxy != "socks5://tor:xxxxx@127.0.0.1:9050" {
 		t.Fatalf("unexpected created network: %+v", n)
 	}
 
@@ -564,7 +566,8 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 	if netEditRec.Code != http.StatusOK {
 		t.Fatalf("GET network edit = %d, want 200", netEditRec.Code)
 	}
-	if strings.Contains(netEditRec.Body.String(), "supersecret") || strings.Contains(netEditRec.Body.String(), "cmdsecret") {
+	if strings.Contains(netEditRec.Body.String(), "supersecret") || strings.Contains(netEditRec.Body.String(), "cmdsecret") ||
+		strings.Contains(netEditRec.Body.String(), "torpass") {
 		t.Errorf("network edit page leaked a saved credential into HTML")
 	}
 	if !strings.Contains(netEditRec.Body.String(), "IDENTIFY &lt;redacted&gt;") {
@@ -595,6 +598,12 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 	}
 	if updated.Name != "EFnet-2" || updated.HasPass || updated.TLSInsecureSkipVerify || !updated.HasConnectCommands {
 		t.Fatalf("unexpected updated network: %+v", updated)
+	}
+	if updated.Proxy == "" {
+		t.Errorf("a form without the proxy field cleared the proxy")
+	}
+	if !strings.Contains(netEditRec.Body.String(), `value="socks5://tor:xxxxx@127.0.0.1:9050"`) {
+		t.Errorf("network edit page doesn't show the redacted proxy")
 	}
 
 	postEdit := func(form url.Values) *httptest.ResponseRecorder {

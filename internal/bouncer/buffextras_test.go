@@ -2,14 +2,17 @@ package bouncer
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
+	"github.com/klppl/nubbe/xirc"
 )
 
 func TestFormatBuffextrasMessage(t *testing.T) {
@@ -245,5 +248,176 @@ func TestServer_buffextrasPlayback(t *testing.T) {
 		if m.Command == "NOTICE" && m.Prefix != nil && m.Prefix.Name == "*buffextras" {
 			t.Fatalf("buffextras still active after per-network override false: %v", m)
 		}
+	}
+}
+
+func TestServer_buffextrasWithMultilineAndPlayback(t *testing.T) {
+	db := createTempSqliteDB(t)
+	user := createTestUser(t, db)
+	user.Buffextras = true
+	if err := db.StoreUser(context.Background(), user); err != nil {
+		t.Fatalf("StoreUser: %v", err)
+	}
+
+	netRec, upstream := createTestUpstream(t, db, user)
+	defer upstream.Close()
+	if err := db.StoreChannel(context.Background(), netRec.ID, &database.Channel{Name: "#go"}); err != nil {
+		t.Fatalf("StoreChannel: %v", err)
+	}
+
+	srv := NewServer(db)
+	srv.Logger = newDebugLogger(t)
+	cfg := *srv.Config()
+	cfg.MsgStore = config.MsgStore{Driver: msgstore.DriverDB}
+	srv.SetConfig(&cfg)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("srv.Start: %v", err)
+	}
+	defer srv.Shutdown()
+
+	uc := mustAccept(t, upstream)
+	defer uc.Close()
+	registerUpstreamConnCaps(t, uc, "message-tags", "server-time", "batch", "echo-message", "draft/multiline=max-bytes=4096,max-lines=10")
+	var sawJoin bool
+	for _, m := range roundtrip(t, uc) {
+		if m.Command == "JOIN" && len(m.Params) > 0 && m.Params[0] == "#go" {
+			sawJoin = true
+		}
+	}
+	if !sawJoin {
+		t.Fatal("upstream did not send JOIN #go")
+	}
+
+	base := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
+	ts := func(sec int) string {
+		return xirc.FormatServerTime(base.Add(time.Duration(sec) * time.Second))
+	}
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"time": ts(0)}, Prefix: &irc.Prefix{Name: testUsername, User: "u", Host: "h"}, Command: "JOIN", Params: []string{"#go"}})
+	uc.WriteMessage(irc.MustParseMessage(":srv 353 " + testUsername + " = #go :" + testUsername))
+	uc.WriteMessage(irc.MustParseMessage(":srv 366 " + testUsername + " #go :End of /NAMES"))
+	roundtrip(t, uc)
+
+	// While detached, upstream emits interleaved channel events and draft/multiline batches.
+	bob := &irc.Prefix{Name: "bob", User: "b", Host: "host"}
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"time": ts(1)}, Prefix: bob, Command: "JOIN", Params: []string{"#go"}})
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"msgid": "ml-a", "time": ts(2)}, Prefix: bob, Command: "BATCH", Params: []string{"+b1", "draft/multiline", "#go"}})
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"batch": "b1"}, Prefix: bob, Command: "PRIVMSG", Params: []string{"#go", "line1"}})
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"batch": "b1"}, Prefix: bob, Command: "PRIVMSG", Params: []string{"#go", ""}})
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"batch": "b1", multilineConcatTag: ""}, Prefix: bob, Command: "PRIVMSG", Params: []string{"#go", "line2"}})
+	uc.WriteMessage(&irc.Message{Command: "BATCH", Params: []string{"-b1"}})
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"time": ts(3)}, Prefix: bob, Command: "TOPIC", Params: []string{"#go", "Multiline topic"}})
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"msgid": "ml-b", "time": ts(4)}, Prefix: bob, Command: "BATCH", Params: []string{"+b2", "draft/multiline", "#go"}})
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"batch": "b2"}, Prefix: bob, Command: "PRIVMSG", Params: []string{"#go", "second1"}})
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"batch": "b2"}, Prefix: bob, Command: "PRIVMSG", Params: []string{"#go", "second2"}})
+	uc.WriteMessage(&irc.Message{Command: "BATCH", Params: []string{"-b2"}})
+
+	uc.WriteMessage(&irc.Message{Tags: irc.Tags{"time": ts(5)}, Prefix: bob, Command: "PART", Params: []string{"#go", "bye"}})
+	roundtrip(t, uc)
+
+	// Helper to summarize replayed chathistory/playback events in order.
+	summarize := func(t *testing.T, msgs []*irc.Message) []string {
+		t.Helper()
+		var out []string
+		for _, m := range msgs {
+			if _, ok := m.Tags[multilineGroupTag]; ok {
+				t.Errorf("internal multiline tag leaked: %v", m)
+			}
+			switch {
+			case m.Command == "BATCH" && len(m.Params) >= 2 && strings.HasPrefix(m.Params[0], "+"):
+				out = append(out, "BATCH+"+m.Params[1])
+			case m.Command == "BATCH" && len(m.Params) == 1 && strings.HasPrefix(m.Params[0], "-"):
+				out = append(out, "BATCH-")
+			case m.Command == "NOTICE" && m.Prefix != nil && m.Prefix.Name == "*buffextras" && len(m.Params) == 2:
+				if m.Tags["time"] == "" {
+					t.Errorf("*buffextras NOTICE missing @time: %v", m)
+				}
+				out = append(out, "BUFFEXTRAS:"+m.Params[1])
+			case m.Command == "PRIVMSG" && m.Prefix != nil && m.Prefix.Name == "bob" && len(m.Params) == 2:
+				out = append(out, "PRIVMSG:"+m.Params[1])
+			}
+		}
+		return out
+	}
+
+	wantGrouped := []string{
+		"BATCH+chathistory",
+		"BUFFEXTRAS:" + testUsername + " (u@h) joined",
+		"BUFFEXTRAS:bob (b@host) joined",
+		"BATCH+draft/multiline",
+		"PRIVMSG:line1",
+		"PRIVMSG:",
+		"PRIVMSG:line2",
+		"BATCH-",
+		"BUFFEXTRAS:bob changed the topic to: Multiline topic",
+		"BATCH+draft/multiline",
+		"PRIVMSG:second1",
+		"PRIVMSG:second2",
+		"BATCH-",
+		"BUFFEXTRAS:bob (b@host) parted: bye",
+		"BATCH-",
+	}
+
+	// 1) CHATHISTORY client with draft/multiline (no draft/event-playback):
+	// must regroup multiline batches AND render buffextras NOTICEs in order.
+	dcCH := createTestDownstream(t, srv)
+	defer dcCH.Close()
+	registerDownstreamConnCaps(t, dcCH, netRec, "message-tags", "server-time", "batch", "draft/multiline", "draft/chathistory")
+	roundtrip(t, dcCH)
+
+	dcCH.WriteMessage(&irc.Message{Command: "CHATHISTORY", Params: []string{"LATEST", "#go", "*", "50"}})
+	if got := summarize(t, roundtrip(t, dcCH)); !reflect.DeepEqual(got, wantGrouped) {
+		t.Errorf("CHATHISTORY+multiline+buffextras =\n%q\nwant:\n%q", got, wantGrouped)
+	}
+
+	// 2) znc.in/playback client WITHOUT draft/multiline:
+	// *playback LIST includes #go and PLAY #go 0 replays buffextras NOTICEs + fallback lines.
+	dcPB := createTestDownstream(t, srv)
+	defer dcPB.Close()
+	registerDownstreamConnCaps(t, dcPB, netRec, "znc.in/playback", "server-time", "batch")
+	roundtrip(t, dcPB)
+
+	dcPB.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"*playback", "LIST"}})
+	var sawListGo bool
+	for _, m := range roundtrip(t, dcPB) {
+		if m.Command == "PRIVMSG" && m.Prefix != nil && m.Prefix.Name == "*playback" && len(m.Params) >= 2 && strings.HasPrefix(m.Params[1], "#go ") {
+			sawListGo = true
+		}
+	}
+	if !sawListGo {
+		t.Fatal("*playback LIST did not include #go")
+	}
+
+	dcPB.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"*playback", "PLAY #go 0"}})
+	wantFallback := []string{
+		"BATCH+chathistory",
+		"BUFFEXTRAS:" + testUsername + " (u@h) joined",
+		"BUFFEXTRAS:bob (b@host) joined",
+		"PRIVMSG:line1",
+		"PRIVMSG:line2",
+		"BUFFEXTRAS:bob changed the topic to: Multiline topic",
+		"PRIVMSG:second1",
+		"PRIVMSG:second2",
+		"BUFFEXTRAS:bob (b@host) parted: bye",
+		"BATCH-",
+	}
+	if got := summarize(t, roundtrip(t, dcPB)); !reflect.DeepEqual(got, wantFallback) {
+		t.Errorf("*playback+buffextras (no multiline) =\n%q\nwant:\n%q", got, wantFallback)
+	}
+
+	// 3) znc.in/playback client WITH draft/multiline:
+	// *playback PLAY #go 0 regroups multiline batches AND renders buffextras NOTICEs.
+	dcPBML := createTestDownstream(t, srv)
+	defer dcPBML.Close()
+	registerDownstreamConnCaps(t, dcPBML, netRec, "znc.in/playback", "message-tags", "server-time", "batch", "draft/multiline")
+	roundtrip(t, dcPBML)
+
+	dcPBML.WriteMessage(&irc.Message{Command: "PRIVMSG", Params: []string{"*playback", "PLAY #go 0"}})
+	if got := summarize(t, roundtrip(t, dcPBML)); !reflect.DeepEqual(got, wantGrouped) {
+		t.Errorf("*playback+multiline+buffextras =\n%q\nwant:\n%q", got, wantGrouped)
 	}
 }

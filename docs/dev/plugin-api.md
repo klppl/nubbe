@@ -32,7 +32,8 @@ subset of capability interfaces:
 - **`UpstreamMessageHook`** (`OnUpstreamMessage(ctx, ev *MessageEvent) Verdict`):
   incoming IRC message from an upstream server, before core processes it.
 - **`UpstreamSendHook`** (`OnUpstreamSend(ctx, ev *MessageEvent) Verdict`):
-  outgoing IRC message about to be sent to an upstream server.
+  outgoing IRC message about to be sent to an upstream server. `PONG` replies
+  to server `PING`s and the liveness `PING` skip the queue and are not seen.
 - **`DownstreamSendHook`** (`OnDownstreamSend(ctx, ev *MessageEvent) Verdict`):
   outgoing IRC message about to be sent to a downstream client.
 - **`DownstreamMessageHook`** (`OnDownstreamMessage(ctx, ev *MessageEvent) Verdict`):

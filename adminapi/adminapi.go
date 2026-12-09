@@ -67,12 +67,15 @@ type Network struct {
 	ConnectCommandsRedacted []string
 	CertFP                  string
 	TLSInsecureSkipVerify   bool
-	AutoAway                bool
-	AwayMessage             string
-	AwayDelay               int // seconds; -1 inherits from user, 0 means immediate
-	AwayNick                string
-	Buffextras              *bool // nil inherits from user
-	Enabled                 bool
+	// Proxy is the SOCKS5 proxy URL, with the password redacted. Sending it
+	// back unchanged in NetworkParams keeps the stored password.
+	Proxy       string
+	AutoAway    bool
+	AwayMessage string
+	AwayDelay   int // seconds; -1 inherits from user, 0 means immediate
+	AwayNick    string
+	Buffextras  *bool // nil inherits from user
+	Enabled     bool
 }
 
 // NetworkStatus combines a Network with live upstream connection metadata.
@@ -109,16 +112,17 @@ type UserParams struct {
 	// DisablePassword clears the password, so that the user can only log
 	// in with other mechanisms (e.g. client certificates). It is mutually
 	// exclusive with a non-empty Password.
-	DisablePassword bool
-	Admin           *bool
-	Enabled         *bool
-	Nick            *string
-	Realname        *string
-	MaxNetworks     *int
-	AwayMessage     *string
-	AwayDelay       *int
-	AwayNick        *string
-	Buffextras      *bool
+	DisablePassword   bool
+	RevokeAllSessions bool
+	Admin             *bool
+	Enabled           *bool
+	Nick              *string
+	Realname          *string
+	MaxNetworks       *int
+	AwayMessage       *string
+	AwayDelay         *int
+	AwayNick          *string
+	Buffextras        *bool
 }
 
 // NetworkParams holds optional fields for creating or partially updating a
@@ -134,13 +138,16 @@ type NetworkParams struct {
 	ConnectCommands       *[]string
 	CertFP                *string
 	TLSInsecureSkipVerify *bool
-	AutoAway              *bool
-	AwayMessage           *string
-	AwayDelay             *int
-	AwayNick              *string
-	Buffextras            *bool
-	ClearBuffextras       bool
-	Enabled               *bool
+	// Proxy is a SOCKS5 proxy URL ("socks5://[user:pass@]host:port"); an
+	// empty string connects directly.
+	Proxy           *string
+	AutoAway        *bool
+	AwayMessage     *string
+	AwayDelay       *int
+	AwayNick        *string
+	Buffextras      *bool
+	ClearBuffextras bool
+	Enabled         *bool
 
 	// IgnoreLimit skips the maximum number of enabled networks check. It is
 	// an operation flag, not a stored field.
@@ -158,6 +165,8 @@ type Service interface {
 	ServerSettingsService
 	UserPluginService
 	PluginUIService
+	SessionService
+	UploadService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

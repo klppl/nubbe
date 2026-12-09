@@ -96,10 +96,10 @@ type fsMessageStore struct {
 }
 
 var (
-	_ Store              = (*fsMessageStore)(nil)
-	_ ChatHistoryStore   = (*fsMessageStore)(nil)
-	_ SearchStore        = (*fsMessageStore)(nil)
-	_ RenameNetworkStore = (*fsMessageStore)(nil)
+	_ Store            = (*fsMessageStore)(nil)
+	_ ChatHistoryStore = (*fsMessageStore)(nil)
+	_ SearchStore      = (*fsMessageStore)(nil)
+	_ MsgIDStore       = (*fsMessageStore)(nil)
 )
 
 func IsFSStore(store Store) bool {
@@ -109,7 +109,7 @@ func IsFSStore(store Store) bool {
 
 func NewFSStore(root string, user *database.User) *fsMessageStore {
 	return &fsMessageStore{
-		root:  filepath.Join(root, EscapeFilename(user.Username)),
+		root:  filepath.Join(FSHistoryRoot(root), user.HistoryID),
 		user:  user,
 		files: make(map[string]*fsMessageStoreFile),
 	}
@@ -118,7 +118,7 @@ func NewFSStore(root string, user *database.User) *fsMessageStore {
 func (ms *fsMessageStore) logPath(network *database.Network, entity string, t time.Time) string {
 	year, month, day := t.Date()
 	filename := fmt.Sprintf("%04d-%02d-%02d.log", year, month, day)
-	return filepath.Join(ms.root, EscapeFilename(network.GetName()), EscapeFilename(entity), filename)
+	return filepath.Join(ms.root, network.HistoryID, EscapeFilename(entity), filename)
 }
 
 // nextMsgID queries the message ID for the next message to be written to f.
@@ -242,14 +242,20 @@ func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, opti
 
 	sc := bufio.NewScanner(f)
 
+	var offset int64
 	if afterOffset >= 0 {
 		if _, err := f.Seek(afterOffset, io.SeekStart); err != nil {
 			return nil, nil
 		}
-		sc.Scan() // skip till next newline
+		offset = afterOffset
+		if sc.Scan() { // skip till next newline
+			offset += int64(len(sc.Bytes())) + 1
+		}
 	}
 
 	for sc.Scan() {
+		lineOffset := offset
+		offset += int64(len(sc.Bytes())) + 1
 		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
 		if err != nil {
 			return nil, err
@@ -261,6 +267,7 @@ func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, opti
 		if selector != nil && !selector(msg) {
 			continue
 		}
+		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
 
 		historyRing[cur%options.Limit] = msg
 		cur++
@@ -298,7 +305,10 @@ func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, optio
 
 	var history []*irc.Message
 	sc := bufio.NewScanner(f)
+	var offset int64
 	for sc.Scan() && len(history) < options.Limit {
+		lineOffset := offset
+		offset += int64(len(sc.Bytes())) + 1
 		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
 		if err != nil {
 			return nil, err
@@ -310,6 +320,7 @@ func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, optio
 		if selector != nil && !selector(msg) {
 			continue
 		}
+		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
 
 		history = append(history, msg)
 	}
@@ -450,7 +461,7 @@ func (ms *fsMessageStore) LoadLatestID(ctx context.Context, id string, options *
 func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Network, start, end time.Time, limit int, events bool) ([]ChatHistoryTarget, error) {
 	start = start.In(time.Local)
 	end = end.In(time.Local)
-	rootPath := filepath.Join(ms.root, EscapeFilename(network.GetName()))
+	rootPath := filepath.Join(ms.root, network.HistoryID)
 	root, err := os.Open(rootPath)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -526,6 +537,43 @@ func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Net
 	return targets, nil
 }
 
+// FindMsgID implements MsgIDStore. The filesystem store does not keep the
+// msgid tags of upstream messages: it only knows the store-local IDs it puts
+// on the history lines it returns.
+func (ms *fsMessageStore) FindMsgID(ctx context.Context, network *database.Network, entity, msgID string) (*irc.Message, error) {
+	netID, idEntity, day, offset, err := parseFSMsgID(msgID)
+	if err != nil || netID != network.ID || idEntity != entity || offset < 0 {
+		return nil, ErrUnknownMsgID
+	}
+	f, err := os.Open(ms.logPath(network, entity, day))
+	if os.IsNotExist(err) {
+		return nil, ErrUnknownMsgID
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if offset > 0 {
+		// The ID must point at the start of a line.
+		if _, err := f.Seek(offset-1, io.SeekStart); err != nil {
+			return nil, ErrUnknownMsgID
+		}
+		var b [1]byte
+		if _, err := io.ReadFull(f, b[:]); err != nil || b[0] != '\n' {
+			return nil, ErrUnknownMsgID
+		}
+	}
+	sc := bufio.NewScanner(f)
+	if !sc.Scan() {
+		return nil, ErrUnknownMsgID
+	}
+	msg, _, err := ms.parseMessage(sc.Text(), network, entity, day, true)
+	if err != nil || msg == nil {
+		return nil, ErrUnknownMsgID
+	}
+	msg.Tags["msgid"] = msgID
+	return msg, nil
+}
+
 func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network, opts *SearchMessageOptions) ([]*irc.Message, error) {
 	text := strings.ToLower(opts.Text)
 	selector := func(m *irc.Message) bool {
@@ -549,39 +597,17 @@ func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network,
 	}
 }
 
-func (ms *fsMessageStore) RenameNetwork(oldNet, newNet *database.Network) error {
-	oldDir := filepath.Join(ms.root, EscapeFilename(oldNet.GetName()))
-	newDir := filepath.Join(ms.root, EscapeFilename(newNet.GetName()))
-	if oldDir == newDir {
-		return nil
-	}
-	// A destination without a current network may still contain old history.
-	if _, err := os.Lstat(newDir); err == nil {
-		return fmt.Errorf("destination %q already exists", newDir)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if _, err := os.Lstat(oldDir); errors.Is(err, os.ErrNotExist) {
-		return nil // No history to move.
-	} else if err != nil {
-		return err
-	}
-	for entity, f := range ms.files {
-		if strings.HasPrefix(f.Name(), oldDir+string(filepath.Separator)) {
-			f.Close()
-			delete(ms.files, entity)
-		}
-	}
-	return os.Rename(oldDir, newDir)
+func isHistoryArchive(name string) bool {
+	return strings.HasPrefix(name, fsQuarantinePrefix)
 }
 
 // QuarantineUserHistory moves a deleted users logs out of the active layout.
 // The returned function restores the directory if database deletion fails.
-func QuarantineUserHistory(root, username string) (restore func() error, err error) {
-	if username == "" {
-		return nil, fmt.Errorf("missing history account name")
+func QuarantineUserHistory(root, historyID string) (restore func() error, err error) {
+	if historyID == "" {
+		return nil, fmt.Errorf("missing history account ID")
 	}
-	source := filepath.Join(root, EscapeFilename(username))
+	source := filepath.Join(FSHistoryRoot(root), historyID)
 	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 		return func() error { return nil }, nil
 	} else if err != nil {
@@ -630,7 +656,7 @@ func DeleteMessagesBefore(root string, before time.Time) error {
 			return err
 		}
 
-		if d.IsDir() && filepath.Dir(path) == filepath.Clean(root) && strings.HasPrefix(d.Name(), fsQuarantinePrefix) {
+		if d.IsDir() && filepath.Dir(path) == filepath.Clean(root) && isHistoryArchive(d.Name()) {
 			return filepath.SkipDir
 		}
 		if !d.Type().IsRegular() {
@@ -694,7 +720,7 @@ func cleanupEmptyDirsRecursively(dir string, keep bool) (bool, error) {
 		}
 
 		for _, entry := range entries {
-			if !entry.IsDir() || (keep && strings.HasPrefix(entry.Name(), fsQuarantinePrefix)) {
+			if !entry.IsDir() || (keep && isHistoryArchive(entry.Name())) {
 				empty = false
 				continue
 			}

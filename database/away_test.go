@@ -1,5 +1,3 @@
-//go:build !nosqlite
-
 package database
 
 import (
@@ -7,15 +5,11 @@ import (
 	"testing"
 )
 
-func TestSqliteAwayFieldsRoundTrip(t *testing.T) {
+func testAwayFieldsRoundTrip(t *testing.T, db Database) {
+	t.Helper()
 	ctx := context.Background()
-	db, err := OpenSqliteDB(":memory:")
-	if err != nil {
-		t.Fatalf("OpenSqliteDB: %v", err)
-	}
-	defer db.Close()
 
-	u := NewUser("alice")
+	u := NewUser("awayuser")
 	u.AwayMessage = "Gone fishing"
 	u.AwayDelay = 120
 	u.AwayNick = "%nick%_away"
@@ -23,7 +17,7 @@ func TestSqliteAwayFieldsRoundTrip(t *testing.T) {
 		t.Fatalf("StoreUser: %v", err)
 	}
 
-	gotU, err := db.GetUser(ctx, "alice")
+	gotU, err := db.GetUser(ctx, "awayuser")
 	if err != nil {
 		t.Fatalf("GetUser: %v", err)
 	}
@@ -37,7 +31,7 @@ func TestSqliteAwayFieldsRoundTrip(t *testing.T) {
 	if err := db.UpdateUser(ctx, gotU.ID, UserUpdate{AwayMessage: &newMsg, AwayDelay: &newDelay}); err != nil {
 		t.Fatalf("UpdateUser: %v", err)
 	}
-	gotU, err = db.GetUser(ctx, "alice")
+	gotU, err = db.GetUser(ctx, "awayuser")
 	if err != nil {
 		t.Fatalf("GetUser after update: %v", err)
 	}

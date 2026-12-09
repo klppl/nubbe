@@ -31,6 +31,7 @@ Options:
 `
 
 var logRoot string
+var identityLayout bool
 
 func init() {
 	flag.Usage = func() {
@@ -42,6 +43,9 @@ func migrateNetwork(ctx context.Context, db database.Database, user *database.Us
 	log.Printf("Migrating logs for network: %s\n", network.GetName())
 
 	rootPath := filepath.Join(logRoot, msgstore.EscapeFilename(user.Username), msgstore.EscapeFilename(network.GetName()))
+	if identityLayout {
+		rootPath = filepath.Join(msgstore.FSHistoryRoot(logRoot), user.HistoryID, network.HistoryID)
+	}
 	root, err := os.Open(rootPath)
 	if os.IsNotExist(err) {
 		return nil
@@ -119,6 +123,14 @@ func main() {
 	ctx := context.Background()
 
 	logRoot = flag.Arg(0)
+	if _, err := os.Stat(msgstore.FSHistoryRoot(logRoot)); err == nil {
+		identityLayout = true
+		if _, err := os.Stat(filepath.Join(msgstore.FSHistoryRoot(logRoot), "migration-complete")); err != nil {
+			log.Fatalf("filesystem history migration must finish before importing logs: %v", err)
+		}
+	} else if !os.IsNotExist(err) {
+		log.Fatalf("unable to detect filesystem history layout: %v", err)
+	}
 	dbParams := strings.SplitN(flag.Arg(1), ":", 2)
 
 	if len(dbParams) != 2 {

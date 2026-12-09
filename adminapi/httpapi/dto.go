@@ -77,12 +77,14 @@ type Network struct {
 	ConnectCommandsRedacted []string `json:"connect_commands_redacted,omitempty"`
 	CertFP                  string   `json:"certfp"`
 	TLSInsecureSkipVerify   bool     `json:"tls_insecure_skip_verify"`
-	AutoAway                bool     `json:"auto_away"`
-	AwayMessage             string   `json:"away_message,omitempty"`
-	AwayDelay               int      `json:"away_delay"`
-	AwayNick                string   `json:"away_nick,omitempty"`
-	Buffextras              *bool    `json:"buffextras,omitempty"`
-	Enabled                 bool     `json:"enabled"`
+	// Proxy has its password redacted.
+	Proxy       string `json:"proxy"`
+	AutoAway    bool   `json:"auto_away"`
+	AwayMessage string `json:"away_message,omitempty"`
+	AwayDelay   int    `json:"away_delay"`
+	AwayNick    string `json:"away_nick,omitempty"`
+	Buffextras  *bool  `json:"buffextras,omitempty"`
+	Enabled     bool   `json:"enabled"`
 }
 
 // NetworkStatus is the JSON representation of adminapi.NetworkStatus.
@@ -115,7 +117,8 @@ type UserParams struct {
 	AwayNick    *string `json:"away_nick,omitempty"`
 	Buffextras  *bool   `json:"buffextras,omitempty"`
 	// DisablePassword clears the password (password-less login only).
-	DisablePassword bool `json:"disable_password,omitempty"`
+	DisablePassword   bool `json:"disable_password,omitempty"`
+	RevokeAllSessions bool `json:"revoke_all_sessions,omitempty"`
 }
 
 // CreateUserRequest is the JSON body for POST /v1/users.
@@ -141,6 +144,7 @@ type NetworkParams struct {
 	ConnectCommands       *[]string `json:"connect_commands,omitempty"`
 	CertFP                *string   `json:"certfp,omitempty"`
 	TLSInsecureSkipVerify *bool     `json:"tls_insecure_skip_verify,omitempty"`
+	Proxy                 *string   `json:"proxy,omitempty"`
 	AutoAway              *bool     `json:"auto_away,omitempty"`
 	AwayMessage           *string   `json:"away_message,omitempty"`
 	AwayDelay             *int      `json:"away_delay,omitempty"`
@@ -247,6 +251,7 @@ func FromNetwork(n adminapi.Network) Network {
 		ConnectCommandsRedacted: n.ConnectCommandsRedacted,
 		CertFP:                  n.CertFP,
 		TLSInsecureSkipVerify:   n.TLSInsecureSkipVerify,
+		Proxy:                   n.Proxy,
 		AutoAway:                n.AutoAway,
 		AwayMessage:             n.AwayMessage,
 		AwayDelay:               n.AwayDelay,
@@ -277,6 +282,7 @@ func (n Network) toAPI() adminapi.Network {
 		ConnectCommandsRedacted: n.ConnectCommandsRedacted,
 		CertFP:                  n.CertFP,
 		TLSInsecureSkipVerify:   n.TLSInsecureSkipVerify,
+		Proxy:                   n.Proxy,
 		AutoAway:                n.AutoAway,
 		AwayMessage:             n.AwayMessage,
 		AwayDelay:               n.AwayDelay,
@@ -339,7 +345,8 @@ func fromUserParams(p adminapi.UserParams) UserParams {
 		AwayNick:    p.AwayNick,
 		Buffextras:  p.Buffextras,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 
@@ -356,7 +363,8 @@ func (p UserParams) toAPI() adminapi.UserParams {
 		AwayNick:    p.AwayNick,
 		Buffextras:  p.Buffextras,
 
-		DisablePassword: p.DisablePassword,
+		DisablePassword:   p.DisablePassword,
+		RevokeAllSessions: p.RevokeAllSessions,
 	}
 }
 
@@ -371,6 +379,7 @@ func fromNetworkParams(p adminapi.NetworkParams) NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		AwayMessage:           p.AwayMessage,
 		AwayDelay:             p.AwayDelay,
@@ -393,6 +402,7 @@ func (p NetworkParams) toAPI() adminapi.NetworkParams {
 		ConnectCommands:       p.ConnectCommands,
 		CertFP:                p.CertFP,
 		TLSInsecureSkipVerify: p.TLSInsecureSkipVerify,
+		Proxy:                 p.Proxy,
 		AutoAway:              p.AutoAway,
 		AwayMessage:           p.AwayMessage,
 		AwayDelay:             p.AwayDelay,

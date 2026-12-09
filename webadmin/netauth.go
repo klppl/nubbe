@@ -101,7 +101,11 @@ func (s *server) handleNetAuthPost(w http.ResponseWriter, r *http.Request) {
 			s.renderError(w, r, http.StatusBadRequest, "SASL username and password are required.")
 			return
 		}
-		err = s.svc.SetNetworkSASLPlain(ctx, user, id, username, password)
+		mechanism := r.PostForm.Get("mechanism")
+		if mechanism == "" {
+			mechanism = "PLAIN"
+		}
+		err = s.svc.SetNetworkSASLPassword(ctx, user, id, mechanism, username, password)
 	case "reset":
 		err = s.svc.ResetNetworkSASL(ctx, user, id)
 	case "generate":

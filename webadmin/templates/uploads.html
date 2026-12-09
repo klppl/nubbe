@@ -1,0 +1,37 @@
+{{define "content"}}
+{{if .Username}}
+<div class="page-header">
+	<h1>Uploads for {{.Username}}</h1>
+	<a class="btn" href="{{url (printf "/users/%s/edit" (pathEscape .Username))}}">Edit user</a>
+</div>
+{{else}}
+{{template "server_nav" .}}
+<h2>Upload storage</h2>
+{{end}}
+{{if .Flash}}<div class="alert alert-success" role="status">{{.Flash}}</div>{{end}}
+{{if .Error}}
+<div class="alert alert-error" role="alert">{{.Error}}</div>
+{{else}}
+<p>{{.Usage.Count}} file(s), {{.Usage.Bytes}}{{if .Usage.QuotaBytes}} of {{.Usage.QuotaBytes}}{{end}} bytes used.</p>
+{{if .Usage.Files}}
+<div class="card">
+	<table>
+		<thead><tr><th>File</th><th>Bytes</th><th>Uploaded</th><th>Action</th></tr></thead>
+		<tbody>
+		{{range .Usage.Files}}
+		<tr>
+			<td><a href="{{.URL}}">{{.Name}}</a></td><td>{{.Bytes}}</td><td>{{.UpdatedAt.UTC.Format "2006-01-02 15:04:05 MST"}}</td>
+			<td>
+				<form method="post" action="{{url (printf "/users/%s/uploads/%s" (pathEscape $.Username) (pathEscape .ID))}}">
+					<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+					<button class="btn btn-sm" type="submit">Delete</button>
+				</form>
+			</td>
+		</tr>
+		{{end}}
+		</tbody>
+	</table>
+</div>
+{{end}}
+{{end}}
+{{end}}

@@ -239,7 +239,7 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx,
-		`SELECT id, username, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, username, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
 		FROM User`)
 	if err != nil {
@@ -252,7 +252,7 @@ func (db *SqliteDB) ListUsers(ctx context.Context) ([]User, error) {
 		var user User
 		var password, nick, realname, awayMessage, awayNick sql.NullString
 		var downstreamInteractedAt, createdAt sqliteTime
-		if err := rows.Scan(&user.ID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &createdAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &createdAt); err != nil {
 			return nil, err
 		}
 		user.CreatedAt = createdAt.Time
@@ -280,12 +280,12 @@ func (db *SqliteDB) GetUser(ctx context.Context, username string) (*User, error)
 	var password, nick, realname, awayMessage, awayNick sql.NullString
 	var downstreamInteractedAt, createdAt sqliteTime
 	row := db.db.QueryRowContext(ctx,
-		`SELECT id, password, admin, nick, realname, enabled,
+		`SELECT id, history_id, password, admin, nick, realname, enabled,
 			downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
 		FROM User
 		WHERE username = ?`,
 		username)
-	if err := row.Scan(&user.ID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &createdAt); err != nil {
+	if err := row.Scan(&user.ID, &user.HistoryID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &createdAt); err != nil {
 		return nil, err
 	}
 	user.CreatedAt = createdAt.Time
@@ -375,21 +375,24 @@ func (db *SqliteDB) StoreUser(ctx context.Context, user *User) error {
 			WHERE username = :username`,
 			args...)
 	} else {
+		historyID := newHistoryID()
+		args = append(args, sql.Named("history_id", historyID))
 		var res sql.Result
 		res, err = db.db.ExecContext(ctx, `
 			INSERT INTO
 			User(username, password, admin, nick, realname, created_at,
 				enabled, downstream_interacted_at, max_networks, away_message,
-				away_delay, away_nick, buffextras)
+				away_delay, away_nick, buffextras, history_id)
 			VALUES (:username, :password, :admin, :nick, :realname, :now,
 				:enabled, :downstream_interacted_at, :max_networks, :away_message,
-				:away_delay, :away_nick, :buffextras)`,
+				:away_delay, :away_nick, :buffextras, :history_id)`,
 			args...)
 		if err != nil {
 			return err
 		}
 		user.ID, err = res.LastInsertId()
 		user.CreatedAt = now
+		user.HistoryID = historyID
 	}
 
 	return err
@@ -522,10 +525,10 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	defer cancel()
 
 	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, name, addr, nick, username, realname, certfp, pass,
+		SELECT id, history_id, name, addr, nick, username, realname, certfp, pass,
 			connect_commands, sasl_mechanism, sasl_plain_username, sasl_plain_password,
 			sasl_external_cert, sasl_external_key, auto_away, enabled,
-			tls_insecure_skip_verify, away_message, away_delay, away_nick, buffextras
+			tls_insecure_skip_verify, proxy, away_message, away_delay, away_nick, buffextras
 		FROM Network
 		WHERE user = ?`,
 		userID)
@@ -538,13 +541,13 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 	for rows.Next() {
 		var net Network
 		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
-		var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
+		var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
 		var awayMessage, awayNick sql.NullString
 		var buffextras sql.NullBool
-		err := rows.Scan(&net.ID, &name, &net.Addr, &nick, &username, &realname, &certfp,
+		err := rows.Scan(&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
 			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
 			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
-			&net.TLSInsecureSkipVerify, &awayMessage, &net.AwayDelay, &awayNick, &buffextras)
+			&net.TLSInsecureSkipVerify, &proxy, &awayMessage, &net.AwayDelay, &awayNick, &buffextras)
 		if err != nil {
 			return nil, err
 		}
@@ -554,6 +557,7 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 		net.Realname = realname.String
 		net.CertFP = certfp.String
 		net.Pass = pass.String
+		net.Proxy = proxy.String
 		net.AwayMessage = awayMessage.String
 		net.AwayNick = awayNick.String
 		if buffextras.Valid {
@@ -583,7 +587,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 	if network.SASL.Mechanism != "" {
 		saslMechanism = toNullString(network.SASL.Mechanism)
 		switch network.SASL.Mechanism {
-		case "PLAIN":
+		case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
 			saslPlainUsername = toNullString(network.SASL.Plain.Username)
 			saslPlainPassword = toNullString(network.SASL.Plain.Password)
 			network.SASL.External.CertBlob = nil
@@ -617,6 +621,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		sql.Named("auto_away", network.AutoAway),
 		sql.Named("enabled", network.Enabled),
 		sql.Named("tls_insecure_skip_verify", network.TLSInsecureSkipVerify),
+		sql.Named("proxy", toNullString(network.Proxy)),
 		sql.Named("away_message", toNullString(network.AwayMessage)),
 		sql.Named("away_delay", network.AwayDelay),
 		sql.Named("away_nick", toNullString(network.AwayNick)),
@@ -635,26 +640,29 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 				sasl_mechanism = :sasl_mechanism, sasl_plain_username = :sasl_plain_username, sasl_plain_password = :sasl_plain_password,
 				sasl_external_cert = :sasl_external_cert, sasl_external_key = :sasl_external_key,
 				auto_away = :auto_away, enabled = :enabled,
-				tls_insecure_skip_verify = :tls_insecure_skip_verify,
+				tls_insecure_skip_verify = :tls_insecure_skip_verify, proxy = :proxy,
 				away_message = :away_message, away_delay = :away_delay, away_nick = :away_nick,
 				buffextras = :buffextras
 			WHERE id = :id`, args...)
 	} else {
+		historyID := newHistoryID()
+		args = append(args, sql.Named("history_id", historyID))
 		var res sql.Result
 		res, err = db.db.ExecContext(ctx, `
 			INSERT INTO Network(user, name, addr, nick, username, realname, certfp, pass,
 				connect_commands, sasl_mechanism, sasl_plain_username,
 				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
-				tls_insecure_skip_verify, away_message, away_delay, away_nick, buffextras)
+				tls_insecure_skip_verify, proxy, away_message, away_delay, away_nick, buffextras, history_id)
 			VALUES (:user, :name, :addr, :nick, :username, :realname, :certfp, :pass,
 				:connect_commands, :sasl_mechanism, :sasl_plain_username,
 				:sasl_plain_password, :sasl_external_cert, :sasl_external_key, :auto_away, :enabled,
-				:tls_insecure_skip_verify, :away_message, :away_delay, :away_nick, :buffextras)`,
+				:tls_insecure_skip_verify, :proxy, :away_message, :away_delay, :away_nick, :buffextras, :history_id)`,
 			args...)
 		if err != nil {
 			return err
 		}
 		network.ID, err = res.LastInsertId()
+		network.HistoryID = historyID
 	}
 	return err
 }
@@ -1427,6 +1435,9 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 	if options.Text != "" {
 		query += `AND m.id IN (SELECT ROWID FROM MessageFTS WHERE MessageFTS MATCH :text) `
 	}
+	if options.MsgID != "" {
+		query += `AND (instr(m.raw, :msgid0) > 0 OR instr(m.raw, :msgid1) > 0 OR instr(m.raw, :msgid2) > 0 OR instr(m.raw, :msgid3) > 0) `
+	}
 	if !options.Events {
 		query += `AND m.text IS NOT NULL `
 	}
@@ -1437,9 +1448,20 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 	}
 	query += `LIMIT :limit`
 
+	var msgIDPatterns []string
+	if options.MsgID != "" {
+		msgIDPatterns = MsgIDTagPatterns(options.MsgID)
+	} else {
+		msgIDPatterns = make([]string, 4)
+	}
+
 	rows, err := db.db.QueryContext(ctx, query,
 		sql.Named("network", networkID),
 		sql.Named("target", name),
+		sql.Named("msgid0", msgIDPatterns[0]),
+		sql.Named("msgid1", msgIDPatterns[1]),
+		sql.Named("msgid2", msgIDPatterns[2]),
+		sql.Named("msgid3", msgIDPatterns[3]),
 		sql.Named("afterID", options.AfterID),
 		sql.Named("after", sqliteTime{options.AfterTime}),
 		sql.Named("before", sqliteTime{options.BeforeTime}),

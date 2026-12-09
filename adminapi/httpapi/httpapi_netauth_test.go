@@ -29,6 +29,18 @@ func TestNetworkAuthRoundTrip(t *testing.T) {
 	if err := client.SetNetworkSASLPlain(ctx, "alice", net.ID, "nickserv", "test-sasl-password"); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.SetNetworkSASLPassword(ctx, "alice", net.ID, "SCRAM-SHA-512", "scramuser", "test-sasl-password"); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := client.GetNetworkSASL(ctx, "alice", net.ID); err != nil || status.Mechanism != "SCRAM-SHA-512" || status.PlainUsername != "scramuser" {
+		t.Fatalf("SCRAM status = %+v, %v", status, err)
+	}
+	if err := client.SetNetworkSASLPassword(ctx, "alice", net.ID, "DIGEST-MD5", "x", "y"); !errors.Is(err, adminapi.ErrInvalid) {
+		t.Fatalf("unsupported mechanism: %v", err)
+	}
+	if err := client.SetNetworkSASLPlain(ctx, "alice", net.ID, "nickserv", "test-sasl-password"); err != nil {
+		t.Fatal(err)
+	}
 	rr := httptest.NewRecorder()
 	httpapi.NewHandler(svc, nil).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/users/alice/networks/1/sasl", nil))
 	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "password") || !strings.Contains(rr.Body.String(), `"plain_username":"nickserv"`) {

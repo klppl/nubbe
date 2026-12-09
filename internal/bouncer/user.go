@@ -306,6 +306,7 @@ func (net *network) runConn(ctx context.Context) error {
 			net.user.sendEvent(eventUpstreamDisconnected{uc})
 		}()
 		if err := uc.readMessages(net.user); err != nil {
+			net.closeDeadEngineSession(uc, err)
 			return fmt.Errorf("failed to handle messages: %w", err)
 		}
 		return nil
@@ -315,6 +316,7 @@ func (net *network) runConn(ctx context.Context) error {
 	// uc.register accesses user/network DB records
 	uc.register(ctx)
 	if err := uc.runUntilRegistered(ctx); err != nil {
+		net.closeDeadEngineSession(uc, err)
 		return fmt.Errorf("failed to register: %w", err)
 	}
 
@@ -334,6 +336,7 @@ func (net *network) runConn(ctx context.Context) error {
 	}()
 
 	if err := uc.readMessages(net.user); err != nil {
+		net.closeDeadEngineSession(uc, err)
 		return fmt.Errorf("failed to handle messages: %w", err)
 	}
 
@@ -441,6 +444,25 @@ func (net *network) stopWith(detach bool) {
 			logger.Warn("failed to close nubbe-engine session", "session", session, "err", engineError(path, err))
 		}
 	}()
+}
+
+// closeDeadEngineSession closes the nubbe-engine session of a connection
+// that failed the liveness check, so that the next connection dials the
+// server again instead of resuming the dead session.
+func (net *network) closeDeadEngineSession(uc *upstreamConn, err error) {
+	if uc.engineSession == "" || !errors.Is(err, errPingTimeout) {
+		return
+	}
+	p := net.enginePath.Load()
+	if p == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), engineCloseTimeout)
+	defer cancel()
+	client := &engineproto.Client{Path: *p, Timeout: engineCloseTimeout}
+	if err := client.Close(ctx, uc.engineSession, "Ping timeout"); err != nil && !engineproto.IsCode(err, engineproto.CodeNotFound) {
+		net.logger.Warn("failed to close unresponsive nubbe-engine session", "session", uc.engineSession, "err", engineError(*p, err))
+	}
 }
 
 // waitEngineSessionClosed waits until the session of the network this one
@@ -611,12 +633,15 @@ func (net *network) detachedMessageNeedsRelay(ch *database.Channel, msg *irc.Mes
 func (net *network) autoSaveSASLPlain(ctx context.Context, username, password string) {
 	// User may have e.g. EXTERNAL mechanism configured. We do not want to
 	// automatically erase the key pair or any other credentials.
-	if net.SASL.Mechanism != "" && net.SASL.Mechanism != "PLAIN" {
+	if net.SASL.Mechanism != "" && net.SASL.Mechanism != "PLAIN" && !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
 		return
 	}
 
-	net.logger.Info("auto-saving SASL PLAIN credentials", "username", username)
-	net.SASL.Mechanism = "PLAIN"
+	// A SCRAM mechanism takes the same credentials: keep it.
+	if !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
+		net.SASL.Mechanism = "PLAIN"
+	}
+	net.logger.Info("auto-saving SASL credentials", "mechanism", net.SASL.Mechanism, "username", username)
 	net.SASL.Plain.Username = username
 	net.SASL.Plain.Password = password
 	if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &net.Network); err != nil {
@@ -1300,19 +1325,7 @@ func (u *user) updateNetwork(ctx context.Context, record *database.Network, enfo
 		return nil, err
 	}
 
-	renaming := network.GetName() != record.GetName()
-	renameStore, moveHistory := u.msgStore.(msgstore.RenameNetworkStore)
-	if renaming && moveHistory {
-		if err := renameStore.RenameNetwork(&network.Network, record); err != nil {
-			return nil, fmt.Errorf("failed to move network history: %w", err)
-		}
-	}
 	if err := u.srv.db.StoreNetwork(ctx, u.ID, record); err != nil {
-		if renaming && moveHistory {
-			if restoreErr := renameStore.RenameNetwork(record, &network.Network); restoreErr != nil {
-				err = errors.Join(err, fmt.Errorf("failed to restore network history: %w", restoreErr))
-			}
-		}
 		return nil, err
 	}
 

@@ -33,6 +33,38 @@ on scroll-back, and network management inside the client.
 Any other IRC client works too (WeeChat, irssi, HexChat, mIRC, Textual…).
 Set up one server entry per network with `alex/<network>` as the username.
 
+## Multiline messages
+
+When the IRC server supports IRCv3 `draft/multiline` (Ergo, for example),
+Nubbe offers it to clients with the server's limits, and passes multiline
+messages both ways. Clients without it get the lines one by one, without blank
+lines. If the server doesn't support it, a client's multiline message is sent
+as separate lines.
+
+History keeps a multiline message as one line per row and replays it as a
+multiline message. Two limits:
+
+- `CHATHISTORY` limits count lines: a multiline message cut by the limit
+  comes back as separate lines.
+- `message-store fs` (ZNC logs) keeps no tags, so its history has separate
+  lines and no blank lines.
+
+## ZNC playback
+
+Clients made for ZNC's playback module (Textual, WeeChat's `zncplayback.py`,
+AdiIRC) work unchanged. With the `znc.in/playback` capability a client gets no
+automatic backlog on connect and asks for it instead:
+
+| `/msg *playback …` | Does |
+|---|---|
+| `PLAY <buffers> [from] [to]` | Replay messages between two Unix timestamps (seconds, decimals allowed; `0` or none means no limit). `<buffers>` is a comma-separated list of names with `*` and `?` wildcards, e.g. `*` or `#*`. |
+| `LIST` | Buffers and the time of their latest message |
+| `CLEAR <buffers>` | Accepted and ignored: history is shared by all clients and kept |
+
+Playback needs a `db` or `fs` message store and a connection for one network
+(`alex/libera`). It replays messages and notices, up to 4000 per buffer, and
+skips detached channels.
+
 ## Server address: TLS or plain
 
 Clients assume TLS on port 6697 when you type just a host. If Nubbe listens
@@ -62,6 +94,7 @@ If your client has no network manager, use chat commands:
 /msg *nubbe network create -addr irc.libera.chat -name libera
 /msg *nubbe network status
 /msg *nubbe sasl set-plain -network libera myaccount mypassword
+/msg *nubbe sasl set-scram -network libera myaccount mypassword
 ```
 
 See [Chat commands](commands), or use the [web admin](web-admin).

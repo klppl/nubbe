@@ -33,7 +33,7 @@ accepts usernames of up to 256 bytes.
 | Page | What you can do |
 |---|---|
 | **Dashboard** | Version, uptime and live connection state of every network |
-| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL, client certificates |
+| **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
 | **Account** | Nick, real name, auto-away message/delay/nick, `*buffextras` event replay, password and login certificates |
@@ -57,6 +57,10 @@ Changes take effect right away and are stored in the database.
   add, reorder, remove or clear entries without exposing secrets. Leave the
   password and replacement textarea blank to keep saved values. Raw commands can
   contain credentials.
+- **Advanced → SOCKS5 proxy** connects a network through a proxy such as Tor
+  (`socks5://127.0.0.1:9050`); the proxy also looks up the server's name. A
+  saved proxy password is shown as `xxxxx`: leave it to keep it. Networks
+  with a proxy get a **proxy** badge.
 - CSRF tokens, strict cookies, a strict Content Security Policy and login rate
   limiting are always on.
 - `+insecure` listeners still mark cookies `Secure`, so browsers must reach them
@@ -65,3 +69,18 @@ Changes take effect right away and are stored in the database.
 {: .tip }
 Everything here is also available from your IRC client with
 [`/msg *nubbe`](commands) and from scripts with [`nubbectl api`](nubbectl).
+
+## Account sessions
+
+Open **Sessions** from the user edit page to view active IRC clients and
+browser sessions with IP addresses and connection times. Revoke a single
+session or all sessions on the account. Users can manage their own sessions
+and administrators can manage any account. Changing the password in web
+admin ends existing browser and IRC sessions for the account.
+
+## Uploads
+
+Open **Uploads** from the user edit page to view and delete that account's
+filesystem uploads. Administrators can manage any account and see total
+storage usage in **Server → Uploads**. Deleting a file invalidates its
+public download URL.

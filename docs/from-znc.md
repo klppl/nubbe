@@ -17,6 +17,7 @@ nothing is lost or replayed twice across devices.
 | webadmin | [Web admin](web-admin) |
 | Playback buffers, `clientbuffer` | Chat history and client names (`alex/libera@phone`) |
 | `buffextras` | `user update -buffextras true` (or per-network override) for clients without `draft/event-playback` |
+| `playback` module (`znc.in/playback`) | Built in: `/msg *playback PLAY * <timestamp>` ([details](clients#znc-playback)) |
 | `/znc jump` | *Reconnect* button, or `nubbectl api network reconnect` |
 | `detach` module | `channel update #chan -detached true` |
 | `log` module | `message-store fs <dir>` (ZNC's log format) |
@@ -29,6 +30,8 @@ nothing is lost or replayed twice across devices.
 | `simple_away`, `awaynick`, `autoreply` | Configurable auto-away (`-away-message`, `-away-delay`, `-away-nick`) per user or network, plus [autoreply](plugins/autoreply) |
 | Restarting ZNC drops every network | [`nubbe-engine`](engine) keeps them connected while Nubbe restarts |
 | `cert` | `certfp generate` (SASL EXTERNAL) |
+| `FloodRate`, `FloodBurst` | `upstream-flood <delay> <burst>` in the config file (server-wide) |
+| `Proxy` / SOCKS (via a module) | `network update -proxy socks5://host:port` |
 
 ## Importing your ZNC config
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
@@ -60,7 +62,7 @@ func networkAuthCall[T any](ctx context.Context, s *adminService, username strin
 func (s *adminService) GetNetworkSASL(ctx context.Context, username string, networkID int64) (*adminapi.SASLStatus, error) {
 	return networkAuthCall(ctx, s, username, networkID, false, func(record *database.Network) (*adminapi.SASLStatus, error) {
 		status := &adminapi.SASLStatus{Mechanism: record.SASL.Mechanism, HasCert: len(record.SASL.External.CertBlob) > 0}
-		if status.Mechanism == "PLAIN" {
+		if adminapi.IsSASLPasswordMechanism(status.Mechanism) {
 			status.PlainUsername = record.SASL.Plain.Username
 		}
 		return status, nil
@@ -68,8 +70,15 @@ func (s *adminService) GetNetworkSASL(ctx context.Context, username string, netw
 }
 
 func (s *adminService) SetNetworkSASLPlain(ctx context.Context, username string, networkID int64, saslUser, saslPass string) error {
+	return s.SetNetworkSASLPassword(ctx, username, networkID, "PLAIN", saslUser, saslPass)
+}
+
+func (s *adminService) SetNetworkSASLPassword(ctx context.Context, username string, networkID int64, mechanism, saslUser, saslPass string) error {
+	if !adminapi.IsSASLPasswordMechanism(mechanism) {
+		return adminapi.InvalidError(fmt.Sprintf("unsupported SASL mechanism %q (want one of %s)", mechanism, strings.Join(adminapi.SASLPasswordMechanisms, ", ")))
+	}
 	_, err := networkAuthCall(ctx, s, username, networkID, true, func(record *database.Network) (struct{}, error) {
-		record.SASL = database.SASL{Mechanism: "PLAIN"}
+		record.SASL = database.SASL{Mechanism: mechanism}
 		record.SASL.Plain.Username = saslUser
 		record.SASL.Plain.Password = saslPass
 		return struct{}{}, nil

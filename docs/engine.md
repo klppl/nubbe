@@ -102,6 +102,9 @@ Pass flags as the container `command:` or on the command line when running
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
 | `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
+| `-ping-interval <duration>` | `2m` | Send a `PING` after this long without a line from the server (`0` disables the liveness check) |
+| `-ping-timeout <duration>` | `1m` | Close the server connection if nothing arrives this long after that `PING` |
+| `-allow-uid <uid>` | — | Also accept socket connections from this user ID (repeatable) |
 | `-debug` | `false` | Enable debug logging |
 | `-version` | — | Print version and exit |
 
@@ -122,11 +125,19 @@ connected IRC network.
   minutes to reconnect before marking you away, so a restart doesn't show up
   as away and back. If you were auto-away when `nubbed` restarted, the first
   client to connect marks you back.
+- **Hung servers.** The engine pings a silent server, attached or detached,
+  and closes the connection if it doesn't answer (`-ping-interval`,
+  `-ping-timeout`). `nubbed` runs the same check on its side and closes the
+  engine session when it fires, so the reconnect dials the server again.
 - **Detach timeout.** If `nubbed` does not reconnect within `-max-detach`,
   the engine closes the session.
 - **`identd` and `upstream-user-ip`.** Because the engine owns the TCP
   sockets to IRC servers, outbound source IPs (`upstream-user-ip`) and
   `identd` visibility apply to the engine's host or container.
+- **Proxies.** For a network with a SOCKS5 proxy (`-proxy`), the engine
+  dials the proxy, which resolves the server name. This needs an engine from
+  the same release or newer: an older engine refuses with a version error
+  instead of connecting directly. Changing the proxy opens a fresh connection.
 - **Unix-socket networks.** Networks using `irc+unix://` are dialed by
   `nubbed` directly, not through the engine.
 
@@ -138,6 +149,12 @@ every IRC connection it holds: they can attach to streams, send or read IRC
 traffic, and close sessions.
 
 - `nubbe-engine` creates its socket with mode `0600`.
+- On accept, it checks the peer's user ID (`SO_PEERCRED` on Linux,
+  `LOCAL_PEERCRED`/`getpeereid` on macOS and FreeBSD) and closes connections
+  from any user other than its own, without a reply. If `nubbed` must run as
+  another user, allow it with `-allow-uid <uid>`. Rejections are logged as
+  `rejected engine connection`. On other platforms the check is skipped and
+  the engine logs a warning at startup.
 - Keep both containers running as UID `1000` (the default `nubbe` user in
   both images) so `nubbed` can connect without loosening permissions.
 - Do not mount the socket volume into unrelated containers.

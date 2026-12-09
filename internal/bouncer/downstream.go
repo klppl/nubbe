@@ -373,7 +373,8 @@ func serverSASLMechanisms(srv *Server) []string {
 type downstreamConn struct {
 	*conn
 
-	id uint64
+	id          uint64
+	connectedAt time.Time
 
 	// These don't change after connection registration
 	registered    bool
@@ -381,6 +382,8 @@ type downstreamConn struct {
 	network       *network // can be nil
 	clientName    string
 	impersonating bool
+
+	multilineIn *downstreamMultiline // draft/multiline batch being received
 
 	nick     string
 	nickCM   string
@@ -412,6 +415,7 @@ func newDownstreamConn(srv *Server, ic ircConn, id uint64) *downstreamConn {
 	dc := &downstreamConn{
 		conn:         newConn(srv, ic, &options),
 		id:           id,
+		connectedAt:  time.Now(),
 		nick:         "*",
 		nickCM:       "*",
 		username:     "~u",
@@ -442,6 +446,7 @@ func newDownstreamConn(srv *Server, ic ircConn, id uint64) *downstreamConn {
 	case msgstore.DriverFS, msgstore.DriverDB:
 		dc.caps.Available["draft/chathistory"] = ""
 		dc.caps.Available["soju.im/search"] = ""
+		dc.caps.Available["znc.in/playback"] = ""
 	}
 	if srvConfig.ClientCertAuth {
 		dc.caps.Available["soju.im/client-cert"] = ""
@@ -1009,6 +1014,8 @@ func (dc *downstreamConn) handleCap(ctx context.Context, msg *irc.Message) error
 			for k, v := range passthroughDownstreamCaps {
 				dc.caps.Available[k] = v
 			}
+			// The server's limits replace these after registration.
+			dc.caps.Available[multilineCap] = fmt.Sprintf("max-bytes=%d", multilineDefaultMaxBytes)
 		}
 
 		caps := make([]string, 0, len(dc.caps.Available))
@@ -1305,6 +1312,8 @@ func (dc *downstreamConn) updateSupportedCaps(ctx context.Context) {
 		}
 	}
 
+	dc.updateMultilineCap(ctx)
+
 	if uc := dc.upstream(); uc != nil && uc.supportsSASL("PLAIN") {
 		dc.setSupportedCap(ctx, "sasl", "PLAIN,ANONYMOUS")
 	} else if dc.network != nil {
@@ -1360,7 +1369,11 @@ func (dc *downstreamConn) buildIsupport() map[string]*string {
 		}
 		if _, ok := dc.user.msgStore.(msgstore.ChatHistoryStore); ok && dc.network != nil {
 			isupport["CHATHISTORY"] = newString(fmt.Sprintf("%v", chatHistoryLimit))
-			isupport["MSGREFTYPES"] = newString("timestamp")
+			if _, ok := dc.user.msgStore.(msgstore.MsgIDStore); ok {
+				isupport["MSGREFTYPES"] = newString("timestamp,msgid")
+			} else {
+				isupport["MSGREFTYPES"] = newString("timestamp")
+			}
 		}
 		if dc.caps.IsEnabled("soju.im/webpush") {
 			isupport["VAPID"] = newString(dc.srv.webPush.VAPIDKeys.Public)
@@ -1853,7 +1866,8 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 		})
 	}
 
-	if net := dc.network; net != nil && !dc.caps.IsEnabled("draft/chathistory") && dc.user.msgStore != nil {
+	// znc.in/playback clients ask for their backlog with *playback PLAY.
+	if net := dc.network; net != nil && !dc.caps.IsEnabled("draft/chathistory") && !dc.caps.IsEnabled("znc.in/playback") && dc.user.msgStore != nil {
 		// Only send history if we're the first connected client with that name
 		// for the network
 		firstClient := true
@@ -1927,7 +1941,7 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 		Network: &net.Network,
 		Entity:  targetCM,
 		Limit:   backlogLimit,
-		Events:  buffextras,
+		Events:  buffextras && (ch == nil || !ch.Detached),
 	}
 	history, err := dc.user.msgStore.LoadLatestID(ctx, msgID, &loadOptions)
 	if err != nil {
@@ -1936,28 +1950,13 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 	}
 
 	dc.SendBatch(ctx, "chathistory", []string{target}, nil, func(batchRef string) {
-		for _, msg := range history {
-			if ch != nil && ch.Detached {
-				if net.detachedMessageNeedsRelay(ch, msg) {
-					dc.relayDetachedMessage(ctx, net, msg)
-				}
-			} else if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
-				if !buffextras {
-					continue
-				}
-				notice := formatBuffextrasMessage(target, msg)
-				if notice == nil {
-					continue
-				}
-				notice.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, notice)
-			} else {
-				out := msg.Copy()
-				if out.Tags == nil {
-					out.Tags = irc.Tags{}
-				}
-				out.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, out)
+		if ch == nil || !ch.Detached {
+			dc.sendHistory(ctx, target, batchRef, history)
+			return
+		}
+		for _, msg := range stripMultilineTags(history) {
+			if net.detachedMessageNeedsRelay(ch, msg) {
+				dc.relayDetachedMessage(ctx, net, msg)
 			}
 		}
 	})
@@ -2032,6 +2031,9 @@ func (dc *downstreamConn) runUntilRegistered() error {
 }
 
 func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.Message) error {
+	if handled, err := dc.handleMultilineInput(ctx, msg); handled {
+		return err
+	}
 	if dc.user != nil && dc.srv.pluginManager() != nil {
 		if msg = dc.srv.dispatchDownstreamMessage(ctx, dc.user.Username, dc.networkName(), msg); msg == nil {
 			return nil
@@ -2740,6 +2742,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				continue
 			}
 
+			if dc.casemap(name) == playbackNickCM {
+				if msg.Command == "PRIVMSG" {
+					dc.handlePlaybackPRIVMSG(ctx, text)
+				}
+				continue
+			}
+
 			if isServiceNickCM(dc.casemap(name)) {
 				replyPrefix := servicePrefix
 				if dc.casemap(name) != serviceNickCM {
@@ -3199,34 +3208,50 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		target = network.casemap(target)
 
-		// TODO: support msgid criteria
-		var bounds [2]time.Time
-		bounds[0] = parseChatHistoryBound(boundsStr[0])
-		if subcommand == "LATEST" && boundsStr[0] == "*" {
-			bounds[0] = time.Time{}
-		} else if bounds[0].IsZero() {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundsStr[0], "Invalid first bound"},
-			}}
-		}
-
-		if boundsStr[1] != "" {
-			bounds[1] = parseChatHistoryBound(boundsStr[1])
-			if bounds[1].IsZero() {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundsStr[1], "Invalid second bound"},
-				}}
-			}
-		}
-
 		limit, err := strconv.Atoi(limitStr)
 		if err != nil || limit < 0 || limit > chatHistoryLimit {
 			return ircError{&irc.Message{
 				Command: "FAIL",
 				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, limitStr, "Invalid limit"},
 			}}
+		}
+
+		var bounds [2]msgstore.HistoryBound
+		for i, boundStr := range boundsStr {
+			if (i == 1 && boundStr == "") || (i == 0 && subcommand == "LATEST" && boundStr == "*") {
+				continue
+			}
+			which := "first"
+			if i == 1 {
+				which = "second"
+			}
+			if msgID, ok := strings.CutPrefix(boundStr, "msgid="); ok && subcommand != "TARGETS" {
+				idStore, ok := store.(msgstore.MsgIDStore)
+				if !ok {
+					return ircError{&irc.Message{
+						Command: "FAIL",
+						Params:  []string{"CHATHISTORY", "INVALID_MSGREFTYPE", subcommand, boundStr, "msgid-based history requests are not supported"},
+					}}
+				}
+				bounds[i], err = msgstore.ResolveMsgID(ctx, idStore, &network.Network, target, msgID)
+				if errors.Is(err, msgstore.ErrUnknownMsgID) {
+					return ircError{&irc.Message{
+						Command: "FAIL",
+						Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Unknown " + which + " message ID"},
+					}}
+				} else if err != nil {
+					dc.logger.Error("failed to resolve chathistory msgid", "target", target, "err", err)
+					return newChatHistoryError(subcommand, target)
+				}
+				continue
+			}
+			bounds[i].Time = parseChatHistoryBound(boundStr)
+			if bounds[i].Time.IsZero() {
+				return ircError{&irc.Message{
+					Command: "FAIL",
+					Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Invalid " + which + " bound"},
+				}}
+			}
 		}
 
 		eventPlayback := dc.caps.IsEnabled("draft/event-playback")
@@ -3242,49 +3267,52 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		var history []*irc.Message
 		switch subcommand {
 		case "BEFORE":
-			history, err = store.LoadBeforeTime(ctx, bounds[0], time.Time{}, &options)
+			history, err = msgstore.LoadBefore(ctx, store, bounds[0], msgstore.HistoryBound{}, &options)
 		case "LATEST":
-			history, err = store.LoadBeforeTime(ctx, time.Now(), bounds[0], &options)
+			history, err = msgstore.LoadBefore(ctx, store, msgstore.HistoryBound{Time: time.Now()}, bounds[0], &options)
 		case "AFTER":
-			history, err = store.LoadAfterTime(ctx, bounds[0], time.Now(), &options)
+			history, err = msgstore.LoadAfter(ctx, store, bounds[0], msgstore.HistoryBound{}, false, &options)
 		case "AROUND":
 			afterLimit := options.Limit / 2
 			beforeLimit := options.Limit - afterLimit
 
 			options.Limit = beforeLimit
-			before, err := store.LoadBeforeTime(ctx, bounds[0], time.Time{}, &options)
+			before, err := msgstore.LoadBefore(ctx, store, bounds[0], msgstore.HistoryBound{}, &options)
 			if err != nil {
 				break
 			}
 
-			var afterBound time.Time
-			if len(before) > 0 {
-				lastMsg := before[len(before)-1]
-				afterBound, err = time.Parse(xirc.ServerTimeLayout, lastMsg.Tags["time"])
-				if err != nil {
-					break
+			afterBound := bounds[0]
+			inclusive := afterBound.MsgID != ""
+			if !inclusive {
+				if len(before) > 0 {
+					lastMsg := before[len(before)-1]
+					afterBound.Time, err = time.Parse(xirc.ServerTimeLayout, lastMsg.Tags["time"])
+					if err != nil {
+						break
+					}
+				} else {
+					// There are no messages before, subtract an arbitrary amount
+					// of time to make the bound inclusive
+					afterBound.Time = bounds[0].Time.Add(-time.Second)
 				}
-			} else {
-				// There are no messages before, subtract an arbitrary amount
-				// of time to make the bound inclusive
-				afterBound = bounds[0].Add(-time.Second)
 			}
 
 			options.Limit = afterLimit
-			after, err := store.LoadAfterTime(ctx, afterBound, time.Now(), &options)
+			after, err := msgstore.LoadAfter(ctx, store, afterBound, msgstore.HistoryBound{}, inclusive, &options)
 			if err != nil {
 				break
 			}
 
 			history = append(before, after...)
 		case "BETWEEN":
-			if bounds[0].Before(bounds[1]) {
-				history, err = store.LoadAfterTime(ctx, bounds[0], bounds[1], &options)
+			if bounds[0].Time.Before(bounds[1].Time) {
+				history, err = msgstore.LoadAfter(ctx, store, bounds[0], bounds[1], false, &options)
 			} else {
-				history, err = store.LoadBeforeTime(ctx, bounds[0], bounds[1], &options)
+				history, err = msgstore.LoadBefore(ctx, store, bounds[0], bounds[1], &options)
 			}
 		case "TARGETS":
-			targets, err := store.ListTargets(ctx, &network.Network, bounds[0], bounds[1], limit, eventPlayback)
+			targets, err := store.ListTargets(ctx, &network.Network, bounds[0].Time, bounds[1].Time, limit, eventPlayback || buffextras)
 			if err != nil {
 				dc.logger.Error("failed fetching targets for chathistory", "err", err)
 				return ircError{&irc.Message{
@@ -3315,23 +3343,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		dc.SendBatch(ctx, "chathistory", []string{target}, nil, func(batchRef string) {
-			for _, msg := range history {
-				if buffextras && msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
-					notice := formatBuffextrasMessage(target, msg)
-					if notice == nil {
-						continue
-					}
-					notice.Tags["batch"] = batchRef
-					dc.SendMessage(ctx, notice)
-					continue
-				}
-				out := msg.Copy()
-				if out.Tags == nil {
-					out.Tags = irc.Tags{}
-				}
-				out.Tags["batch"] = batchRef
-				dc.SendMessage(ctx, out)
-			}
+			dc.sendHistory(ctx, target, batchRef, history)
 		})
 	case "READ", "MARKREAD":
 		var target, criteria string
@@ -3523,7 +3535,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		dc.SendBatch(ctx, "soju.im/search", nil, nil, func(batchRef string) {
-			for _, msg := range messages {
+			for _, msg := range stripMultilineTags(messages) {
 				msg.Tags["batch"] = batchRef
 				dc.SendMessage(ctx, msg)
 			}

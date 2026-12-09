@@ -51,7 +51,8 @@ its line ending. Run `nubbectl api help` for every command.
 
 In Docker, prefix commands with `docker exec -it nubbe`.
 
-Network output shows whether an upstream password or connect commands are set.
+Network output shows whether an upstream password or connect commands are set,
+and the SOCKS5 proxy (`-proxy`) with its password shown as `xxxxx`.
 On update, omit `-pass` and `-connect-command` to keep their saved values.
 Repeat `-connect-command` for each command in the replacement list. Pass an
 empty string to either flag to clear the corresponding value.
@@ -72,3 +73,27 @@ Network creation and update still accept `pass` and `connect_commands`, and
 `POST /v1/users/{username}/networks/{id}/connect-commands` supports ordered
 `add`, `remove`, `move`, `clear` and `replace` edits. Send an empty string or
 empty array, respectively, to clear them.
+
+`proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
+a direct connection). Responses redact its password as `xxxxx`; sending the
+redacted value back in an update keeps the stored password.
+
+## Account sessions
+
+Run `nubbectl api user sessions <name>` to list sessions and
+`nubbectl api user revoke-session <name> <session-id|all>` to revoke them.
+The JSON API uses `GET /v1/users/{username}/sessions` and
+`DELETE /v1/users/{username}/sessions/{session}`. Use `all` as the session
+ID for bulk revocation. The DELETE response contains a `revoked` count.
+A password update through the API disconnects existing IRC and browser
+sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
+`revoke_all_sessions` explicitly request this when changing the password.
+
+## Uploads
+
+- `nubbectl api user uploads <name>` lists the account's filesystem uploads,
+  size and quota. The JSON endpoint is `GET /v1/users/{username}/uploads`.
+- `nubbectl api user delete-upload <name> <upload-id>` removes one upload.
+  The JSON endpoint is `DELETE /v1/users/{username}/uploads/{upload}`.
+- `nubbectl api server uploads` shows total filesystem usage and quota.
+  The JSON endpoint is `GET /v1/server/uploads`.

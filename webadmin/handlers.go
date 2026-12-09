@@ -129,7 +129,7 @@ func (s *server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if prev, err := r.Cookie(sessionCookieName); err == nil {
 		oldID = prev.Value
 	}
-	sess, err := s.sessions.create(user, oldID)
+	sess, err := s.sessions.create(user, oldID, remoteIP(r))
 	if err != nil {
 		s.logger.Error("create session", "err", err)
 		s.renderError(w, r, http.StatusInternalServerError, "Unable to create session.")
@@ -534,13 +534,15 @@ type networkFormData struct {
 	PerformError            string
 	CertFP                  string
 	TLSInsecureSkipVerify   bool
-	AutoAway                bool
-	AwayMessage             string
-	AwayDelay               string
-	AwayNick                string
-	Buffextras              string // "", "true", "false"
-	Enabled                 bool
-	ShowAdvanced            bool
+	// Proxy is the SOCKS5 proxy URL, with the password redacted.
+	Proxy        string
+	AutoAway     bool
+	AwayMessage  string
+	AwayDelay    string
+	AwayNick     string
+	Buffextras   string // "", "true", "false"
+	Enabled      bool
+	ShowAdvanced bool
 
 	// Presets, defaults and policy hints shown on the form.
 	Presets            []popularNetwork
@@ -599,6 +601,7 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		Realname:              strings.TrimSpace(f.Get("realname")),
 		CertFP:                strings.TrimSpace(f.Get("certfp")),
 		TLSInsecureSkipVerify: f.Get("tls_insecure_skip_verify") == "on",
+		Proxy:                 strings.TrimSpace(f.Get("proxy")),
 		AutoAway:              f.Get("auto_away") == "on",
 		AwayMessage:           strings.TrimSpace(f.Get("away_message")),
 		AwayDelay:             strings.TrimSpace(f.Get("away_delay")),
@@ -610,7 +613,7 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		d.Conn = connTLS
 	}
 	rawCommands := f.Get("connect_commands")
-	d.ShowAdvanced = rawCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify ||
+	d.ShowAdvanced = rawCommands != "" || d.CertFP != "" || d.TLSInsecureSkipVerify || d.Proxy != "" ||
 		d.AwayMessage != "" || d.AwayNick != "" || (d.AwayDelay != "" && d.AwayDelay != "-1") ||
 		d.Buffextras != ""
 
@@ -646,6 +649,10 @@ func parseNetworkForm(r *http.Request) (networkFormData, adminapi.NetworkParams,
 		TLSInsecureSkipVerify: &d.TLSInsecureSkipVerify,
 		AutoAway:              &d.AutoAway,
 		Enabled:               &d.Enabled,
+	}
+	// Forms and scripts that don't post the field keep the saved proxy.
+	if _, ok := f["proxy"]; ok {
+		params.Proxy = &d.Proxy
 	}
 	if _, ok := f["away_message"]; ok {
 		params.AwayMessage = &d.AwayMessage
@@ -811,6 +818,7 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		ConnectCommandsRedacted: ns.ConnectCommandsRedacted,
 		CertFP:                  ns.CertFP,
 		TLSInsecureSkipVerify:   ns.TLSInsecureSkipVerify,
+		Proxy:                   ns.Proxy,
 		AutoAway:                ns.AutoAway,
 		AwayMessage:             ns.AwayMessage,
 		AwayDelay:               strconv.Itoa(ns.AwayDelay),
@@ -819,7 +827,7 @@ func (s *server) handleNetworkEditGet(w http.ResponseWriter, r *http.Request) {
 		Enabled:                 ns.Enabled,
 	}
 	d.Conn, d.Host, d.Port = splitNetworkAddr(ns.Addr)
-	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify ||
+	d.ShowAdvanced = d.HasConnectCommands || d.CertFP != "" || d.TLSInsecureSkipVerify || d.Proxy != "" ||
 		d.AwayMessage != "" || d.AwayNick != "" || ns.AwayDelay >= 0 || ns.Buffextras != nil
 	s.fillNetworkFormHints(r, &d)
 	s.renderPage(w, http.StatusOK, "network_form", d)

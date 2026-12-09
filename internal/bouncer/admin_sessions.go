@@ -5,11 +5,69 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
+	"strings"
 
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
 )
+
+func (s *adminService) RegisterBrowserSessions(store adminapi.BrowserSessions) {
+	s.srv.browserSessions.RegisterBrowserSessions(store)
+}
+
+func (s *adminService) ListSessions(ctx context.Context, username string) ([]adminapi.AccountSession, error) {
+	return s.accountSessions(ctx, username, "", false)
+}
+
+func (s *adminService) RevokeSessions(ctx context.Context, username, id string) (int, error) {
+	if id == "" {
+		return 0, adminapi.InvalidError("session ID is required")
+	}
+	sessions, err := s.accountSessions(ctx, username, id, true)
+	if err == nil && len(sessions) == 0 && id != "all" {
+		err = adminapi.SessionNotFound(id)
+	}
+	return len(sessions), err
+}
+
+func (s *adminService) accountSessions(ctx context.Context, username, id string, revoke bool) ([]adminapi.AccountSession, error) {
+	record, identity, err := s.readSessionIdentity(ctx, username, false)
+	if err != nil {
+		return nil, err
+	}
+	sessions := make([]adminapi.AccountSession, 0)
+	if u := s.lookupUser(username); u != nil && (id == "" || id == "all" || strings.HasPrefix(id, "irc-")) {
+		irc, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]adminapi.AccountSession, error) {
+			if u.HistoryID != record.HistoryID {
+				return nil, adminapi.ErrNotFound
+			}
+			var items []adminapi.AccountSession
+			for _, dc := range u.downstreamConns {
+				publicID := "irc-" + strconv.FormatUint(dc.id, 10)
+				if dc.isClosed() || (id != "" && id != "all" && id != publicID) {
+					continue
+				}
+				ip, _, _ := net.SplitHostPort(dc.conn.RemoteAddr().String())
+				items = append(items, adminapi.AccountSession{
+					ID: publicID, Kind: "irc", ClientName: dc.clientName, IP: ip, Since: dc.connectedAt,
+				})
+				if revoke {
+					dc.Close()
+				}
+			}
+			return items, nil
+		})
+		if err != nil && !errors.Is(err, errUserNotRunning) {
+			return nil, err
+		}
+		sessions = append(sessions, irc...)
+	}
+	sessions = append(sessions, s.srv.browserSessions.Sessions(identity, username, id, revoke)...)
+	return sessions, nil
+}
 
 func (s *adminService) readSessionIdentity(ctx context.Context, username string, begin bool) (*database.User, adminapi.SessionIdentity, error) {
 	s.srv.sessionMu.Lock()
@@ -61,14 +119,14 @@ func (s *Server) persistUserUpdate(ctx context.Context, id int64, update databas
 	return nil
 }
 
-func (s *Server) deleteUserRecord(ctx context.Context, id int64, username string) error {
+func (s *Server) deleteUserRecord(ctx context.Context, id int64, historyID string) error {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
 	config := s.Config().MsgStore
 	restore := func() error { return nil }
 	if config.Driver == msgstore.DriverFS {
 		var err error
-		restore, err = msgstore.QuarantineUserHistory(config.Source, username)
+		restore, err = msgstore.QuarantineUserHistory(config.Source, historyID)
 		if err != nil {
 			return fmt.Errorf("failed to quarantine filesystem history: %w", err)
 		}

@@ -169,6 +169,12 @@
 				<label for="tls_insecure_skip_verify">Don't verify the server's TLS certificate</label>
 			</div>
 			<div class="help">Only for a server you trust that uses a self-signed certificate. Anyone in between could read and change your traffic.</div>
+
+			<div class="form-group">
+				<label for="proxy">SOCKS5 proxy</label>
+				<input id="proxy" name="proxy" type="text" class="mono" value="{{.Proxy}}" placeholder="socks5://127.0.0.1:9050" autocomplete="off">
+				<div class="help">Connect through a SOCKS5 proxy, for example Tor for <code>.onion</code> servers: <code>socks5://[user:pass@]host:port</code>. The proxy also looks up the server's name. A saved password is shown as <code>xxxxx</code>; leave it to keep it. Empty connects directly.</div>
+			</div>
 		</div>
 	</details>
 

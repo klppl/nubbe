@@ -157,3 +157,45 @@ func testDebugTargets(t *testing.T, db Database) {
 	}
 
 }
+
+// testNetworkProxyRoundTrip checks that the Proxy URL survives insert,
+// update (including clearing) and list.
+func testNetworkProxyRoundTrip(t *testing.T, db Database) {
+	t.Helper()
+	ctx := context.Background()
+
+	user := &User{Username: "proxyuser"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatalf("StoreUser() failed: %v", err)
+	}
+	network := NewNetwork("ircs://example.onion")
+	network.Name = "onion"
+	network.Proxy = "socks5://u:p@127.0.0.1:9050"
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatalf("StoreNetwork() failed: %v", err)
+	}
+
+	check := func(want string) {
+		t.Helper()
+		nets, err := db.ListNetworks(ctx, user.ID)
+		if err != nil {
+			t.Fatalf("ListNetworks() failed: %v", err)
+		}
+		if len(nets) != 1 || nets[0].Proxy != want {
+			t.Fatalf("ListNetworks() = %+v, want proxy %q", nets, want)
+		}
+	}
+	check(network.Proxy)
+
+	network.Proxy = "socks5://127.0.0.1:1080"
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatalf("StoreNetwork() (update) failed: %v", err)
+	}
+	check(network.Proxy)
+
+	network.Proxy = ""
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatalf("StoreNetwork() (clear) failed: %v", err)
+	}
+	check("")
+}

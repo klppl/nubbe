@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -30,6 +32,10 @@ type MessageOptions struct {
 	Sender     string
 	Text       string
 	TakeLast   bool
+	// MsgID restricts the results to messages whose raw line carries this
+	// msgid tag. The match is on the raw text: callers must check the
+	// parsed tag of the returned messages.
+	MsgID string
 }
 
 type Database interface {
@@ -125,7 +131,14 @@ type DatabaseStats struct {
 	Channels int64
 }
 
+func newHistoryID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
 type User struct {
+	HistoryID              string // immutable filesystem identity
 	ID                     int64
 	Username               string
 	Password               string // hashed
@@ -198,6 +211,7 @@ type SASL struct {
 }
 
 type Network struct {
+	HistoryID       string // immutable filesystem identity
 	ID              int64
 	Name            string
 	Addr            string
@@ -211,12 +225,15 @@ type Network struct {
 	// TLSInsecureSkipVerify disables upstream TLS certificate verification.
 	// Ignored when CertFP is set (pinning takes precedence).
 	TLSInsecureSkipVerify bool
-	AutoAway              bool
-	AwayMessage           string
-	AwayDelay             int // seconds; -1 inherits from user, 0 means immediate
-	AwayNick              string
-	Buffextras            *bool // nil inherits from user
-	Enabled               bool
+	// Proxy is an optional SOCKS5 proxy URL for the upstream connection
+	// ("socks5://[user:pass@]host:port"). Empty means a direct connection.
+	Proxy       string
+	AutoAway    bool
+	AwayMessage string
+	AwayDelay   int // seconds; -1 inherits from user, 0 means immediate
+	AwayNick    string
+	Buffextras  *bool // nil inherits from user
+	Enabled     bool
 }
 
 func NewNetwork(addr string) *Network {
@@ -441,4 +458,14 @@ func toNullTime(t time.Time) sql.NullTime {
 type DebugTarget struct {
 	Username string
 	Network  string
+}
+
+// MsgIDTagPatterns returns the substrings a raw IRC line contains when it
+// carries the given msgid tag: the tag can be first or not, and last or
+// not. The value is escaped the way it appears on the wire.
+func MsgIDTagPatterns(msgID string) []string {
+	raw := (&irc.Message{Tags: irc.Tags{"msgid": msgID}, Command: "X"}).String()
+	// raw is "@msgid=<escaped> X"
+	tag := strings.TrimSuffix(raw, " X")[1:]
+	return []string{"@" + tag + ";", "@" + tag + " ", ";" + tag + ";", ";" + tag + " "}
 }

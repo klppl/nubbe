@@ -46,8 +46,18 @@ import (
 	"time"
 )
 
-// Version is the protocol version. Both sides reject other versions.
-const Version = 1
+// Version is the latest protocol version, and MinVersion the oldest one
+// still spoken. A request carries the lowest version that can express it
+// (see Request.MinVersion), and the reply echoes it, so that nubbed and
+// nubbe-engine of different releases work together unless a request needs
+// a newer engine.
+//
+// Version 2 adds DialOptions.Proxy: an engine that only speaks version 1
+// refuses the request rather than silently dialing directly.
+const (
+	Version    = 2
+	MinVersion = 1
+)
 
 // Operations.
 const (
@@ -89,6 +99,10 @@ type DialOptions struct {
 	TLS *TLSOptions `json:"tls,omitempty"`
 	// LocalAddr is an optional local IP to dial from (upstream-user-ip).
 	LocalAddr string `json:"local_addr,omitempty"`
+	// Proxy is an optional SOCKS5 proxy URL
+	// ("socks5://[user:pass@]host:port"). Addr is then resolved by the
+	// proxy. Requires protocol version 2.
+	Proxy string `json:"proxy,omitempty"`
 }
 
 // Fingerprint identifies the dial options. A detached session is only
@@ -278,8 +292,23 @@ func ReadRequest(r *bufio.Reader) (*Request, error) {
 
 // WriteRequest writes a request line.
 func WriteRequest(w io.Writer, req *Request) error {
-	req.Version = Version
+	req.Version = req.MinVersion()
 	return writeJSONLine(w, req)
+}
+
+// MinVersion returns the lowest protocol version that can express the
+// request.
+func (req *Request) MinVersion() int {
+	if req.Dial != nil && req.Dial.Proxy != "" {
+		return 2
+	}
+	return MinVersion
+}
+
+// SupportedVersion reports whether v is a protocol version this package
+// speaks.
+func SupportedVersion(v int) bool {
+	return v >= MinVersion && v <= Version
 }
 
 // ReadReply reads a reply line.
@@ -292,8 +321,13 @@ func ReadReply(r *bufio.Reader) (*Reply, error) {
 }
 
 // WriteReply writes a reply line.
+//
+// The reply should echo the request's version: if rep.Version is zero,
+// MinVersion is used.
 func WriteReply(w io.Writer, rep *Reply) error {
-	rep.Version = Version
+	if rep.Version == 0 {
+		rep.Version = MinVersion
+	}
 	return writeJSONLine(w, rep)
 }
 
@@ -372,9 +406,11 @@ func (c *Client) roundTrip(ctx context.Context, req *Request) (net.Conn, *bufio.
 		netConn.Close()
 		return nil, nil, nil, fmt.Errorf("failed to read reply from nubbe-engine: %v", err)
 	}
-	if rep.Version != Version {
+	// An engine too old for the request answers with its own version
+	// (and an error).
+	if rep.Version < req.MinVersion() || rep.Version > req.Version {
 		netConn.Close()
-		return nil, nil, nil, &Error{Code: CodeVersion, Message: fmt.Sprintf("protocol version %d, want %d: upgrade nubbe-engine and nubbed together", rep.Version, Version)}
+		return nil, nil, nil, &Error{Code: CodeVersion, Message: fmt.Sprintf("protocol version %d, want %d: upgrade nubbe-engine and nubbed together", rep.Version, req.Version)}
 	}
 	if !rep.OK {
 		netConn.Close()

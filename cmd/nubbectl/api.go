@@ -348,9 +348,13 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete> ...")
+		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session|uploads|delete-upload> ...")
 	}
 	switch rest[0] {
+	case "uploads", "delete-upload":
+		return runAPIUploads(ctx, opts, "user "+rest[0], rest[1:])
+	case "sessions", "revoke-session":
+		return runAPIUserSessions(ctx, opts, rest[0], rest[1:])
 	case "show":
 		return runAPIUserShow(ctx, opts, rest[1:])
 	case "create":
@@ -360,7 +364,7 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	case "delete":
 		return runAPIUserDelete(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown user subcommand %q (expected show, create, update or delete)", rest[0])
+		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions, revoke-session, uploads or delete-upload)", rest[0])
 	}
 }
 
@@ -526,23 +530,25 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 
 func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) error {
 	var (
-		passwordStdin  bool
-		passwordPrompt bool
-		noPassword     bool
-		admin          optionalBool
-		enabled        optionalBool
-		nick           optionalString
-		realname       optionalString
-		maxNetworks    optionalInt
-		awayMessage    optionalString
-		awayDelay      optionalAwayDelay
-		awayNick       optionalString
-		buffextras     optionalBool
+		passwordStdin     bool
+		passwordPrompt    bool
+		noPassword        bool
+		revokeAllSessions bool
+		admin             optionalBool
+		enabled           optionalBool
+		nick              optionalString
+		realname          optionalString
+		maxNetworks       optionalInt
+		awayMessage       optionalString
+		awayDelay         optionalAwayDelay
+		awayNick          optionalString
+		buffextras        optionalBool
 	)
 	fs := newSubFlagSet("nubbectl api user update", opts.stderr)
 	opts.addCommonFlags(fs)
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "read new user password from stdin")
 	fs.BoolVar(&passwordPrompt, "password-prompt", false, "prompt interactively for a new password")
+	fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "revoke all active sessions after changing the password")
 	fs.BoolVar(&noPassword, "disable-password", false, "clear the password (password-less login only, e.g. client certificates)")
 	fs.Var(&admin, "admin", "grant or revoke administrator privileges (true|false)")
 	fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
@@ -559,7 +565,7 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]")
+		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]")
 	}
 	if err := opts.validateOutput(); err != nil {
 		return err
@@ -592,7 +598,8 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		AwayNick:    awayNick.ptr(),
 		Buffextras:  buffextras.ptr(),
 
-		DisablePassword: noPassword,
+		DisablePassword:   noPassword,
+		RevokeAllSessions: revokeAllSessions,
 	}
 	if params.Password == nil && !params.DisablePassword && params.Admin == nil && params.Enabled == nil &&
 		params.Nick == nil && params.Realname == nil && params.MaxNetworks == nil &&
@@ -738,6 +745,7 @@ type networkFlagValues struct {
 	connectCommands       optionalStringSlice
 	certfp                optionalString
 	tlsInsecureSkipVerify optionalBool
+	proxy                 optionalString
 	autoAway              optionalBool
 	awayMessage           optionalString
 	awayDelay             optionalAwayDelay
@@ -758,6 +766,7 @@ func (f *networkFlagValues) register(fs *flag.FlagSet) {
 	fs.Var(&f.connectCommands, "connect-command", "raw IRC command to send on connect (repeatable; empty string clears)")
 	fs.Var(&f.certfp, "certfp", "pinned SHA-256 or SHA-512 TLS certificate fingerprint (empty string clears)")
 	fs.Var(&f.tlsInsecureSkipVerify, "tls-insecure-skip-verify", "disable TLS certificate verification (true|false)")
+	fs.Var(&f.proxy, "proxy", "SOCKS5 proxy URL, socks5://[user:pass@]host:port (empty string clears)")
 	fs.Var(&f.autoAway, "auto-away", "automatically mark away when detached (true|false)")
 	fs.Var(&f.awayMessage, "away-message", "auto-away message override (empty string inherits user)")
 	fs.Var(&f.awayDelay, "away-delay", "auto-away delay override (seconds, duration like 2m, or inherit/-1)")
@@ -778,6 +787,7 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 		ConnectCommands:       f.connectCommands.ptr(),
 		CertFP:                f.certfp.ptr(),
 		TLSInsecureSkipVerify: f.tlsInsecureSkipVerify.ptr(),
+		Proxy:                 f.proxy.ptr(),
 		AutoAway:              f.autoAway.ptr(),
 		AwayMessage:           f.awayMessage.ptr(),
 		AwayDelay:             f.awayDelay.ptr(),
@@ -792,7 +802,7 @@ func (f *networkFlagValues) toParams() adminapi.NetworkParams {
 func (f *networkFlagValues) anySet() bool {
 	return f.addr.set || f.name.set || f.nick.set || f.username.set ||
 		f.realname.set || f.pass.set || f.connectCommands.set ||
-		f.certfp.set || f.tlsInsecureSkipVerify.set || f.autoAway.set ||
+		f.certfp.set || f.tlsInsecureSkipVerify.set || f.proxy.set || f.autoAway.set ||
 		f.awayMessage.set || f.awayDelay.set || f.awayNick.set ||
 		f.buffextras.set || f.enabled.set
 }

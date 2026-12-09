@@ -27,17 +27,22 @@ API subcommands:
   api users
   api user show <name>
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
-  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
+  api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user delete <name>
+  api user uploads <name>
+  api user delete-upload <name> <upload-id>
+  api user sessions <name>
+  api user revoke-session <name> <session-id|all>
   api networks <user>
   api network show <user> <id>
-  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
-  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
+  api network create <user> -addr URL [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-proxy URL] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
+  api network update <user> <id> [-addr URL] [-name X] [-nick X] [-username X] [-realname X] [-pass X] [-connect-command CMD]... [-certfp FP] [-tls-insecure-skip-verify] [-proxy URL] [-auto-away] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false|inherit] [-enabled]
   api network delete <user> <id>
   api network reconnect <user> <id>
   api network perform list|add|remove|move|clear <user> <id> ...
   api sasl status <user> <id>
   api sasl set-plain <user> <id> <sasl-username> [-password-stdin]
+  api sasl set-scram <user> <id> <sasl-username> [-sha512] [-password-stdin]
   api sasl reset <user> <id>
   api cert generate <user> <id> [-key-type rsa|ecdsa|ed25519] [-bits N]
   api cert fingerprint <user> <id>
@@ -58,6 +63,7 @@ API subcommands:
   api server plugins
   api server plugin list|load|unload|config
   api server settings show|set|reset
+  api server uploads
   api server traffic [-user <name>]
   api server broadcast <message...>
 `

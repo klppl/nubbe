@@ -103,8 +103,25 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	create*, plus *-password-prompt* to prompt interactively for a new
 	password, and *-disable-password* to clear the password so the user can
 	only log in with other mechanisms such as client certificates.
-	Use this command or the web admin for live password resets.
+	Password changes revoke browser and IRC sessions. Use
+	*-revoke-all-sessions* to explicitly request revocation with a password
+	change. Use this command or the web admin for live password resets.
 	Use *nubbedb change-password* while the daemon is stopped.
+
+*api user uploads* <name>
+	List filesystem uploads and storage usage for an account.
+
+*api user delete-upload* <name> <upload-id>
+	Delete a filesystem upload and withdraw its download URL.
+
+*api server uploads*
+	Show total filesystem upload usage and quota.
+
+*api user sessions* <name>
+	List active IRC clients and browser sessions.
+
+*api user revoke-session* <name> <session-id|all>
+	Revoke one session or all sessions for the account and report the count.
 
 *api user delete* <name>
 	Delete a user account.
@@ -157,6 +174,12 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	*-tls-insecure-skip-verify* [true|false]
 		Disable TLS certificate verification (insecure; prefer *-certfp*).
 
+	*-proxy* <url>
+		SOCKS5 proxy, _socks5://[user:pass@]host:port_. The proxy also
+		resolves the server name (Tor _.onion_ works). An empty value
+		connects directly. Output and the JSON field *proxy* show the
+		password as _xxxxx_; sending that value back keeps it.
+
 	*-auto-away* [true|false]
 		Automatically mark away when all clients disconnect.
 
@@ -205,14 +228,18 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	Clear all perform commands for network _id_.
 
 *api sasl status* <user> <id>
-	Show the SASL mechanism of a network (disabled, _PLAIN_ with its
-	username, or _EXTERNAL_ and whether a client certificate is stored). The
-	password is never shown.
+	Show the SASL mechanism of a network (disabled, _PLAIN_, _SCRAM-SHA-256_
+	or _SCRAM-SHA-512_ with its username, or _EXTERNAL_ and whether a client
+	certificate is stored). The password is never shown.
 
 *api sasl set-plain* <user> <id> <sasl-username> [-password-stdin]
 	Save SASL PLAIN credentials for a network. The password is read from the
 	first line of standard input with *-password-stdin*, or from a no-echo
 	prompt.
+
+*api sasl set-scram* <user> <id> <sasl-username> [-sha512] [-password-stdin]
+	Save SASL SCRAM-SHA-256 credentials for a network, or SCRAM-SHA-512 with
+	*-sha512*. The password is read as for *api sasl set-plain*.
 
 *api sasl reset* <user> <id>
 	Remove the network's SASL credentials and client certificate.

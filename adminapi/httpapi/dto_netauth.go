@@ -8,9 +8,12 @@ type SASLStatus struct {
 	HasCert       bool   `json:"has_cert"`
 }
 
+// SetSASLPlainRequest sets a SASL username and password. Mechanism is
+// "PLAIN" (the default), "SCRAM-SHA-256" or "SCRAM-SHA-512".
 type SetSASLPlainRequest struct {
-	Username *string `json:"username"`
-	Password *string `json:"password"`
+	Mechanism string  `json:"mechanism,omitempty"`
+	Username  *string `json:"username"`
+	Password  *string `json:"password"`
 }
 
 type GenerateCertRequest struct {

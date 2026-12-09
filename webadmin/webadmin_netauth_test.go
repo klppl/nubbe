@@ -37,6 +37,14 @@ func TestNetworkAuthWeb(t *testing.T) {
 	if !strings.Contains(body, `value="nickserv"`) || !strings.Contains(body, `type="password"`) || strings.Contains(body, form.Get("password")) {
 		t.Fatal("missing SASL status or password leaked")
 	}
+	form = url.Values{"csrf_token": {csrf}, "mechanism": {"SCRAM-SHA-256"}, "username": {"scramuser"}, "password": {"test-sasl-password"}}
+	do(http.MethodPost, auth+"/set-plain", form, http.StatusSeeOther)
+	body = do(http.MethodGet, auth, nil, http.StatusOK)
+	if !strings.Contains(body, `value="SCRAM-SHA-256" selected`) || !strings.Contains(body, `value="scramuser"`) {
+		t.Fatal("SCRAM mechanism not shown as selected")
+	}
+	form.Set("mechanism", "MD5")
+	do(http.MethodPost, auth+"/set-plain", form, http.StatusBadRequest)
 	form = url.Values{"csrf_token": {csrf}, "key_type": {"ed25519"}}
 	do(http.MethodPost, auth+"/generate", form, http.StatusSeeOther)
 	body = do(http.MethodGet, auth, nil, http.StatusOK)

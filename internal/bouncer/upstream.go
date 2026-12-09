@@ -12,6 +12,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-sasl"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/engineproto"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -46,6 +48,7 @@ var permanentUpstreamCaps = map[string]bool{
 	"draft/account-registration": true,
 	"draft/extended-monitor":     true,
 	"draft/message-redaction":    true,
+	"draft/multiline":            true,
 }
 
 // storableMessageTags is the static list of message tags that will cause
@@ -122,6 +125,8 @@ func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
 }
 
 type upstreamBatch struct {
+	Name   string
+	Tags   irc.Tags
 	Type   string
 	Params []string
 	Outer  *upstreamBatch // if not-nil, this batch is nested in Outer
@@ -224,6 +229,7 @@ type upstreamConn struct {
 	users       xirc.CaseMappingMap[*upstreamUser]
 	caps        xirc.CapRegistry
 	batches     map[string]upstreamBatch
+	multiline   map[string]*upstreamMultiline // draft/multiline batches being received
 	away        bool
 	account     string
 	nextLabelID uint64
@@ -268,6 +274,12 @@ type upstreamConn struct {
 	// preAwayNick is the nick held before switching to the configured away
 	// nick, restored when a client attaches again.
 	preAwayNick string
+
+	// lastRead is the time (Unix nanoseconds) a line was last read from the
+	// server, for the liveness check. pingTimedOut is set when the check
+	// closed the connection.
+	lastRead     atomic.Int64
+	pingTimedOut atomic.Bool
 }
 
 func connectToUpstream(ctx context.Context, network *network) (*upstreamConn, error) {
@@ -297,6 +309,14 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	}
 
 	enginePath := network.user.srv.Config().UpstreamEngine
+	proxyURL := record.Proxy
+	if proxyURL != "" {
+		if len(network.user.srv.Config().UpstreamUserIPs) > 0 {
+			logger.Info("connecting through a proxy, ignoring upstream-user-ip", "proxy", upstreamproxy.Host(proxyURL))
+		} else {
+			logger.Info("connecting through a proxy", "proxy", upstreamproxy.Host(proxyURL))
+		}
+	}
 	var engineReply *engineproto.Reply
 	var netConn net.Conn
 	switch u.Scheme {
@@ -333,7 +353,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 
 		if enginePath != "" {
 			logger.Info("connecting to TLS server through nubbe-engine", "addr", addr, "engine", enginePath)
-			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, tlsOpts)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, tlsOpts, proxyURL)
 			if err != nil {
 				return nil, err
 			}
@@ -341,7 +361,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		}
 
 		logger.Info("connecting to TLS server", "addr", addr)
-		netConn, err = dialTCP(ctx, network.user, addr)
+		netConn, err = dialUpstream(ctx, network.user, addr, proxyURL)
 		if err != nil {
 			return nil, err
 		}
@@ -358,7 +378,7 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 
 		if enginePath != "" {
 			logger.Warn("connecting to upstream over plain-text through nubbe-engine, traffic is unencrypted", "addr", addr, "policy", policy, "engine", enginePath)
-			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, nil)
+			netConn, engineReply, err = dialEngine(ctx, network, enginePath, addr, nil, proxyURL)
 			if err != nil {
 				return nil, err
 			}
@@ -366,11 +386,14 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 		}
 
 		logger.Warn("connecting to upstream over plain-text, traffic is unencrypted", "addr", addr, "policy", policy)
-		netConn, err = dialTCP(ctx, network.user, addr)
+		netConn, err = dialUpstream(ctx, network.user, addr, proxyURL)
 		if err != nil {
 			return nil, err
 		}
 	case "irc+unix", "unix":
+		if proxyURL != "" {
+			return nil, fmt.Errorf("a proxy cannot be used with a Unix socket address")
+		}
 		var dialer net.Dialer
 		logger.Info("connecting to Unix socket", "path", u.Path)
 		netConn, err = dialer.DialContext(ctx, "unix", u.Path)
@@ -382,10 +405,12 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 	}
 
 	traffic := &trafficCounters{since: time.Now()}
+	cfg := network.user.srv.Config()
 	options := connOptions{
 		Logger:         logger,
-		RateLimitDelay: upstreamMessageDelay,
-		RateLimitBurst: upstreamMessageBurst,
+		RateLimitDelay: cfg.UpstreamFloodDelay,
+		RateLimitBurst: cfg.UpstreamFloodBurst,
+		QueueSize:      upstreamQueueSize,
 		Traffic:        traffic,
 	}
 
@@ -420,14 +445,77 @@ func connectToUpstreamRecord(ctx context.Context, network *network, record *data
 			}
 		}
 	}
+	uc.lastRead.Store(time.Now().UnixNano())
+	go uc.watchLiveness(uc.srv.upstreamPingInterval, uc.srv.upstreamPingTimeout)
 	return uc, nil
+}
+
+// livenessToken is the PING token of the upstream liveness check. The
+// matching PONG is not relayed to clients.
+const livenessToken = "nubbe-liveness"
+
+// errPingTimeout is returned when the server stopped answering.
+var errPingTimeout = errors.New("ping timeout: the server stopped responding")
+
+// watchLiveness detects a server that keeps the connection open but stopped
+// sending: after interval without a line from the server it sends a PING,
+// and if nothing arrives within timeout after that it closes the
+// connection. A zero interval disables the check.
+func (uc *upstreamConn) watchLiveness(interval, timeout time.Duration) {
+	if interval <= 0 || timeout <= 0 {
+		return
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	var pingedAt int64 // lastRead value when the PING was sent
+	for {
+		select {
+		case <-uc.closedCh:
+			return
+		case <-timer.C:
+		}
+		last := uc.lastRead.Load()
+		idle := time.Since(time.Unix(0, last))
+		switch {
+		case idle < interval:
+			pingedAt = 0
+			timer.Reset(interval - idle)
+		case idle >= interval+timeout && pingedAt == last:
+			uc.logger.Warn("upstream ping timeout, closing connection", "idle", idle.Truncate(time.Second))
+			uc.pingTimedOut.Store(true)
+			uc.Close()
+			return
+		default:
+			if pingedAt != last {
+				pingedAt = last
+				// Write directly: plugins don't see liveness PINGs, and the
+				// user goroutine may be blocked.
+				uc.conn.SendPriority(context.Background(), &irc.Message{
+					Command: "PING",
+					Params:  []string{livenessToken},
+				})
+				timer.Reset(timeout)
+			} else {
+				timer.Reset(interval + timeout - idle)
+			}
+		}
+	}
+}
+
+// livenessError returns errPingTimeout if the liveness check closed the
+// connection, err otherwise.
+func (uc *upstreamConn) livenessError(err error) error {
+	if uc.pingTimedOut.Load() {
+		return errPingTimeout
+	}
+	return err
 }
 
 // dialEngine asks nubbe-engine to connect to addr, or to resume the
 // network's detached session.
-func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpts *engineproto.TLSOptions) (net.Conn, *engineproto.Reply, error) {
-	opts := &engineproto.DialOptions{Addr: addr, TLS: tlsOpts}
-	if len(network.user.srv.Config().UpstreamUserIPs) > 0 {
+func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpts *engineproto.TLSOptions, proxyURL string) (net.Conn, *engineproto.Reply, error) {
+	opts := &engineproto.DialOptions{Addr: addr, TLS: tlsOpts, Proxy: proxyURL}
+	if proxyURL == "" && len(network.user.srv.Config().UpstreamUserIPs) > 0 {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, nil, err
@@ -517,6 +605,16 @@ func engineError(path string, err error) error {
 		}
 	}
 	return fmt.Errorf("nubbe-engine at %v: %v", path, err)
+}
+
+// dialUpstream connects to addr, through the SOCKS5 proxy at proxyURL if
+// set. The proxy resolves addr's host name, and upstream-user-ip does not
+// apply.
+func dialUpstream(ctx context.Context, user *user, addr, proxyURL string) (net.Conn, error) {
+	if proxyURL != "" {
+		return upstreamproxy.Dial(ctx, proxyURL, nil, addr)
+	}
+	return dialTCP(ctx, user, addr)
 }
 
 func dialTCP(ctx context.Context, user *user, addr string) (net.Conn, error) {
@@ -839,11 +937,18 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 	switch msg.Command {
 	case "PING":
-		uc.SendMessage(ctx, &irc.Message{
+		// Ahead of queued lines: a long paste must not make the server
+		// time us out.
+		uc.sendPriority(ctx, &irc.Message{
 			Command: "PONG",
 			Params:  msg.Params,
 		})
 		return nil
+	case "PONG":
+		if len(msg.Params) > 0 && msg.Params[len(msg.Params)-1] == livenessToken {
+			return nil
+		}
+		uc.forwardMsgByID(ctx, downstreamID, msg)
 	case "NOTICE", "PRIVMSG", "TAGMSG", "REDACT":
 		isText := msg.Command == "NOTICE" || msg.Command == "PRIVMSG"
 
@@ -908,7 +1013,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			}
 		}
 
-		sendWebPush := !self && !detached && isText && (highlight || directMessage)
+		sendWebPush := !self && !detached && isText && (highlight || directMessage) && !uc.isMultilineContinuation(batchName, msgBatch)
 
 		sourceCM := uc.network.casemap(msg.Prefix.Name)
 		mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
@@ -950,6 +1055,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			})
 		}
 
+		if uc.collectMultiline(batchName, msgBatch, bufferName, msg, downstreamID) {
+			break // produced at the end of the batch
+		}
 		uc.produce(ctx, bufferName, msg, downstreamID)
 	case "CAP":
 		var subCmd string
@@ -976,6 +1084,9 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 
 			if uc.requestSASL() {
 				break // we'll send CAP END after authentication is completed
+			}
+			if uc.sasl.Mechanism != "" {
+				uc.logger.Warn("server does not offer the configured SASL mechanism", "mechanism", uc.sasl.Mechanism, "offered", uc.caps.Available["sasl"])
 			}
 
 			uc.SendMessage(ctx, &irc.Message{
@@ -1244,7 +1355,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 					uc.availableMemberships = stdMemberships
 				}
 			case "soju.im/SAFERATE":
-				uc.rateLimit = negate
+				uc.rateLimit.Store(negate && uc.srv.Config().UpstreamFloodDelay > 0)
 			}
 			if err != nil {
 				return err
@@ -1298,12 +1409,21 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				label = msgBatch.Label
 			}
 			uc.batches[tag] = upstreamBatch{
+				Name:   tag,
+				Tags:   msg.Tags.Copy(),
 				Type:   batchType,
 				Params: msg.Params[2:],
 				Outer:  msgBatch,
 				Label:  label,
 			}
-			if downstreamID != 0 && downstreamLabel != "" {
+			if batchType == multilineBatchType {
+				// Answered when the batch ends (endMultiline).
+				uc.forEachDownstreamByID(downstreamID, func(dc *downstreamConn) {
+					if labelCtx := downstreamLabelContextFrom(ctx, dc.id); labelCtx != nil {
+						labelCtx.label = ""
+					}
+				})
+			} else if downstreamID != 0 && downstreamLabel != "" {
 				uc.forEachDownstreamByID(downstreamID, func(dc *downstreamConn) {
 					if labelCtx := downstreamLabelContextFrom(ctx, dc.id); labelCtx != nil {
 						labelCtx.label = ""
@@ -1323,8 +1443,13 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if _, ok := uc.batches[tag]; !ok {
 				return fmt.Errorf("unknown BATCH reference tag: %q", tag)
 			}
-			label := uc.batches[tag].Label
+			batch := uc.batches[tag]
+			label := batch.Label
 			delete(uc.batches, tag)
+			if batch.Type == multilineBatchType {
+				uc.endMultiline(ctx, tag, batch)
+				break
+			}
 
 			// BATCH - does not have @label/@batch attached to it, so downstreamID is empty.
 			// extract it back from the batch struct.
@@ -2287,6 +2412,13 @@ func (uc *upstreamConn) handleCapAck(ctx context.Context, name string, ok bool) 
 		case "EXTERNAL":
 			uc.logger.Info("starting SASL EXTERNAL authentication")
 			uc.saslClient = sasl.NewExternalClient("")
+		case xirc.SCRAMSHA256, xirc.SCRAMSHA512:
+			uc.logger.Info("starting SASL "+auth.Mechanism+" authentication", "username", auth.Plain.Username)
+			client, err := xirc.NewSCRAMClient(auth.Mechanism, auth.Plain.Username, auth.Plain.Password)
+			if err != nil {
+				return err
+			}
+			uc.saslClient = client
 		default:
 			return fmt.Errorf("unsupported SASL mechanism %q", name)
 		}
@@ -2341,8 +2473,9 @@ func (uc *upstreamConn) register(ctx context.Context) {
 func (uc *upstreamConn) ReadMessage() (*irc.Message, error) {
 	msg, err := uc.conn.ReadMessage()
 	if err != nil {
-		return nil, err
+		return nil, uc.livenessError(err)
 	}
+	uc.lastRead.Store(time.Now().UnixNano())
 	uc.srv.metrics.upstreamInMessagesTotal.Inc()
 	return msg, nil
 }
@@ -2372,6 +2505,8 @@ func (uc *upstreamConn) readMessages(u *user) error {
 		msg, err := uc.ReadMessage()
 		if errors.Is(err, io.EOF) {
 			break
+		} else if errors.Is(err, errPingTimeout) {
+			return err
 		} else if err != nil {
 			return fmt.Errorf("failed to read IRC command: %v", err)
 		}
@@ -2408,6 +2543,13 @@ func (uc *upstreamConn) sendRawUpstream(ctx context.Context, msg *irc.Message) {
 
 	uc.srv.metrics.upstreamOutMessagesTotal.Inc()
 	uc.conn.SendMessage(ctx, msg)
+}
+
+// sendPriority sends a message ahead of the rate-limited queue. Plugins don't
+// see it.
+func (uc *upstreamConn) sendPriority(ctx context.Context, msg *irc.Message) {
+	uc.srv.metrics.upstreamOutMessagesTotal.Inc()
+	uc.conn.SendPriority(ctx, msg)
 }
 
 func (uc *upstreamConn) SendMessageLabeled(ctx context.Context, downstreamID uint64, msg *irc.Message) {

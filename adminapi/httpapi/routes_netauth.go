@@ -47,7 +47,11 @@ func (h *handler) handleSASL(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, CodeInvalid, "username and password are required")
 			return
 		}
-		h.writeNetAuthAction(w, r, h.svc.SetNetworkSASLPlain(ctx, user, id, *req.Username, *req.Password))
+		mechanism := req.Mechanism
+		if mechanism == "" {
+			mechanism = "PLAIN"
+		}
+		h.writeNetAuthAction(w, r, h.svc.SetNetworkSASLPassword(ctx, user, id, mechanism, *req.Username, *req.Password))
 	case http.MethodDelete:
 		h.writeNetAuthAction(w, r, h.svc.ResetNetworkSASL(ctx, user, id))
 	default:

@@ -41,8 +41,6 @@ var (
 	engineCloseTimeout             = 10 * time.Second
 	engineGapNoticeWindow          = 15 * time.Minute
 	writeTimeout                   = 10 * time.Second
-	upstreamMessageDelay           = 2 * time.Second
-	upstreamMessageBurst           = 10
 	backlogTimeout                 = 10 * time.Second
 	handleDownstreamMessageTimeout = 10 * time.Second
 	downstreamRegisterTimeout      = 30 * time.Second
@@ -51,6 +49,19 @@ var (
 	chatHistoryLimit               = 1000
 	backlogLimit                   = 4000
 )
+
+// Defaults of the upstream liveness check: a PING after two minutes without
+// a line from the server, and a reconnect if nothing arrives for one more
+// minute.
+const (
+	upstreamPingInterval = 2 * time.Minute
+	upstreamPingTimeout  = time.Minute
+)
+
+// upstreamQueueSize is the number of lines queued for an IRC server before
+// the user goroutine waits: a paste of this many lines is paced out by the
+// upstream-flood token bucket without blocking other networks or clients.
+const upstreamQueueSize = 512
 
 // engineQuitMessage is the QUIT message nubbe-engine sends when nubbed ends
 // a session (network stopped, deleted or reconnected).
@@ -132,8 +143,13 @@ type Server struct {
 
 	config atomic.Value // *Config
 	db     database.Database
-	stopWG sync.WaitGroup
-	stopCh chan struct{}
+
+	// upstreamPingInterval and upstreamPingTimeout configure the upstream
+	// liveness check, see upstreamConn.watchLiveness. Tests shorten them
+	// before Start.
+	upstreamPingInterval, upstreamPingTimeout time.Duration
+	stopWG                                    sync.WaitGroup
+	stopCh                                    chan struct{}
 
 	lock          sync.Mutex
 	listeners     map[net.Listener]struct{}
@@ -151,6 +167,7 @@ type Server struct {
 	sessionMu         sync.Mutex
 	deletingUsers     map[int64]struct{}
 	sessionGeneration uint64
+	browserSessions   adminapi.BrowserSessionRegistry
 	sessionAccounts   map[int64]uint64
 
 	metrics struct {
@@ -198,6 +215,9 @@ func NewServer(db database.Database) *Server {
 		users:     make(map[string]*user),
 		stopCh:    make(chan struct{}),
 		startedAt: time.Now(),
+
+		upstreamPingInterval: upstreamPingInterval,
+		upstreamPingTimeout:  upstreamPingTimeout,
 	}
 	srv.pluginData = newPluginDataCache(db)
 	srv.connLimiter = newConnLimiter()
@@ -209,6 +229,8 @@ func NewServer(db database.Database) *Server {
 			UpstreamInsecure:    config.UpstreamInsecureAllow,
 			MaxUnauthConnsPerIP: config.DefaultMaxUnauthConnsPerIP,
 			MaxConnRatePerIP:    config.DefaultMaxConnRatePerIP,
+			UpstreamFloodDelay:  config.DefaultUpstreamFloodDelay,
+			UpstreamFloodBurst:  config.DefaultUpstreamFloodBurst,
 		},
 		Auth: auth.NewInternal(),
 	})
@@ -254,6 +276,12 @@ func (s *Server) Start() error {
 		return err
 	}
 
+	if cfg := s.Config().MsgStore; cfg.Driver == msgstore.DriverFS {
+		if err := msgstore.MigrateFSHistory(context.TODO(), cfg.Source, s.db, users, s.Logger); err != nil {
+			return fmt.Errorf("migrate filesystem history: %w", err)
+		}
+	}
+
 	s.warnInsecureNetworks(context.TODO(), users)
 
 	if err := s.loadDebugTargets(context.TODO()); err != nil {
@@ -281,6 +309,8 @@ func (s *Server) Start() error {
 		defer s.stopWG.Done()
 		s.messageExpiryLoop()
 	}()
+
+	s.stopWG.Go(s.uploadExpiryLoop)
 
 	return nil
 }
@@ -958,7 +988,7 @@ func (s *Server) deleteExpiredMessages(ctx context.Context) error {
 			return fmt.Errorf("failed to delete expired messages from db: %w", err)
 		}
 	case msgstore.DriverFS:
-		if err := msgstore.DeleteMessagesBefore(s.Config().MsgStore.Source, before); err != nil {
+		if err := msgstore.DeleteMessagesBefore(msgstore.FSHistoryRoot(s.Config().MsgStore.Source), before); err != nil {
 			if errors.Is(err, msgstore.ErrCleanup) {
 				s.Logger.Error("failed to cleanup empty message store directories", "err", err)
 				break

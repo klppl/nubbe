@@ -23,6 +23,7 @@ import (
 	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/certfp"
+	"github.com/klppl/nubbe/internal/upstreamproxy"
 	"github.com/klppl/nubbe/xirc"
 )
 
@@ -255,8 +256,8 @@ func init() {
 		"network": {
 			children: serviceCommandSet{
 				"create": {
-					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-buffextras true|false|inherit] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
+					usage:  "-addr <addr> [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-proxy url] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-buffextras true|false|inherit] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "add a new network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp; -proxy socks5://[user:pass@]host:port connects through a SOCKS5 proxy such as Tor)",
 					handle: handleServiceNetworkCreate,
 				},
 				"status": {
@@ -264,8 +265,8 @@ func init() {
 					handle: handleServiceNetworkStatus,
 				},
 				"update": {
-					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-buffextras true|false|inherit] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
-					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp)",
+					usage:  "[name] [-addr addr] [-name name] [-username username] [-pass pass] [-realname realname] [-certfp fingerprint] [-tls-insecure-skip-verify true|false] [-proxy url] [-nick nick] [-auto-away auto-away] [-away-message msg] [-away-delay duration] [-away-nick nick] [-buffextras true|false|inherit] [-enabled enabled] [-ignore-limit ignore-limit] [-connect-command command]...",
+					desc:   "update a network (-tls-insecure-skip-verify disables upstream TLS certificate verification, which is insecure: prefer pinning the certificate with -certfp; -proxy \"\" connects directly again)",
 					handle: handleServiceNetworkUpdate,
 				},
 				"delete": {
@@ -335,6 +336,11 @@ func init() {
 					desc:   "set SASL PLAIN credentials",
 					handle: handleServiceSASLSetPlain,
 				},
+				"set-scram": {
+					usage:  "[-network name] [-sha512] <username> <password>",
+					desc:   "set SASL SCRAM-SHA-256 (or SCRAM-SHA-512) credentials",
+					handle: handleServiceSASLSetSCRAM,
+				},
 				"reset": {
 					usage:  "[-network name]",
 					desc:   "disable SASL authentication and remove stored credentials",
@@ -344,6 +350,30 @@ func init() {
 		},
 		"user": {
 			children: serviceCommandSet{
+				"sessions": {
+					usage:  "[username]",
+					desc:   "list active IRC and browser sessions",
+					handle: handleUserSessions,
+					global: true,
+				},
+				"uploads": {
+					usage:  "[username]",
+					desc:   "list uploads and storage usage",
+					handle: handleUserUploads,
+					global: true,
+				},
+				"delete-upload": {
+					usage:  "<upload-id> [username]",
+					desc:   "delete an uploaded file",
+					handle: handleUserDeleteUpload,
+					global: true,
+				},
+				"revoke-session": {
+					usage:  "<session-id|all> [username]",
+					desc:   "revoke an active session or all sessions",
+					handle: handleUserRevokeSession,
+					global: true,
+				},
 				"status": {
 					usage:  "[username]",
 					desc:   "show a list of users and their current status",
@@ -359,7 +389,7 @@ func init() {
 					global: true,
 				},
 				"update": {
-					usage:  "[username] [-password <password>] [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-buffextras true|false] [-enabled true|false] [-max-networks <max-networks>]",
+					usage:  "[username] [-password <password>] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-buffextras true|false] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "update a user",
 					handle: handleUserUpdate,
 					global: true,
@@ -473,6 +503,12 @@ func init() {
 		},
 		"server": {
 			children: serviceCommandSet{
+				"uploads": {
+					desc:   "show global upload storage usage",
+					handle: handleServerUploads,
+					admin:  true,
+					global: true,
+				},
 				"status": {
 					desc:   "show server statistics",
 					handle: handleServiceServerStatus,
@@ -712,14 +748,14 @@ func (f triStateBoolFlag) Set(s string) error {
 
 type networkFlagSet struct {
 	*flag.FlagSet
-	Addr, Name, Nick, Username, Pass, Realname, CertFP *string
-	AwayMessage, AwayNick                              *string
-	AwayDelay                                          *int
-	Buffextras                                         *bool
-	ClearBuffextras                                    bool
-	AutoAway, Enabled, TLSInsecureSkipVerify           *bool
-	IgnoreLimit                                        bool
-	ConnectCommands                                    []string
+	Addr, Name, Nick, Username, Pass, Realname, CertFP, Proxy *string
+	AwayMessage, AwayNick                                     *string
+	AwayDelay                                                 *int
+	Buffextras                                                *bool
+	ClearBuffextras                                           bool
+	AutoAway, Enabled, TLSInsecureSkipVerify                  *bool
+	IgnoreLimit                                               bool
+	ConnectCommands                                           []string
 }
 
 func newNetworkFlagSet() *networkFlagSet {
@@ -731,6 +767,7 @@ func newNetworkFlagSet() *networkFlagSet {
 	fs.Var(stringPtrFlag{&fs.Pass}, "pass", "")
 	fs.Var(stringPtrFlag{&fs.Realname}, "realname", "")
 	fs.Var(stringPtrFlag{&fs.CertFP}, "certfp", "")
+	fs.Var(stringPtrFlag{&fs.Proxy}, "proxy", "")
 	fs.Var(boolPtrFlag{&fs.AutoAway}, "auto-away", "")
 	fs.Var(stringPtrFlag{&fs.AwayMessage}, "away-message", "")
 	fs.Var(awayDelayPtrFlag{v: &fs.AwayDelay, allowInherit: true}, "away-delay", "")
@@ -754,6 +791,7 @@ func (fs *networkFlagSet) params() adminapi.NetworkParams {
 		Pass:                  fs.Pass,
 		CertFP:                fs.CertFP,
 		TLSInsecureSkipVerify: fs.TLSInsecureSkipVerify,
+		Proxy:                 fs.Proxy,
 		AutoAway:              fs.AutoAway,
 		AwayMessage:           fs.AwayMessage,
 		AwayDelay:             fs.AwayDelay,
@@ -845,6 +883,9 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 			if label := transport.statusLabel(); label != "" {
 				statuses = append(statuses, label)
 			}
+		}
+		if net.Proxy != "" {
+			statuses = append(statuses, "via proxy "+upstreamproxy.Host(net.Proxy))
 		}
 
 		name := net.GetName()
@@ -1192,8 +1233,8 @@ func handleServiceSASLStatus(ctx *serviceContext, params []string) error {
 		return err
 	}
 	switch status.Mechanism {
-	case "PLAIN":
-		ctx.print(fmt.Sprintf("SASL PLAIN enabled with username %q", status.PlainUsername))
+	case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
+		ctx.print(fmt.Sprintf("SASL %v enabled with username %q", status.Mechanism, status.PlainUsername))
 	case "EXTERNAL":
 		ctx.print("SASL EXTERNAL (CertFP) enabled")
 	case "":
@@ -1235,6 +1276,36 @@ func handleServiceSASLSetPlain(ctx *serviceContext, params []string) error {
 	}
 
 	ctx.print("credentials saved")
+	return nil
+}
+
+func handleServiceSASLSetSCRAM(ctx *serviceContext, params []string) error {
+	fs := newFlagSet()
+	netName := fs.String("network", "", "select a network")
+	sha512 := fs.Bool("sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
+
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+
+	if fs.NArg() != 2 {
+		return fmt.Errorf("expected exactly 2 arguments")
+	}
+
+	net, err := getNetworkFromFlag(ctx, *netName)
+	if err != nil {
+		return err
+	}
+
+	mechanism := xirc.SCRAMSHA256
+	if *sha512 {
+		mechanism = xirc.SCRAMSHA512
+	}
+	if err := ctx.adminService().SetNetworkSASLPassword(ctx, ctx.user.Username, net.ID, mechanism, fs.Arg(0), fs.Arg(1)); err != nil {
+		return err
+	}
+
+	ctx.print(fmt.Sprintf("%v credentials saved", mechanism))
 	return nil
 }
 
@@ -1403,11 +1474,12 @@ func popArg(params []string) (string, []string) {
 func handleUserUpdate(ctx *serviceContext, params []string) error {
 	var password, nick, realname, awayMessage, awayNick *string
 	var admin, enabled, buffextras *bool
-	var disablePassword bool
+	var disablePassword, revokeAllSessions bool
 	var maxNetworks, awayDelay *int
 	fs := newFlagSet()
 	fs.Var(stringPtrFlag{&password}, "password", "")
 	fs.BoolVar(&disablePassword, "disable-password", false, "")
+	fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "")
 	fs.Var(stringPtrFlag{&nick}, "nick", "")
 	fs.Var(stringPtrFlag{&realname}, "realname", "")
 	fs.Var(stringPtrFlag{&awayMessage}, "away-message", "")
@@ -1451,17 +1523,18 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 	}
 
 	err := ctx.adminService().UpdateUser(ctx, username, adminapi.UserParams{
-		Password:        password,
-		DisablePassword: disablePassword,
-		Admin:           admin,
-		Enabled:         enabled,
-		Nick:            nick,
-		Realname:        realname,
-		MaxNetworks:     maxNetworks,
-		AwayMessage:     awayMessage,
-		AwayDelay:       awayDelay,
-		AwayNick:        awayNick,
-		Buffextras:      buffextras,
+		Password:          password,
+		DisablePassword:   disablePassword,
+		RevokeAllSessions: revokeAllSessions,
+		Admin:             admin,
+		Enabled:           enabled,
+		Nick:              nick,
+		Realname:          realname,
+		MaxNetworks:       maxNetworks,
+		AwayMessage:       awayMessage,
+		AwayDelay:         awayDelay,
+		AwayNick:          awayNick,
+		Buffextras:        buffextras,
 	})
 	if err != nil {
 		return serviceUserError(err, username)

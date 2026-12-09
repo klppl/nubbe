@@ -27,7 +27,7 @@ func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action st
 	command := group + " " + action
 	fs := newSubFlagSet("nubbectl api "+command, opts.stderr)
 	opts.addCommonFlags(fs)
-	var fromStdin bool
+	var fromStdin, sha512 bool
 	var keyType string
 	var bits int
 	arguments, count := "<user> <id>", 2
@@ -35,6 +35,10 @@ func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action st
 	case "sasl set-plain":
 		fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
 		arguments, count = "<user> <id> <sasl-username> [-password-stdin]", 3
+	case "sasl set-scram":
+		fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
+		fs.BoolVar(&sha512, "sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
+		arguments, count = "<user> <id> <sasl-username> [-sha512] [-password-stdin]", 3
 	case "cert generate":
 		fs.StringVar(&keyType, "key-type", "rsa", "key type (rsa, ecdsa or ed25519)")
 		fs.IntVar(&bits, "bits", 0, "RSA key size (default 3072)")
@@ -81,8 +85,8 @@ func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action st
 		}
 		text := "SASL is disabled"
 		switch status.Mechanism {
-		case "PLAIN":
-			text = fmt.Sprintf("SASL PLAIN enabled with username %q", status.PlainUsername)
+		case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
+			text = fmt.Sprintf("SASL %s enabled with username %q", status.Mechanism, status.PlainUsername)
 		case "EXTERNAL":
 			text = fmt.Sprintf("SASL EXTERNAL enabled (client certificate: %t)", status.HasCert)
 		}
@@ -97,6 +101,20 @@ func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action st
 		}
 		updated["mechanism"] = "PLAIN"
 		return result("SASL PLAIN credentials saved", updated)
+	case "sasl set-scram":
+		mechanism := "SCRAM-SHA-256"
+		if sha512 {
+			mechanism = "SCRAM-SHA-512"
+		}
+		password, err := readUserPassword(opts, fromStdin)
+		if err != nil {
+			return err
+		}
+		if err := client.SetNetworkSASLPassword(ctx, user, id, mechanism, pos[2], password); err != nil {
+			return err
+		}
+		updated["mechanism"] = mechanism
+		return result("SASL "+mechanism+" credentials saved", updated)
 	case "sasl reset":
 		if err := client.ResetNetworkSASL(ctx, user, id); err != nil {
 			return err

@@ -280,11 +280,23 @@ func (wa websocketAddr) String() string {
 }
 
 type connOptions struct {
-	Logger         *slog.Logger
+	Logger *slog.Logger
+	// RateLimitDelay and RateLimitBurst configure the token bucket pacing
+	// outgoing messages. A zero delay disables it.
 	RateLimitDelay time.Duration
 	RateLimitBurst int
-	Traffic        *trafficCounters
+	// QueueSize is the number of outgoing messages queued before
+	// SendMessage blocks. Zero means defaultQueueSize.
+	QueueSize int
+	Traffic   *trafficCounters
 }
+
+// defaultQueueSize is the default outgoing queue length.
+const defaultQueueSize = 64
+
+// priorityQueueSize bounds the messages sent ahead of the rate-limited
+// queue, see SendPriority.
+const priorityQueueSize = 16
 
 type conn struct {
 	conn   ircConn
@@ -293,54 +305,104 @@ type conn struct {
 
 	closed     atomic.Bool
 	outgoingCh chan<- *irc.Message
+	priorityCh chan<- *irc.Message
 	closedCh   chan struct{}
-	rateLimit  bool
-	traffic    *trafficCounters
+	// rateLimit is cleared from the user goroutine when the server
+	// advertises soju.im/SAFERATE, and read by the writer goroutine.
+	rateLimit atomic.Bool
+	traffic   *trafficCounters
 }
 
 func newConn(srv *Server, ic ircConn, options *connOptions) *conn {
-	outgoingCh := make(chan *irc.Message, 64)
+	queueSize := options.QueueSize
+	if queueSize <= 0 {
+		queueSize = defaultQueueSize
+	}
+	outgoingCh := make(chan *irc.Message, queueSize)
+	priorityCh := make(chan *irc.Message, priorityQueueSize)
 	c := &conn{
 		conn:       ic,
 		srv:        srv,
 		logger:     options.Logger,
 		outgoingCh: outgoingCh,
+		priorityCh: priorityCh,
 		closedCh:   make(chan struct{}),
-		rateLimit:  true,
 		traffic:    options.Traffic,
 	}
+	c.rateLimit.Store(options.RateLimitDelay > 0)
 
 	go func() {
 		ctx, cancel := c.NewContext(context.Background())
 		defer cancel()
 
-		rl := rate.NewLimiter(rate.Every(options.RateLimitDelay), options.RateLimitBurst)
-		for {
-			var msg *irc.Message
-			select {
-			case msg = <-outgoingCh:
-			case <-c.closedCh:
-			}
-			if msg == nil {
-				break
-			}
-
-			if c.rateLimit {
-				if err := rl.Wait(ctx); err != nil {
-					break
-				}
-			}
-
+		var rl *rate.Limiter
+		if options.RateLimitDelay > 0 {
+			rl = rate.NewLimiter(rate.Every(options.RateLimitDelay), max(options.RateLimitBurst, 1))
+		}
+		write := func(msg *irc.Message) bool {
 			if c.logger.Enabled(ctx, slog.LevelDebug) {
 				c.logger.Debug("irc traffic", "dir", "out", "line", redactIRCLine(msg))
 			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 			if err := c.conn.WriteMessage(msg); err != nil {
 				c.logger.Warn("failed to write message", "err", err)
-				break
+				return false
 			}
 			if c.traffic != nil {
 				c.traffic.messagesOut.Add(1)
+			}
+			return true
+		}
+		// wait waits for the rate limiter, writing priority messages
+		// meanwhile.
+		wait := func() bool {
+			if rl == nil || !c.rateLimit.Load() {
+				return true
+			}
+			r := rl.Reserve()
+			timer := time.NewTimer(r.Delay())
+			defer timer.Stop()
+			for {
+				select {
+				case <-timer.C:
+					return true
+				case msg := <-priorityCh:
+					if !write(msg) {
+						return false
+					}
+					if !c.rateLimit.Load() {
+						// soju.im/SAFERATE arrived meanwhile
+						r.Cancel()
+						return true
+					}
+				case <-c.closedCh:
+					return false
+				}
+			}
+		}
+
+		for {
+			var msg *irc.Message
+			priority := false
+			select {
+			case msg = <-priorityCh:
+				priority = true
+			default:
+				select {
+				case msg = <-priorityCh:
+					priority = true
+				case msg = <-outgoingCh:
+				case <-c.closedCh:
+				}
+			}
+			if msg == nil {
+				break
+			}
+			if !priority && !wait() {
+				break
+			}
+			if !write(msg) {
+				break
 			}
 		}
 
@@ -408,6 +470,26 @@ func (c *conn) SendMessage(ctx context.Context, msg *irc.Message) {
 		// Ignore
 	case <-ctx.Done():
 		c.logger.Warn("failed to send message", "err", ctx.Err())
+	}
+}
+
+// queueRoom returns how many messages SendMessage can queue without blocking.
+func (c *conn) queueRoom() int {
+	return cap(c.outgoingCh) - len(c.outgoingCh)
+}
+
+// SendPriority queues a message ahead of the rate-limited queue, for replies
+// that must not wait behind a burst (PONG). It never blocks: if the priority
+// queue is full, the message goes to the normal queue.
+func (c *conn) SendPriority(ctx context.Context, msg *irc.Message) {
+	if c.closed.Load() {
+		return
+	}
+	select {
+	case c.priorityCh <- msg:
+	case <-c.closedCh:
+	default:
+		c.SendMessage(ctx, msg)
 	}
 }
 
