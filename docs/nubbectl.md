@@ -113,3 +113,7 @@ with optional `?expiry=30d`.
 The equivalent JSON route is `GET /v1/server/audit?limit=n`. The default limit
 is 100 entries. On supported platforms, Unix-socket entries include the
 operator's peer UID.
+
+`nubbectl api user reset-totp <name>` removes the account's web admin
+authenticator and recovery codes and revokes browser sessions. The JSON
+equivalent is `DELETE /v1/users/{username}/browser-totp`.

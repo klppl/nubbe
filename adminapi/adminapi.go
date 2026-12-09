@@ -170,6 +170,7 @@ type Service interface {
 	HistoryService
 	AuditService
 
+	ResetBrowserTOTP(ctx context.Context, username string) error
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)
 

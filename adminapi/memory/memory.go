@@ -819,3 +819,5 @@ func (*Service) HistoryUsage(context.Context, string, string) (adminapi.HistoryU
 func (*Service) ListAudit(context.Context, int) ([]adminapi.AuditEntry, error) {
 	return []adminapi.AuditEntry{}, nil
 }
+
+func (*Service) ResetBrowserTOTP(context.Context, string) error { return adminapi.ErrNotImplemented }

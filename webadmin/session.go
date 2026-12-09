@@ -15,13 +15,15 @@ import (
 const tokenBytes = 32
 
 type session struct {
-	ID        string
-	Username  string
-	Identity  adminapi.SessionIdentity
-	CSRFToken string
-	ExpiresAt time.Time
-	Since     time.Time
-	IP        string
+	ID           string
+	Username     string
+	Identity     adminapi.SessionIdentity
+	CSRFToken    string
+	ExpiresAt    time.Time
+	Since        time.Time
+	IP           string
+	totpSecret   string
+	totpDeadline time.Time
 }
 
 type sessionStore struct {
@@ -151,4 +153,17 @@ func (s *sessionStore) BrowserSessions(identity adminapi.SessionIdentity, userna
 		}
 	}
 	return sessions
+}
+
+func (s *sessionStore) setTOTPEnrollment(id, secret string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.sessions[id]
+	now := s.now()
+	if session == nil || !now.Before(session.ExpiresAt) {
+		return false
+	}
+	session.totpSecret = secret
+	session.totpDeadline = now.Add(10 * time.Minute)
+	return true
 }

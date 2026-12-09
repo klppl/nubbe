@@ -1,0 +1,39 @@
+{{define "content"}}
+<h1>Two-factor authentication for {{.Username}}</h1>
+{{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+{{if .Recovery}}
+<h2>Recovery codes</h2>
+<p>Save these codes now. Each code can be used once to sign in without your authenticator.</p>
+<ul>
+{{range .Recovery}}<li><code>{{.}}</code></li>{{end}}
+</ul>
+<a href="{{url "/login"}}">Sign in</a>
+{{else if .Enabled}}
+<p>Authenticator verification is enabled for web admin sign-in.</p>
+{{if .Admin}}
+<form method="post" action="{{url (printf "/users/%s/two-factor/reset" (pathEscape .Username))}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn" type="submit">Reset two-factor authentication</button>
+</form>
+{{end}}
+{{else if .Self}}
+{{if .Secret}}
+<p>Import the URI into your authenticator, or enter the key manually.</p>
+<p><code>{{.URI}}</code></p>
+<p>Key <code>{{.Secret}}</code></p>
+<form method="post" action="{{url (printf "/users/%s/two-factor/confirm" (pathEscape .Username))}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="otp">Authenticator code</label>
+    <input name="otp" id="otp" inputmode="numeric" autocomplete="one-time-code" required>
+    <button class="btn btn-primary" type="submit">Enable</button>
+</form>
+{{else}}
+<form method="post" action="{{url (printf "/users/%s/two-factor/enroll" (pathEscape .Username))}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="password">Current account password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn btn-primary" type="submit">Set up authenticator</button>
+</form>
+{{end}}
+{{else}}<p>Two-factor authentication is disabled.</p>{{end}}
+{{end}}

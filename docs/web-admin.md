@@ -96,3 +96,17 @@ such as `30d` to preview how many messages and bytes it would remove.
 Administrators can open **Server operations → Audit log** to see who changed
 accounts, credentials, networks, plugins or server settings, and when. The log
 records the type and target of a change and omits passwords and secret values.
+
+### Two-factor authentication
+
+Open your account and select **Two-factor authentication**. Enter your
+current password, import the `otpauth:` URI or enter the key manually, and
+confirm with a six-digit code. Save the recovery codes shown after setup.
+Each recovery code works once. Setup signs your browser sessions out.
+Subsequent web sign-ins require your account password and an authenticator
+or recovery code.
+
+An administrator can reset an account's two-factor setup from this page.
+A Unix operator can reset it with `nubbectl api user reset-totp <name>`.
+Resetting removes the enrolled authenticator and recovery codes and revokes
+that account's browser sessions.

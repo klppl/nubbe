@@ -5,6 +5,7 @@
 	<a class="btn" href="{{url (printf "/users/%s/sessions" (pathEscape .Username))}}">Sessions</a>
 	<a class="btn" href="{{url (printf "/users/%s/uploads" (pathEscape .Username))}}">Uploads</a>
 	<a class="btn" href="{{url (printf "/users/%s/history-usage" (pathEscape .Username))}}">History usage</a>
+	{{if .TwoFactorAvailable}}<a class="btn" href="{{url (printf "/users/%s/two-factor" (pathEscape .Username))}}">Two-factor authentication</a>{{end}}
 	<a class="btn" href="{{url (printf "/users/%s/plugins" (pathEscape .Username))}}">Plugins</a>{{end}}
 	{{if .CurrentUser.Admin}}
 	<a class="btn" href="{{url "/users"}}">Back to users</a>

@@ -114,6 +114,10 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api user reset-totp* <name>
+	Remove web admin two-factor authentication and recovery codes for an
+	account and revoke its browser sessions.
+
 *api server audit* [*-limit* <n>]
 	List recent administrative changes and the actor, target and outcome.
 	The default limit is 100 and the maximum is 1000.

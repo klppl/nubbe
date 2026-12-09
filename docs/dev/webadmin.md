@@ -335,3 +335,12 @@ admin service. Session IDs shown by the admin interfaces are digests of the
 browser tokens. Inventory filters by the current account and credential
 generation. The bouncer inspects or closes IRC connections on the owning
 user goroutine.
+
+## Browser second factor
+
+The web login applies browser TOTP after password authentication, within the
+same rate limit. Enrollment starts in a password-confirmed browser session
+and expires after ten minutes. The database stores the TOTP key and hashed
+recovery codes. A compare-and-update consumes a TOTP time step or recovery
+code before the login issues a session. Enrollment and reset invalidate the
+session generation under the same lock used for password changes.

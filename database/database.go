@@ -43,6 +43,7 @@ type Database interface {
 	AppendAudit(ctx context.Context, entry adminapi.AuditEntry) error
 	ListAudit(ctx context.Context, limit int, cutoff time.Time) ([]adminapi.AuditEntry, error)
 	PruneAudit(ctx context.Context, cutoff time.Time) error
+	BrowserTOTP() BrowserTOTPStore
 	HistoryUsage(ctx context.Context, username string, cutoff time.Time) ([]HistoryUsage, error)
 	Stats(ctx context.Context) (*DatabaseStats, error)
 

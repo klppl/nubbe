@@ -29,6 +29,7 @@ API subcommands:
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user delete <name>
+  api user reset-totp <name>
   api user history-usage <name> [-expiry duration]
   api user uploads <name>
   api user delete-upload <name> <upload-id>

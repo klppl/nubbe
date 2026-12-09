@@ -42,6 +42,7 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/v1/users/{username}", h.handleUser)
 	mux.HandleFunc("GET /v1/users/{username}/sessions", h.handleSessions)
 	mux.HandleFunc("DELETE /v1/users/{username}/sessions/{session}", h.handleRevokeSessions)
+	mux.HandleFunc("DELETE /v1/users/{username}/browser-totp", h.handleResetBrowserTOTP)
 	mux.HandleFunc("GET /v1/server/audit", h.handleAudit)
 	mux.HandleFunc("GET /v1/server/history-usage", h.handleHistoryUsage)
 	mux.HandleFunc("GET /v1/users/{username}/history-usage", h.handleHistoryUsage)
