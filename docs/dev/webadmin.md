@@ -365,18 +365,25 @@ client's 30-second timeout.
 ## History
 
 `adminapi.HistoryService` (`adminapi/history.go`) has two calls:
-`ListHistoryTargets` and `QueryHistory`. A query without `Text`/`From`
-browses one target with `LoadBeforeTime`; with them it runs
-`msgstore.SearchStore.Search` per target (all targets, up to 200, when none
-is named) and merges by time. The core reads the store on the user goroutine
+`ListHistoryTargets` and `QueryHistory`. Both browse (one target) and search
+(`Text`/`From`, in one target or all of them, up to 200) load pages through
+`msgstore.HistoryPager.LoadPage` per target and merge by (time, target,
+sequence number). The core reads the store on the user goroutine
 (`internal/bouncer/admin_history.go`), like `CHATHISTORY`. The memory store
 returns `ErrHistoryUnavailable`.
 
-`adminapi.ExportHistory` pages a query backwards through `QueryHistory` and
-writes text or JSON; the web export, BouncerServ `history export` and
-`nubbectl api history export` all use it. Paging uses the oldest message's
-time as the cursor, so messages sharing that exact millisecond across a page
-boundary can be skipped.
+Paging uses a stable cursor, never a bare time, so messages that share a
+timestamp are not skipped at a page boundary. `msgstore.PageCursor` is a time
+plus a sequence number: the row ID in the db store
+(`Database.ListMessagePage`, ordered by time then ID), the line offset in the
+day file in the fs store (which only keeps seconds). Each
+`HistoryMessage.Cursor` is `FormatPageCursor(cursor, target)`; a query with
+`Cursor` loads what comes before it in (time, target, sequence) order. Clients
+treat it as opaque. `Before` (a time) still works for jumping to a date.
+
+`adminapi.ExportHistory` pages a query backwards through `QueryHistory` with
+the oldest message's cursor and writes text or JSON; the web export,
+BouncerServ `history export` and `nubbectl api history export` all use it.
 
 Authorization differs from the other per-user pages: `canReadHistory`
 allows only the account itself, never an administrator. The JSON API has no

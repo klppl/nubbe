@@ -106,6 +106,7 @@ func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	d.Targets = targets
 
 	q := adminapi.HistoryQuery{Target: d.Target, Text: d.Text, From: d.From, Limit: historyPageSize}
+	q.Cursor = form.Get("cursor")
 	if b := form.Get("before"); b != "" {
 		if q.Before, err = time.Parse(time.RFC3339Nano, b); err != nil {
 			s.renderError(w, r, http.StatusBadRequest, "Invalid page cursor.")
@@ -133,11 +134,15 @@ func (s *server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		v.Set("format", "json")
 		d.ExportJSON = historyURL(user, ns.ID, "/export", v)
 		v.Del("format")
-		if !q.Before.IsZero() {
+		if !q.Before.IsZero() || q.Cursor != "" {
 			d.NewestURL = historyURL(user, ns.ID, "", v)
 		}
 		if len(msgs) == q.Limit {
-			v.Set("before", msgs[0].Time.UTC().Format(time.RFC3339Nano))
+			if msgs[0].Cursor != "" {
+				v.Set("cursor", msgs[0].Cursor)
+			} else {
+				v.Set("before", msgs[0].Time.UTC().Format(time.RFC3339Nano))
+			}
 			d.OlderURL = historyURL(user, ns.ID, "", v)
 		}
 	}

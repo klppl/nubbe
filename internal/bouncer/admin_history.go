@@ -1,8 +1,11 @@
 package bouncer
 
 import (
+	"cmp"
 	"context"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/irc.v4"
@@ -59,116 +62,124 @@ func (s *adminService) QueryHistory(ctx context.Context, username string, networ
 		if err != nil {
 			return nil, err
 		}
+		pager, ok := store.(msgstore.HistoryPager)
+		if !ok {
+			return nil, adminapi.ErrHistoryUnavailable
+		}
 		if q.Target != "" {
 			q.Target = net.casemap(q.Target)
 		}
-		var msgs []*irc.Message
-		if q.IsSearch() {
-			msgs, err = searchHistory(ctx, net, store, q)
-		} else {
-			before := q.Before
-			if before.IsZero() {
-				before = time.Now()
+		targets := []string{q.Target}
+		if q.Target == "" {
+			l, err := store.ListTargets(ctx, &net.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
+			if err != nil {
+				return nil, err
 			}
-			after := q.After
-			if after.IsZero() {
-				after = time.Unix(0, 0)
+			targets = targets[:0]
+			for _, t := range l {
+				if t.Name != serviceNickCM {
+					targets = append(targets, t.Name)
+				}
 			}
-			msgs, err = store.LoadBeforeTime(ctx, before, after, &msgstore.LoadMessageOptions{
-				Network: &net.Network,
-				Entity:  q.Target,
-				Limit:   q.Limit,
-			})
 		}
-		if err != nil {
-			return nil, err
-		}
-		return historyMessages(msgs, q.Target), nil
+		return loadHistoryPage(ctx, net, pager, targets, q)
 	})
 }
 
-// searchHistory must be called from the user goroutine.
-func searchHistory(ctx context.Context, net *network, store msgstore.ChatHistoryStore, q adminapi.HistoryQuery) ([]*irc.Message, error) {
-	search, ok := store.(msgstore.SearchStore)
-	if !ok {
-		return nil, adminapi.ErrHistoryUnavailable
+// historyEntry is a paged message and the target it was stored under, which
+// can differ from the message's first parameter for private messages.
+type historyEntry struct {
+	msgstore.PagedMessage
+	target string
+}
+
+// compare orders entries by time, then target, then sequence number: the
+// order pages of a query follow, even across targets.
+func (e historyEntry) compare(o historyEntry) int {
+	if c := e.Cursor.Time.Compare(o.Cursor.Time); c != 0 {
+		return c
 	}
-	opts := msgstore.SearchMessageOptions{
-		Start: q.After,
-		End:   q.Before,
-		Limit: q.Limit,
-		From:  q.From,
-		Text:  q.Text,
+	if c := strings.Compare(e.target, o.target); c != 0 {
+		return c
 	}
-	targets := []string{q.Target}
-	if q.Target == "" {
-		l, err := store.ListTargets(ctx, &net.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
-		if err != nil {
-			return nil, err
+	return cmp.Compare(e.Cursor.Seq, o.Cursor.Seq)
+}
+
+// loadHistoryPage returns the newest q.Limit messages of the targets before
+// the query's cursor (or Before), oldest first. It must be called from the
+// user goroutine.
+func loadHistoryPage(ctx context.Context, net *network, pager msgstore.HistoryPager, targets []string, q adminapi.HistoryQuery) ([]adminapi.HistoryMessage, error) {
+	var cursor msgstore.PageCursor
+	var cursorTarget string
+	hasCursor := q.Cursor != ""
+	if hasCursor {
+		var err error
+		if cursor, cursorTarget, err = msgstore.ParsePageCursor(q.Cursor); err != nil {
+			return nil, adminapi.InvalidError("invalid history cursor")
 		}
-		targets = targets[:0]
-		for _, t := range l {
-			if t.Name != serviceNickCM {
-				targets = append(targets, t.Name)
-			}
-		}
+	} else if !q.Before.IsZero() {
+		cursor = msgstore.PageCursor{Time: q.Before, Seq: math.MinInt64}
 	}
-	var all []*irc.Message
+
+	var all []historyEntry
 	for _, target := range targets {
-		o := opts
-		o.In = target
-		l, err := search.Search(ctx, &net.Network, &o)
+		before := cursor
+		if hasCursor {
+			// Targets that sort before the cursor's keep the messages at
+			// the cursor's time, those after it lose them.
+			switch c := strings.Compare(target, cursorTarget); {
+			case c < 0:
+				before.Seq = math.MaxInt64
+			case c > 0:
+				before.Seq = math.MinInt64
+			}
+		}
+		page, err := pager.LoadPage(ctx, &msgstore.PageOptions{
+			Network: &net.Network,
+			Entity:  target,
+			Before:  before,
+			After:   q.After,
+			Limit:   q.Limit,
+			From:    q.From,
+			Text:    q.Text,
+		})
 		if err != nil {
 			return nil, err
 		}
-		for _, msg := range l {
-			if msg.Tags == nil {
-				msg.Tags = irc.Tags{}
-			}
-			{
-				// Keep the stored target, which can differ from the
-				// message's first parameter for private messages.
-				msg.Tags["nubbe-target"] = target
-			}
+		for _, m := range page {
+			all = append(all, historyEntry{PagedMessage: m, target: target})
 		}
-		all = append(all, l...)
 	}
-	slices.SortStableFunc(all, func(a, b *irc.Message) int {
-		return historyTime(a).Compare(historyTime(b))
-	})
+	slices.SortFunc(all, historyEntry.compare)
 	if len(all) > q.Limit {
 		all = all[len(all)-q.Limit:]
 	}
-	return all, nil
+
+	out := make([]adminapi.HistoryMessage, 0, len(all))
+	for _, e := range all {
+		msg := e.Msg
+		var from string
+		if msg.Prefix != nil {
+			from = msg.Prefix.Name
+		}
+		t := historyTime(msg)
+		if t.IsZero() {
+			t = e.Cursor.Time
+		}
+		out = append(out, adminapi.HistoryMessage{
+			Time:    t,
+			MsgID:   msg.Tags["msgid"],
+			Command: msg.Command,
+			From:    from,
+			Target:  e.target,
+			Text:    msg.Params[1],
+			Cursor:  msgstore.FormatPageCursor(e.Cursor, e.target),
+		})
+	}
+	return out, nil
 }
 
 func historyTime(msg *irc.Message) time.Time {
 	t, _ := time.Parse(xirc.ServerTimeLayout, msg.Tags["time"])
 	return t
-}
-
-func historyMessages(msgs []*irc.Message, target string) []adminapi.HistoryMessage {
-	out := make([]adminapi.HistoryMessage, 0, len(msgs))
-	for _, msg := range msgs {
-		if msg == nil || len(msg.Params) < 2 || (msg.Command != "PRIVMSG" && msg.Command != "NOTICE") {
-			continue
-		}
-		t := target
-		if v, ok := msg.Tags["nubbe-target"]; ok {
-			t = v
-		}
-		var from string
-		if msg.Prefix != nil {
-			from = msg.Prefix.Name
-		}
-		out = append(out, adminapi.HistoryMessage{
-			Time:    historyTime(msg),
-			MsgID:   msg.Tags["msgid"],
-			Command: msg.Command,
-			From:    from,
-			Target:  t,
-			Text:    msg.Params[1],
-		})
-	}
-	return out
 }

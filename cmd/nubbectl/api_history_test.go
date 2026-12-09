@@ -41,9 +41,17 @@ func TestAPIHistoryCommands(t *testing.T) {
 	if err != nil || !strings.HasPrefix(out, "carol\t") || !strings.Contains(out, "#go\t") {
 		t.Fatalf("history targets: %q, %v", out, err)
 	}
-	out, _, err = runCLI(t, sock, "", "history", "show", "alice", id, "#go", "-limit", "2")
+	out, stderr, err := runCLI(t, sock, "", "history", "show", "alice", id, "#go", "-limit", "2")
 	if err != nil || out != "[2026-12-01 10:24:58] <bob> line 1498\n[2026-12-01 10:24:59] <bob> line 1499\n" {
 		t.Fatalf("history show: %q, %v", out, err)
+	}
+	cursor, ok := strings.CutPrefix(strings.TrimSpace(stderr), "older messages: -cursor ")
+	if !ok {
+		t.Fatalf("history show: no cursor hint in %q", stderr)
+	}
+	out, _, err = runCLI(t, sock, "", "history", "show", "alice", id, "#go", "-limit", "2", "-cursor", cursor)
+	if err != nil || out != "[2026-12-01 10:24:56] <bob> line 1496\n[2026-12-01 10:24:57] <bob> line 1497\n" {
+		t.Fatalf("history show -cursor: %q, %v", out, err)
 	}
 	out, _, err = runCLI(t, sock, "", "history", "search", "alice", id, "find", "me", "-o", "json")
 	var msgs []adminapi.HistoryMessage

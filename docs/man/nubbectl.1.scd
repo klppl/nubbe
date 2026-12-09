@@ -131,13 +131,16 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api history targets* <user> <network-id>
 	List the channels and nicks with stored history, newest first.
 
-*api history show* <user> <network-id> <target> [-before time] [-limit N]
+*api history show* <user> <network-id> <target> [-before time] [-cursor cursor] [-limit N]
 	Show the newest messages of a target before _time_ (RFC 3339, default
-	now), oldest first. _N_ is 1-1000 (default 100).
+	now), oldest first. _N_ is 1-1000 (default 100). After a full page, the
+	cursor of the next older page is printed on standard error; pass it with
+	_-cursor_ to page back without skipping messages that share a timestamp.
+	JSON output has a _cursor_ field on each message.
 
-*api history search* <user> <network-id> [-in target] [-from nick] [-limit N] <text...>
+*api history search* <user> <network-id> [-in target] [-from nick] [-cursor cursor] [-limit N] <text...>
 	Search stored messages in one target, or all of them, and show the newest
-	matches.
+	matches. _-cursor_ pages back as with *api history show*.
 
 *api history export* <user> <network-id> <target> [-format text|json] [-limit N]
 	Write a target's history to standard output, up to 50000 messages.

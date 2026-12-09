@@ -108,6 +108,9 @@ type Database interface {
 	// RenameMessageTarget moves a target's messages and receipts to a new
 	// name, merging them into the new name's when it already has some.
 	RenameMessageTarget(ctx context.Context, networkID int64, oldName, newName string) error
+	// ListMessagePage returns the newest PRIVMSG/NOTICE rows of a target
+	// before a (time, id) cursor, oldest first, ordered by time then id.
+	ListMessagePage(ctx context.Context, networkID int64, target string, options *MessagePageOptions) ([]MessageRow, error)
 	StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error)
 	ListMessageLastPerTarget(ctx context.Context, networkID int64, options *MessageOptions) ([]MessageTargetLast, error)
 	ListMessages(ctx context.Context, networkID int64, name string, options *MessageOptions) ([]*irc.Message, error)

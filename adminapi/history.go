@@ -37,6 +37,10 @@ type HistoryMessage struct {
 	From    string    `json:"from"`
 	Target  string    `json:"target"`
 	Text    string    `json:"text"`
+	// Cursor is an opaque position: pass the oldest message's cursor as
+	// HistoryQuery.Cursor to load the next older page. Unlike a time, it
+	// never skips messages that share a timestamp.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // HistoryQuery selects stored messages of one network.
@@ -44,12 +48,15 @@ type HistoryMessage struct {
 // Without Text and From, it browses Target: it returns the newest Limit
 // messages before Before (now when zero) and after After, oldest first. With
 // Text or From, it searches Target, or every target when Target is empty.
+// Cursor, a HistoryMessage.Cursor from an earlier page of the same query,
+// replaces Before.
 type HistoryQuery struct {
 	Target string
 	Text   string
 	From   string
 	Before time.Time
 	After  time.Time
+	Cursor string
 	Limit  int
 }
 
@@ -112,11 +119,19 @@ func ExportHistory(ctx context.Context, svc HistoryService, username string, net
 		}
 		pages = append(pages, page)
 		total += len(page)
-		oldest := page[0].Time
-		if len(page) < q.Limit || !oldest.Before(q.Before) && !q.Before.IsZero() {
+		if len(page) < q.Limit {
 			break
 		}
-		q.Before = oldest
+		if page[0].Cursor != "" {
+			q.Cursor = page[0].Cursor
+		} else {
+			// A service without cursors: page by time.
+			oldest := page[0].Time
+			if !q.Before.IsZero() && !oldest.Before(q.Before) {
+				break
+			}
+			q.Before = oldest
+		}
 	}
 
 	if format == "json" {

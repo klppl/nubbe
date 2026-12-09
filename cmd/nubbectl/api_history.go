@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -11,8 +12,8 @@ import (
 )
 
 const historyUsage = `usage: nubbectl api history targets <user> <network-id>
-       nubbectl api history show <user> <network-id> <target> [-before RFC3339] [-limit N]
-       nubbectl api history search <user> <network-id> [-in target] [-from nick] [-limit N] <text...>
+       nubbectl api history show <user> <network-id> <target> [-before RFC3339] [-cursor C] [-limit N]
+       nubbectl api history search <user> <network-id> [-in target] [-from nick] [-cursor C] [-limit N] <text...>
        nubbectl api history export <user> <network-id> <target> [-format text|json] [-limit N]`
 
 func runAPIHistory(ctx context.Context, opts *apiOptions, args []string) error {
@@ -21,8 +22,8 @@ func runAPIHistory(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	command := args[0]
 	var (
-		before, in, from, format string
-		limit                    int
+		before, in, from, format, cursor string
+		limit                            int
 	)
 	fs := newSubFlagSet("nubbectl api history "+command, opts.stderr)
 	opts.addCommonFlags(fs)
@@ -31,10 +32,12 @@ func runAPIHistory(ctx context.Context, opts *apiOptions, args []string) error {
 	case "show":
 		fs.StringVar(&before, "before", "", "show messages before this RFC 3339 time")
 		fs.IntVar(&limit, "limit", 0, "number of messages (default 100)")
+		fs.StringVar(&cursor, "cursor", "", "show the page before this cursor (printed after a full page)")
 	case "search":
 		fs.StringVar(&in, "in", "", "search one channel or nick")
 		fs.StringVar(&from, "from", "", "only messages from this nick")
 		fs.IntVar(&limit, "limit", 0, "number of matches (default 100)")
+		fs.StringVar(&cursor, "cursor", "", "show the matches before this cursor (printed after a full page)")
 	case "export":
 		fs.StringVar(&format, "format", "text", "text or json")
 		fs.IntVar(&limit, "limit", 0, fmt.Sprintf("newest messages to export (default and maximum %d)", adminapi.MaxHistoryExport))
@@ -82,7 +85,7 @@ func runAPIHistory(ctx context.Context, opts *apiOptions, args []string) error {
 		return err
 	}
 
-	q := adminapi.HistoryQuery{Limit: limit}
+	q := adminapi.HistoryQuery{Limit: limit, Cursor: cursor}
 	if command == "show" {
 		q.Target = pos[2]
 		if before != "" {
@@ -107,6 +110,9 @@ func runAPIHistory(ctx context.Context, opts *apiOptions, args []string) error {
 		if _, err := fmt.Fprintln(opts.stdout, adminapi.FormatHistoryLine(msg, q.Target == "")); err != nil {
 			return err
 		}
+	}
+	if pageSize := max(limit, 0); len(msgs) > 0 && msgs[0].Cursor != "" && len(msgs) == cmp.Or(pageSize, adminapi.DefaultHistoryLimit) {
+		fmt.Fprintf(opts.stderr, "older messages: -cursor %s\n", msgs[0].Cursor)
 	}
 	return nil
 }

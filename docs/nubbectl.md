@@ -132,9 +132,14 @@ nubbectl api history export alex 1 '#nubbe' -format json > nubbe.json
 through up to 50,000. The JSON endpoints are
 `GET /v1/users/{username}/networks/{id}/history/targets` and
 `GET /v1/users/{username}/networks/{id}/history` with the query parameters
-`target`, `text`, `from`, `before`, `after` (RFC 3339) and `limit`. Without
-`text` and `from`, `target` is required and the call returns the newest
-messages before `before`.
+`target`, `text`, `from`, `before`, `after` (RFC 3339), `cursor` and `limit`.
+Without `text` and `from`, `target` is required and the call returns the
+newest messages before `before`.
+
+Each message has an opaque `cursor`. To page back, pass the oldest message's
+cursor as `cursor` (or `-cursor`). Unlike `before`, it never skips messages
+that share a timestamp. After a full page in text output, `show` and `search`
+print the next cursor on standard error.
 
 ## Uploads
 

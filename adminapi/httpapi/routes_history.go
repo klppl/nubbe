@@ -34,12 +34,13 @@ func (h *handler) handleHistoryTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 // ParseHistoryQuery reads a history query from URL parameters: target, text,
-// from, before and after (RFC 3339) and limit.
+// from, before and after (RFC 3339), cursor and limit.
 func ParseHistoryQuery(v url.Values) (adminapi.HistoryQuery, error) {
 	q := adminapi.HistoryQuery{
 		Target: v.Get("target"),
 		Text:   v.Get("text"),
 		From:   v.Get("from"),
+		Cursor: v.Get("cursor"),
 	}
 	for _, f := range []struct {
 		name string
@@ -65,7 +66,7 @@ func ParseHistoryQuery(v url.Values) (adminapi.HistoryQuery, error) {
 
 func historyQueryValues(q adminapi.HistoryQuery) url.Values {
 	v := url.Values{}
-	for name, s := range map[string]string{"target": q.Target, "text": q.Text, "from": q.From} {
+	for name, s := range map[string]string{"target": q.Target, "text": q.Text, "from": q.From, "cursor": q.Cursor} {
 		if s != "" {
 			v.Set(name, s)
 		}

@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -66,8 +67,18 @@ func (s *Service) QueryHistory(ctx context.Context, username string, networkID i
 	if err != nil {
 		return nil, err
 	}
+	// The cursor is the message's index in the network's history.
+	end := len(msgs)
+	if q.Cursor != "" {
+		i, err := strconv.Atoi(q.Cursor)
+		if err != nil || i < 0 || i > len(msgs) {
+			return nil, adminapi.InvalidError("invalid history cursor")
+		}
+		end = i
+	}
 	var out []adminapi.HistoryMessage
-	for _, msg := range msgs {
+	for i, msg := range msgs[:end] {
+		msg.Cursor = strconv.Itoa(i)
 		switch {
 		case q.Target != "" && !strings.EqualFold(msg.Target, q.Target),
 			!q.Before.IsZero() && !msg.Time.Before(q.Before),

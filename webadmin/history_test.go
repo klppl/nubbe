@@ -3,7 +3,9 @@ package webadmin_test
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -86,5 +88,43 @@ func TestHistoryIsPrivate(t *testing.T) {
 	}
 	if rec := env.get(sess, "/users/alice/networks"); strings.Contains(rec.Body.String(), base) {
 		t.Errorf("admin sees a history link for another user")
+	}
+}
+
+// TestHistoryPagingTies follows the Older links through messages that all
+// share one timestamp: none may be skipped or repeated.
+func TestHistoryPagingTies(t *testing.T) {
+	env := newTestEnv(t, webadmin.Options{})
+	netID := aliceNetworkID(t, env)
+	same := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	const total = 250
+	for i := range total {
+		env.svc.AddHistory("alice", netID, adminapi.HistoryMessage{
+			Time: same, Command: "PRIVMSG", From: "bob", Target: "#go", Text: fmt.Sprintf("tie %03d", i),
+		})
+	}
+	sess, _ := env.login(t, "/", "alice", "alicepass")
+	olderRE := regexp.MustCompile(`href="([^"]*cursor=[^"]*)"[^>]*>Older<`)
+	lineRE := regexp.MustCompile(`tie \d{3}`)
+	seen := map[string]bool{}
+	url := fmt.Sprintf("/users/alice/networks/%d/history?target=%%23go", netID)
+	for pages := 0; url != ""; pages++ {
+		if pages > 10 {
+			t.Fatal("paging does not end")
+		}
+		body := env.get(sess, url).Body.String()
+		for _, line := range lineRE.FindAllString(body, -1) {
+			if seen[line] {
+				t.Fatalf("%q shown twice", line)
+			}
+			seen[line] = true
+		}
+		url = ""
+		if m := olderRE.FindStringSubmatch(body); m != nil {
+			url = html.UnescapeString(m[1])
+		}
+	}
+	if len(seen) != total {
+		t.Fatalf("saw %d messages, want %d", len(seen), total)
 	}
 }
