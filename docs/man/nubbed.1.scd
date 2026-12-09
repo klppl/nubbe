@@ -527,7 +527,7 @@ The following directives are supported:
 	- _clientnotify_: notices when a client logs in from a new IP address
 	- _fail2ban_: bans IP addresses after repeated failed logins
 	- _fish_: FiSH (Blowfish) encryption of channels and private messages
-	- _highlight_: server-wide keyword alerts
+	- _highlight_: server-wide and per-user highlight rules with a persistent highlight inbox
 	- _ignore_: drops messages from ignored masks
 	- _nickserv_: identifies to NickServ and regains the nick
 	- _qauth_: logs in to QuakeNet's Q and sets the hidden host mode

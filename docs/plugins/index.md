@@ -30,7 +30,7 @@ again.
 | [clientnotify](clientnotify) | Tells you when someone logs in from a new IP | `clientnotify` |
 | [fail2ban](fail2ban) | Blocks IPs after repeated failed logins | `fail2ban` |
 | [fish](fish) | FiSH (Blowfish) encrypted chats, for every client | `crypt` |
-| [highlight](highlight) | Server-wide keyword alerts | |
+| [highlight](highlight) | Personal highlight rules (keywords, regex, channels) and persistent highlight inbox | |
 | [ignore](ignore) | Drops messages from ignored people before they reach you | |
 | [nickserv](nickserv) | Identifies to NickServ and keeps your nick | `nickserv`, `keepnick` |
 | [qauth](qauth) | Logs in to QuakeNet's Q and hides your host | `q` |

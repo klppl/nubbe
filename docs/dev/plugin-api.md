@@ -307,7 +307,7 @@ server plugin load webhook allow-private-targets=true   (admins)
 | `clientnotify` | Alerts other connected clients with a `BouncerServ` `NOTICE` when a client connects from a new IP (see [reference](plugins/clientnotify.md)). |
 | [`fail2ban`](plugins/fail2ban.md) | Temporarily refuses IRC connections after repeated failed logins. |
 | [`fish`](plugins/fish.md) | Encrypts and decrypts IRC messages and topics using FiSH. |
-| [`highlight`](plugins/highlight.md) | Notifies clients when upstream messages match configured keywords. |
+| [`highlight`](plugins/highlight.md) | Server-wide and personal highlight rules (keywords, regex, channel filters) with a persistent highlight inbox. |
 | `ignore` | Drops messages, notices, CTCPs and invites from ignored nicks or masks before they reach clients or chat history ([docs](plugins/ignore.md)). |
 | `nickserv` | Identifies to NickServ on connect when SASL isn't available, ghosts and keeps your nick. See [nickserv](plugins/nickserv.md). |
 | `qauth` | Logs in to QuakeNet's Q on connect (CHALLENGEAUTH) and sets +x before joining channels. See [qauth](plugins/qauth.md). |
