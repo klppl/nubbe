@@ -49,6 +49,13 @@ multiline message. Two limits:
 - `message-store fs` (ZNC logs) keeps no tags, so its history has separate
   lines and no blank lines.
 
+## Bots
+
+Nubbe passes IRCv3 bot mode through: the server's `BOT` mode letter, the
+`bot` message tag, the `B` WHO flag and the WHOIS "is a bot" line (only to the
+client that asked). BouncerServ (`*nubbe`) is marked as a bot too: its
+messages carry the `bot` tag for clients with `message-tags`.
+
 ## ZNC playback
 
 Clients made for ZNC's playback module (Textual, WeeChat's `zncplayback.py`,

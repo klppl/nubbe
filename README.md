@@ -11,6 +11,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Flood protection: lines to IRC servers are paced so pastes don't cause Excess Flood
 - Chat history for clients (IRCv3 `chathistory`, by time or message ID; ZNC `*playback`; opt-in `*buffextras` event replay), detached channels, push
 - Multiline messages (IRCv3 `draft/multiline`) when the IRC server supports them
+- IRCv3 bot mode passed through; BouncerServ is tagged as a bot
 - Configurable auto-away (reason, delay, away nick) and ordered post-auth perform commands
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP), with certificate import and staged rotation
 - Filesystem history stays with the account and network across renames

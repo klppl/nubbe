@@ -34,6 +34,10 @@ through both ways; clients without it receive the separate lines, without
 blank lines. History stores one row per line and replays a complete multiline
 message as a _draft/multiline_ batch.
 
+IRCv3 bot mode is passed through: the upstream _BOT_ ISUPPORT token, the
+_bot_ message tag, WHO flags and RPL_WHOISBOT. BouncerServ messages carry the
+_bot_ tag.
+
 Clients that enable the _znc.in/playback_ capability get no backlog on
 connection and request it from the *\*playback* service instead, as with ZNC's
 playback module: "PLAY <buffers> [from] [to]" replays the messages and notices

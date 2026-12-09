@@ -62,8 +62,15 @@ type serviceCommand struct {
 	global   bool
 }
 
+// serviceTags marks BouncerServ messages as sent by a bot (IRCv3 bot mode).
+// SendMessage drops the tag for clients without message-tags.
+func serviceTags() irc.Tags {
+	return irc.Tags{"bot": ""}
+}
+
 func sendServiceNOTICE(ctx context.Context, dc *downstreamConn, text string) {
 	dc.SendMessage(ctx, &irc.Message{
+		Tags:    serviceTags(),
 		Prefix:  servicePrefix,
 		Command: "NOTICE",
 		Params:  []string{dc.nick, text},
@@ -78,6 +85,7 @@ func sendServicePRIVMSG(ctx context.Context, dc *downstreamConn, text string) {
 // wrote to, so the reply lands in the same query window.
 func sendServicePRIVMSGFrom(ctx context.Context, dc *downstreamConn, prefix *irc.Prefix, text string) {
 	dc.SendMessage(ctx, &irc.Message{
+		Tags:    serviceTags(),
 		Prefix:  prefix,
 		Command: "PRIVMSG",
 		Params:  []string{dc.nick, text},
