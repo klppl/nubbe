@@ -70,6 +70,7 @@ in the man page.
 | `max-user-networks <n>` | Networks per user, `-1` for unlimited *(editable live)* |
 | `max-unauth-conns-per-ip <n>` | Client connections one IP may hold open before logging in (default `10`, `0` for no limit) |
 | `max-conn-rate-per-ip <n>` | Client connections one IP may open per minute (default `30`, `0` for no limit) |
+| `audit-log-expiry <duration>` | How long to keep administrative audit entries (default `90d`) |
 | `message-expiry <duration>` | Delete history older than this. Preview a policy under **History usage** before editing this directive. |
 | `disable-inactive-user <duration>` | Disable users who haven't connected for this long |
 | `accept-proxy-ip <cidr…>` | Trust `X-Forwarded-For`/PROXY from these proxies |

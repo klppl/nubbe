@@ -20,6 +20,7 @@ import (
 	"github.com/SherClockHolmes/webpush-go"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/msgstore"
@@ -104,9 +105,10 @@ type eventAwayTimer struct {
 }
 
 type eventUserRun struct {
-	params []string
-	ch     chan userRunMsg
-	busy   []*user // users blocked waiting for the command to complete
+	auditActor adminapi.AuditActor
+	params     []string
+	ch         chan userRunMsg
+	busy       []*user // users blocked waiting for the command to complete
 }
 
 type deliveredClientMap map[string]string // client name -> msg ID
@@ -1040,7 +1042,7 @@ func (u *user) run() {
 			e.uc.handleAwayTimer(ctx, e.gen)
 		case eventUserRun:
 			err := handleServiceCommand(&serviceContext{
-				Context: ctx,
+				Context: adminapi.WithAuditActor(ctx, e.auditActor),
 				user:    u,
 				srv:     u.srv,
 				busy:    e.busy,

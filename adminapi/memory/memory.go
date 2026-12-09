@@ -815,3 +815,7 @@ func (*Service) DeleteUpload(context.Context, string, string) error {
 func (*Service) HistoryUsage(context.Context, string, string) (adminapi.HistoryUsage, error) {
 	return adminapi.HistoryUsage{}, adminapi.InvalidError("history usage is unavailable")
 }
+
+func (*Service) ListAudit(context.Context, int) ([]adminapi.AuditEntry, error) {
+	return []adminapi.AuditEntry{}, nil
+}

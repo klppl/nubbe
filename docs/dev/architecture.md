@@ -172,3 +172,13 @@ history uses the same date-file walker and compares calendar days, including
 logs for deleted accounts and networks in server-wide totals. The memory
 store takes its snapshot on the user goroutine and reports serialized payload
 size. Memory retention follows ring capacity.
+
+## Administrative audit log
+
+The shared administration service writes audit entries after successful
+mutations. The web and IRC callers supply an authenticated account, and the
+Unix JSON server identifies the caller using peer credentials where available.
+Entries store the action and target without command payloads or setting values.
+Authentication and authorization remain independent of the audit database
+insert. Failed inserts are reported to the daemon log. The daemon expires
+entries on startup and daily afterward.

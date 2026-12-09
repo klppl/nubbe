@@ -1,0 +1,21 @@
+{{define "content"}}
+{{template "server_nav" .}}
+<h2>Administrative audit log</h2>
+<form method="get">
+    <label for="limit">Entries to show</label>
+    <input id="limit" type="number" name="limit" min="1" max="1000" value="{{.Limit}}">
+    <button class="btn" type="submit">Show</button>
+</form>
+{{if .Entries}}
+<div class="card">
+<table>
+<thead><tr><th>Time</th><th>Source</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th></tr></thead>
+<tbody>
+{{range .Entries}}
+<tr><td>{{.Time.UTC.Format "2006-01-02 15:04:05 MST"}}</td><td>{{.Surface}}</td><td>{{.Actor}}</td><td>{{.Action}}</td><td>{{.Target}}</td><td>{{.Outcome}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{else}}<p>No audit entries.</p>{{end}}
+{{end}}

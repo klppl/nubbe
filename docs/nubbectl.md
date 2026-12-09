@@ -106,3 +106,10 @@ to inspect one account. Omit `-expiry` to preview the configured policy, or
 pass `-expiry 0` to preview disabling expiry. The equivalent JSON routes are
 `GET /v1/server/history-usage` and `GET /v1/users/{username}/history-usage`,
 with optional `?expiry=30d`.
+
+### Administrative audit log
+
+`nubbectl api server audit [-limit n]` shows recent administrative changes.
+The equivalent JSON route is `GET /v1/server/audit?limit=n`. The default limit
+is 100 entries. On supported platforms, Unix-socket entries include the
+operator's peer UID.

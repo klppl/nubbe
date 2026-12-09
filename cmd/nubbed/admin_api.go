@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/klppl/nubbe/adminapi/httpapi"
 	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/internal/bouncer"
+	"github.com/klppl/nubbe/internal/engine"
 )
 
 // resolveAdminAPIPath validates u and returns the Unix socket path for the
@@ -72,7 +75,16 @@ func openAdminAPIListener(u *url.URL) (net.Listener, string, error) {
 
 func newAdminAPIServer(svc adminapi.Service, apiLogger *slog.Logger) *http.Server {
 	return &http.Server{
-		Handler:           httpapi.NewHandler(svc, apiLogger),
+		Handler: httpapi.NewHandler(svc, apiLogger),
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			actor := adminapi.AuditActor{Surface: "unix", Name: "operator"}
+			if uc, ok := conn.(*net.UnixConn); ok {
+				if uid, err := engine.PeerUID(uc); err == nil {
+					actor.Name = "uid:" + strconv.Itoa(uid)
+				}
+			}
+			return adminapi.WithAuditActor(ctx, actor)
+		},
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

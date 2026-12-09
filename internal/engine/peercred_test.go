@@ -37,7 +37,7 @@ func TestPeerUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	uid, err := peerUID(conn)
+	uid, err := PeerUID(conn)
 	switch runtime.GOOS {
 	case "linux", "darwin", "freebsd":
 		if err != nil || uid != os.Getuid() {

@@ -168,6 +168,7 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 
 	s.mux.Handle("GET /users/{username}/uploads", s.requireAuth(http.HandlerFunc(s.handleUploads)))
 	s.mux.Handle("POST /users/{username}/uploads/{upload}", s.requireAuth(http.HandlerFunc(s.handleDeleteUpload)))
+	s.mux.Handle("GET /server/audit", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleAudit))))
 	s.mux.Handle("GET /server/history-usage", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleHistoryUsage))))
 	s.mux.Handle("GET /users/{username}/history-usage", s.requireAuth(http.HandlerFunc(s.handleHistoryUsage)))
 	s.mux.Handle("GET /server/uploads", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUploads))))
@@ -314,6 +315,7 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 			session: sess,
 			user:    &userCopy,
 		})
+		ctx = adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "web", Name: us.Username})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -322,6 +324,11 @@ func (s *server) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ac := getAuthContext(r)
 		if ac == nil || !ac.user.Admin {
+			if isStateChangingMethod(r.Method) {
+				if recorder, ok := s.svc.(interface{ RecordAuditDenial(context.Context, string) }); ok {
+					recorder.RecordAuditDenial(r.Context(), "admin operation")
+				}
+			}
 			s.renderError(w, r, http.StatusForbidden, "Administrator privileges are required.")
 			return
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/emersion/go-sasl"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/auth"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
@@ -2766,7 +2767,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				}
 				if msg.Command == "PRIVMSG" {
 					if err := handleServicePRIVMSG(&serviceContext{
-						Context: ctx,
+						Context: adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "irc", Name: dc.username}),
 						nick:    dc.nick,
 						network: dc.network,
 						user:    dc.user,

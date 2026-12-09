@@ -389,6 +389,11 @@ The following directives are supported:
 	For instance, "30d" disables users 30 days after they last disconnect from
 	the bouncer.
 
+*audit-log-expiry* <duration>
+	Keep administrative audit entries for a positive decimal duration with a
+	"d" suffix. The default is "90d". View entries in the web admin or through
+	_nubbectl api server audit_.
+
 *message-expiry* <duration>
 	Automatically delete messages older than the specified duration.
 

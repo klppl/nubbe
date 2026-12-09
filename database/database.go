@@ -14,6 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/irc.v4"
+
+	"github.com/klppl/nubbe/adminapi"
 )
 
 var ErrDuplicateDeviceCertificate = fmt.Errorf("duplicate device certificate")
@@ -38,6 +40,9 @@ type MessageOptions struct {
 
 type Database interface {
 	Close() error
+	AppendAudit(ctx context.Context, entry adminapi.AuditEntry) error
+	ListAudit(ctx context.Context, limit int, cutoff time.Time) ([]adminapi.AuditEntry, error)
+	PruneAudit(ctx context.Context, cutoff time.Time) error
 	HistoryUsage(ctx context.Context, username string, cutoff time.Time) ([]HistoryUsage, error)
 	Stats(ctx context.Context) (*DatabaseStats, error)
 

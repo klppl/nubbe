@@ -91,7 +91,8 @@ func (s *adminService) GetPluginUI(ctx context.Context, username string, network
 	return out, nil
 }
 
-func (s *adminService) RunPluginAction(ctx context.Context, username string, networkID int64, name, action string, values map[string]string) (string, error) {
+func (s *adminService) RunPluginAction(ctx context.Context, username string, networkID int64, name, action string, values map[string]string) (_ string, auditErr error) {
+	defer func() { s.recordAudit(ctx, "plugin.action", username+"/"+name, auditErr) }()
 	m, req, err := s.pluginUIRequest(ctx, username, networkID, name)
 	if err != nil {
 		return "", err

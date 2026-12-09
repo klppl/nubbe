@@ -759,7 +759,7 @@ func (s *Server) serveConnAdmin(ic ircConn) {
 				break
 			}
 			err := handleServicePRIVMSG(&serviceContext{
-				Context: ctx,
+				Context: adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "unix", Name: "operator"}),
 				srv:     s,
 				admin:   true,
 				print: func(text string) {
@@ -894,6 +894,7 @@ func (s *Server) disableInactiveUsersLoop() {
 // messageExpiryLoop deletes expired messages if called, and then runs a loop
 // that deletes expired messages every 24 hours.
 func (s *Server) messageExpiryLoop() {
+	s.pruneAudit()
 	if err := s.deleteExpiredMessages(context.TODO()); err != nil {
 		s.Logger.Error("failed to delete expired messages", "err", err)
 	}
@@ -908,6 +909,7 @@ func (s *Server) messageExpiryLoop() {
 		case <-ticker.C:
 		}
 
+		s.pruneAudit()
 		if err := s.deleteExpiredMessages(context.TODO()); err != nil {
 			s.Logger.Error("failed to delete expired messages", "err", err)
 		}

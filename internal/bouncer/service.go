@@ -171,6 +171,9 @@ func handleServiceCommand(ctx *serviceContext, words []string) error {
 		return ctx.withSuggestion(err, words)
 	}
 	if cmd.admin && !ctx.admin {
+		if ctx.srv != nil {
+			ctx.adminService().RecordAuditDenial(ctx, "admin command")
+		}
 		return fmt.Errorf("you must be an admin to use this command")
 	}
 	if !cmd.global && ctx.user == nil {
@@ -1632,9 +1635,10 @@ func handleUserRun(ctx *serviceContext, params []string) error {
 
 	msgCh := make(chan userRunMsg, 1)
 	ev := eventUserRun{
-		params: params,
-		ch:     msgCh,
-		busy:   busy,
+		auditActor: adminapi.AuditActorFromContext(ctx),
+		params:     params,
+		ch:         msgCh,
+		busy:       busy,
 	}
 	select {
 	case <-ctx.Done():
@@ -1980,6 +1984,7 @@ func handleServiceDeviceCertificateCreate(ctx *serviceContext, params []string) 
 		return fmt.Errorf("could not create device certificate: %v", err)
 	}
 
+	ctx.adminService().recordAudit(ctx, "credentials.device-certificate.create", ctx.user.Username, nil)
 	ctx.print(fmt.Sprintf("created device certificate %q", *fingerprint))
 	return nil
 }

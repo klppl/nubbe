@@ -114,6 +114,10 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api server audit* [*-limit* <n>]
+	List recent administrative changes and the actor, target and outcome.
+	The default limit is 100 and the maximum is 1000.
+
 *api server history-usage* [*-expiry* <duration>]
 	Show message counts and storage by network. With *-expiry 30d*, preview
 	which stored messages would expire under that policy. Use *-expiry 0*

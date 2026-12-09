@@ -90,3 +90,9 @@ public download URL.
 Open **Server operations → History usage** for the server totals, or
 **History usage** on an account to see its networks. Enter a proposed policy
 such as `30d` to preview how many messages and bytes it would remove.
+
+### Administrative audit log
+
+Administrators can open **Server operations → Audit log** to see who changed
+accounts, credentials, networks, plugins or server settings, and when. The log
+records the type and target of a change and omits passwords and secret values.

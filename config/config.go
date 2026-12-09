@@ -152,6 +152,7 @@ type BasicServer struct {
 	UpstreamUserIPs           []*net.IPNet
 	DisableInactiveUsersDelay time.Duration
 	MessageExpiry             time.Duration
+	AuditLogExpiry            time.Duration
 	EnableUsersOnAuth         bool
 	ClientCertAuth            bool
 	UpstreamInsecure          UpstreamInsecurePolicy
@@ -264,6 +265,7 @@ func Load(filename string) (*Server, error) {
 		UpstreamUserIP        []string `scfg:"upstream-user-ip"`
 		DisableInactiveUser   string   `scfg:"disable-inactive-user"`
 		MessageExpiry         string   `scfg:"message-expiry"`
+		AuditLogExpiry        string   `scfg:"audit-log-expiry"`
 		EnableUserOnAuth      string   `scfg:"enable-user-on-auth"`
 		ClientCertAuth        string   `scfg:"client-cert-auth"`
 		UpstreamInsecure      string   `scfg:"upstream-insecure"`
@@ -491,6 +493,14 @@ func Load(filename string) (*Server, error) {
 		}
 		srv.DisableInactiveUsersDelay = dur
 	}
+	if raw.AuditLogExpiry != "" {
+		dur, err := ParseDayDuration(raw.AuditLogExpiry)
+		if err != nil || dur <= 0 {
+			return nil, fmt.Errorf("directive audit-log-expiry: duration must be positive, such as 90d")
+		}
+		srv.AuditLogExpiry = dur
+	}
+
 	if raw.MessageExpiry != "" {
 		dur, err := ParseDayDuration(raw.MessageExpiry)
 		if err != nil {

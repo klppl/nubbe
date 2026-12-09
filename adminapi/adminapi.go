@@ -168,6 +168,7 @@ type Service interface {
 	SessionService
 	UploadService
 	HistoryService
+	AuditService
 
 	Authenticate(ctx context.Context, username, password string) (*User, error)
 	ServerStatus(ctx context.Context) (*ServerStatus, error)

@@ -64,6 +64,7 @@ API subcommands:
   api server plugins
   api server plugin list|load|unload|config
   api server settings show|set|reset
+  api server audit [-limit n]
   api server history-usage [-expiry duration]
   api server uploads
   api server traffic [-user <name>]
