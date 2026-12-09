@@ -176,6 +176,12 @@ CREATE TABLE server_setting (
 	key TEXT PRIMARY KEY NOT NULL,
 	value TEXT NOT NULL
 );
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
 
 CREATE UNIQUE INDEX User_history_id ON "User"(history_id) WHERE history_id <> '';
 

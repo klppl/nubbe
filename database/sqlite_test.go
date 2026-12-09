@@ -302,7 +302,7 @@ func TestSqliteListMessagesMsgID(t *testing.T) {
 }
 
 // undoMigration returns statements reverting a migration made of ADD
-// COLUMN, CREATE INDEX and UPDATE statements.
+// COLUMN, CREATE TABLE, CREATE INDEX and UPDATE statements.
 func undoMigration(t *testing.T, migration string) []string {
 	t.Helper()
 	stmts := strings.Split(migration, ";")
@@ -314,6 +314,8 @@ func undoMigration(t *testing.T, migration string) []string {
 		case strings.EqualFold(f[0], "UPDATE"):
 		case len(f) >= 6 && strings.EqualFold(f[0]+" "+f[1], "ALTER TABLE") && strings.EqualFold(f[3]+" "+f[4], "ADD COLUMN"):
 			undo = append(undo, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", f[2], f[5]))
+		case len(f) >= 3 && strings.EqualFold(f[0]+" "+f[1], "CREATE TABLE"):
+			undo = append(undo, "DROP TABLE "+strings.TrimSuffix(f[2], "("))
 		case len(f) >= 3 && strings.EqualFold(f[0], "CREATE") && strings.EqualFold(f[1], "INDEX"):
 			undo = append(undo, "DROP INDEX "+f[2])
 		case len(f) >= 4 && strings.EqualFold(f[0]+" "+f[1]+" "+f[2], "CREATE UNIQUE INDEX"):

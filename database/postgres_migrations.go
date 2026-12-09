@@ -160,4 +160,12 @@ CREATE TABLE server_setting (
 		ALTER TABLE "Network" ADD COLUMN away_nick VARCHAR(255);
 		ALTER TABLE "Network" ADD COLUMN buffextras BOOLEAN;
 	`,
+	`
+CREATE TABLE server_plugin_data (
+	plugin TEXT NOT NULL,
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (plugin, key)
+);
+	`,
 }
