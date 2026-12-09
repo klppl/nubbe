@@ -14,6 +14,8 @@ func TestConnectInfoSummary(t *testing.T) {
 		{nil, ""},
 		{&ConnectInfo{At: at}, "direct connection"},
 		{&ConnectInfo{At: at, Engine: true}, "new connection through nubbe-engine"},
+		{&ConnectInfo{At: at, Engine: true, Gap: true, Recovered: 3},
+			"new connection through nubbe-engine after it lost the previous one, 3 saved messages recovered, later messages may have been missed"},
 		{&ConnectInfo{At: at, Engine: true, Resumed: true, Replayed: 1}, "resumed through nubbe-engine, 1 buffered line replayed"},
 		{&ConnectInfo{At: at, Engine: true, Resumed: true, Replayed: 42, DetachedAt: at.Add(-90 * time.Second)},
 			"resumed through nubbe-engine after 1m30s, 42 buffered lines replayed"},

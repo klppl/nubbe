@@ -41,6 +41,15 @@ connects through the proxy, which resolves the server's host name.
 	Maximum number of bytes to buffer per detached session. Defaults to
 	8388608 (8 MiB).
 
+*-buffer-dir* <path>
+	Save the buffers of detached sessions in this directory, one file per
+	session, so that they survive an engine restart or crash. Off by
+	default. See *BUFFER PERSISTENCE*.
+
+*-buffer-sync* <duration>
+	With *-buffer-dir*, sync buffer files to disk this often. _0_ syncs
+	after every line. Defaults to _1s_.
+
 *-max-detach* <duration>
 	Maximum time to keep a detached session open before closing it (Go
 	duration syntax, e.g. _24h_, _30m_). Set to _0_ to keep detached
@@ -74,6 +83,28 @@ connects through the proxy, which resolves the server's host name.
 
 *-version*
 	Print the version and exit.
+
+# BUFFER PERSISTENCE
+
+With *-buffer-dir*, a detached session appends what it buffers to a file
+(mode 0600; the directory is created with mode 0700). The file holds at most
+*-buffer-lines* lines and *-buffer-bytes* bytes; on overflow it is reduced to
+a header recording the gap.
+
+When *nubbed* connects a session the engine no longer holds (after an engine
+restart or crash, or after the server closed a detached connection), the
+engine dials a new connection and sends the saved lines ahead of its
+traffic. *nubbed* stores the saved PRIVMSG and NOTICE lines in chat history
+with their original time and relays them to clients, and tells clients that
+later messages may have been missed.
+
+Every line is written as it arrives, so a crash of the engine process loses
+nothing written. Files are synced to disk every *-buffer-sync*: a power loss
+or kernel crash can lose the last interval. A line cut short is dropped.
+
+Files are removed on resume, on recovery, when the session is closed, and
+once they are older than *-max-detach*. If a write fails, the session's
+buffer is kept in memory only and a warning is logged.
 
 # METRICS
 

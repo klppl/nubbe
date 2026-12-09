@@ -51,8 +51,13 @@ type Options struct {
 	// AllowedUIDs are user IDs, besides the engine's own, allowed to
 	// connect to the socket.
 	AllowedUIDs []int
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// BufferDir enables buffer persistence: detached sessions write their
+	// buffer to a file there, see persist.go. BufferSync is how often
+	// written files are synced to disk; zero syncs after every line.
+	BufferDir  string
+	BufferSync time.Duration
+	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 // Listen creates a private Unix socket, replacing a stale socket if present.
@@ -97,6 +102,8 @@ type Engine struct {
 	sessions   map[string]*session
 	operations map[string]*operation
 	counters   counters
+	// persist is set by Serve when Options.BufferDir is set.
+	persist *persister
 }
 
 // operation serializes dial, attach, expiry and close for a single ID.
@@ -135,6 +142,17 @@ func New(options Options) *Engine {
 // Serve accepts engine requests until the context ends or the listener fails.
 // In either case it closes the listener and sends QUIT to its upstreams.
 func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
+	if e.options.BufferDir != "" {
+		p, err := newPersister(e.options.BufferDir, e.options.BufferSync)
+		if err != nil {
+			listener.Close()
+			return err
+		}
+		e.persist = p
+		syncDone := make(chan struct{})
+		defer close(syncDone)
+		go p.syncLoop(syncDone)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
@@ -275,6 +293,11 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		}
 		unlock := e.lockOperation(req.Session)
 		defer unlock()
+		if e.persist != nil {
+			// A buffer saved by an earlier session or engine is not wanted
+			// any more either
+			defer e.persist.remove(req.Session)
+		}
 		s := e.lookup(req.Session)
 		if s == nil {
 			replyError(conn, version, engineproto.CodeNotFound, errors.New("session not found"))
@@ -329,6 +352,7 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 		return nil, nil, err
 	}
 	e.counters.connects.Add(1)
+	rec := e.takeRecovered(req)
 	s := &session{
 		engine:      e,
 		id:          req.Session,
@@ -338,6 +362,7 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 		connectedAt: e.options.Now(),
 		state:       newTracker(),
 		done:        make(chan struct{}),
+		recovered:   rec,
 	}
 	e.mu.Lock()
 	if ctx.Err() != nil {
@@ -362,6 +387,30 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 }
 
 var errShuttingDown = errors.New("engine is shutting down")
+
+// takeRecovered takes the persisted buffer of a session about to be replaced by a
+// new connection: for the new connection if the request asks for it,
+// otherwise it is dropped.
+func (e *Engine) takeRecovered(req *engineproto.Request) *recovered {
+	if e.persist == nil {
+		return nil
+	}
+	if !req.Recover {
+		e.persist.remove(req.Session)
+		return nil
+	}
+	rec, err := e.persist.take(req.Session, e.options.BufferLines, e.options.BufferBytes)
+	if err != nil {
+		e.options.Logger.Warn("failed to recover persisted buffer", "session", req.Session, "err", err)
+	}
+	if rec != nil && len(rec.frames) == 0 && !rec.gap {
+		return nil
+	}
+	if rec != nil {
+		e.options.Logger.Info("recovered persisted buffer", "session", req.Session, "lines", len(rec.frames), "gap", rec.gap)
+	}
+	return rec
+}
 
 // testHookSessionAdded runs after connect registers a new session and before
 // it attaches the client.
@@ -420,14 +469,29 @@ func dialProxy(ctx context.Context, opts *engineproto.DialOptions, d *net.Dialer
 func (e *Engine) expire(ctx context.Context) {
 	ticker := time.NewTicker(min(time.Second, e.options.MaxDetach))
 	defer ticker.Stop()
+	var scanned time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			e.expireDetached()
+			if e.persist != nil && time.Since(scanned) >= min(time.Minute, e.options.MaxDetach) {
+				scanned = time.Now()
+				e.expireBufferFiles()
+			}
 		}
 	}
+}
+
+// expireBufferFiles removes persisted buffers of sessions that are gone and
+// were not written for MaxDetach.
+func (e *Engine) expireBufferFiles() {
+	live := make(map[string]bool)
+	for _, s := range e.allSessions() {
+		live[s.id] = true
+	}
+	e.persist.expire(e.options.MaxDetach, live)
 }
 
 func (e *Engine) expireDetached() {
@@ -443,6 +507,9 @@ func (e *Engine) expireDetached() {
 			defer unlock()
 			if s.expired(cutoff) {
 				s.quit("Detached session expired", deadline)
+				if e.persist != nil {
+					e.persist.remove(s.id)
+				}
 			}
 		})
 	}

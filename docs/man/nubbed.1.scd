@@ -785,7 +785,9 @@ character.
 	_upstream-engine_, a connected network also says whether its connection
 	is new or was resumed through *nubbe-engine*(1), how long it was
 	detached, how many buffered lines were replayed, and whether the buffer
-	overflowed so that messages may have been missed.
+	overflowed so that messages may have been missed. After the engine lost
+	the connection, it says how many saved messages *nubbe-engine*(1)
+	recovered (_-buffer-dir_).
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.

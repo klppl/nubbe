@@ -137,7 +137,8 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	_LastConnect_ (JSON: _last_connect_) says how the last connection since
 	*nubbed* started was set up: directly, newly through *nubbe-engine*(1),
 	or resumed from a detached engine session, with the number of buffered
-	lines replayed and whether a gap occurred.
+	lines replayed (or saved messages recovered after the engine lost the
+	connection) and whether a gap occurred.
 
 *api network create* <user> *-addr* <url> [options...]
 	Create a new upstream IRC network for _user_.

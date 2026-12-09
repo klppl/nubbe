@@ -15,6 +15,11 @@ func (uc *upstreamConn) connectInfo(at time.Time) *adminapi.ConnectInfo {
 		info.Replayed = st.Buffered
 		info.Gap = st.Gap
 		info.DetachedAt = st.DetachedAt
+	} else if uc.recovered {
+		// The engine lost the earlier connection: what it saved is
+		// delivered by deliverRecovered, which updates Recovered
+		info.Recovered = len(uc.recoveredLines)
+		info.Gap = true
 	}
 	return info
 }

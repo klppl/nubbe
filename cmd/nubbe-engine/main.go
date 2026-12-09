@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/klppl/nubbe/internal/engine"
 )
@@ -33,6 +34,8 @@ func run() error {
 	var options engine.Options
 	flag.IntVar(&options.BufferLines, "buffer-lines", engine.DefaultBufferLines, "maximum buffered lines per detached session")
 	flag.IntVar(&options.BufferBytes, "buffer-bytes", engine.DefaultBufferBytes, "maximum buffered bytes per detached session")
+	flag.StringVar(&options.BufferDir, "buffer-dir", "", "save detached-session buffers in this directory so they survive an engine restart (off if empty)")
+	flag.DurationVar(&options.BufferSync, "buffer-sync", time.Second, "with -buffer-dir, sync buffer files to disk this often (0 syncs every line)")
 	flag.DurationVar(&options.MaxDetach, "max-detach", engine.DefaultMaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
 	flag.DurationVar(&options.PingInterval, "ping-interval", engine.DefaultPingInterval, "send a PING after this long without a line from the server (0 disables the liveness check)")
 	flag.DurationVar(&options.PingTimeout, "ping-timeout", engine.DefaultPingTimeout, "close the server connection if nothing arrives this long after a PING")
@@ -49,8 +52,8 @@ func run() error {
 		fmt.Println(Version)
 		return nil
 	}
-	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 {
-		return errors.New("buffer limits, maximum detach duration and ping durations must be non-negative")
+	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 || options.BufferSync < 0 {
+		return errors.New("buffer limits and durations must be non-negative")
 	}
 	if *metricsListen != "" {
 		if err := checkMetricsAddr(*metricsListen, *metricsInsecure); err != nil {

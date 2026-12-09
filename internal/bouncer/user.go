@@ -875,6 +875,7 @@ func (u *user) run() {
 				u.startResumed(ctx, uc)
 			} else {
 				u.startJoin(ctx, uc, e.delayJoin)
+				uc.deliverRecovered(ctx)
 			}
 		case eventJoinRelease:
 			u.handleJoinRelease(ctx, e)

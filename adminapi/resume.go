@@ -23,6 +23,10 @@ type ConnectInfo struct {
 	Gap bool
 	// DetachedAt is when the resumed session was detached.
 	DetachedAt time.Time
+	// Recovered is the number of messages recovered from the engine's
+	// buffer persistence after the engine lost the earlier connection
+	// (Resumed is then false and Gap true).
+	Recovered int
 }
 
 // Summary describes the connection in a few words, for status output.
@@ -32,6 +36,8 @@ func (c *ConnectInfo) Summary() string {
 		return ""
 	case !c.Engine:
 		return "direct connection"
+	case !c.Resumed && c.Gap:
+		return fmt.Sprintf("new connection through nubbe-engine after it lost the previous one, %d saved messages recovered, later messages may have been missed", c.Recovered)
 	case !c.Resumed:
 		return "new connection through nubbe-engine"
 	}

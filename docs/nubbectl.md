@@ -89,7 +89,8 @@ empty array, respectively, to clear them.
 
 Network status has `last_connect` once the network has connected since
 `nubbed` started: `engine` (through `nubbe-engine`), `resumed`, `replayed`
-(buffered lines), `gap` (messages may have been missed), `detached_at`, `at`
+(buffered lines), `recovered` (saved messages recovered after the engine lost
+the connection), `gap` (messages may have been missed), `detached_at`, `at`
 and a readable `summary`.
 
 `proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for

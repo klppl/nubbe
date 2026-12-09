@@ -105,6 +105,7 @@ type ConnectInfo struct {
 	Replayed   int        `json:"replayed"`
 	Gap        bool       `json:"gap"`
 	DetachedAt *time.Time `json:"detached_at,omitempty"`
+	Recovered  int        `json:"recovered,omitempty"`
 	Summary    string     `json:"summary"`
 }
 
@@ -112,7 +113,7 @@ func fromConnectInfo(c *adminapi.ConnectInfo) *ConnectInfo {
 	if c == nil {
 		return nil
 	}
-	out := &ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap, Summary: c.Summary()}
+	out := &ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap, Recovered: c.Recovered, Summary: c.Summary()}
 	if !c.DetachedAt.IsZero() {
 		at := c.DetachedAt
 		out.DetachedAt = &at
@@ -124,7 +125,7 @@ func (c *ConnectInfo) toAPI() *adminapi.ConnectInfo {
 	if c == nil {
 		return nil
 	}
-	out := &adminapi.ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap}
+	out := &adminapi.ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap, Recovered: c.Recovered}
 	if c.DetachedAt != nil {
 		out.DetachedAt = *c.DetachedAt
 	}
