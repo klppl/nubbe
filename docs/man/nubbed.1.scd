@@ -523,16 +523,19 @@ The following directives are supported:
 	Bundled plugins (see <https://klppl.github.io/nubbe/plugins/> for each
 	one's per-user settings and commands):
 
+	- _autoop_: auto-op (+o) and auto-voice (+v) for trusted nick!user@host masks
 	- _autoreply_: replies once to private messages while the user is away
 	- _clientnotify_: notices when a client logs in from a new IP address
 	- _fail2ban_: bans IP addresses after repeated failed logins
 	- _fish_: FiSH (Blowfish) encryption of channels and private messages
+	- _flooddetach_: pauses forwarding flooding channels to clients until traffic calms down (opt-in)
 	- _highlight_: server-wide and per-user highlight rules with a persistent highlight inbox
-	- _ignore_: drops messages from ignored masks
+	- _ignore_: drops messages from ignored masks (timed, per-channel, optional SILENCE)
+	- _kickrejoin_: rejoins channels after a kick with delay and max attempts (opt-in)
 	- _nickserv_: identifies to NickServ and regains the nick
 	- _qauth_: logs in to QuakeNet's Q and sets the hidden host mode
 	- _watch_: last-seen times and alerts for chosen nicks
-	- _webhook_: push notifications to ntfy, Discord, Slack or any URL
+	- _webhook_: push notifications to ntfy, Discord, Slack or any URL (routing, custom headers, quiet hours)
 
 	Only these plugins take options in the block; the others accept none:
 

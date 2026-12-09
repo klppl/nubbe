@@ -26,6 +26,9 @@ nothing is lost or replayed twice across devices.
 | `q` | [qauth](plugins/qauth) |
 | `crypt` | [fish](plugins/fish) |
 | `fail2ban` | [fail2ban](plugins/fail2ban) |
+| `autoop`, `autovoice` | [autoop](plugins/autoop) (hostmask-verified `+o`/`+v`) |
+| `kickrejoin` | [kickrejoin](plugins/kickrejoin) |
+| `flooddetach` | [flooddetach](plugins/flooddetach) |
 | `clientnotify` | [clientnotify](plugins/clientnotify) |
 | `simple_away`, `awaynick`, `autoreply` | Configurable auto-away (`-away-message`, `-away-delay`, `-away-nick`) per user or network, plus [autoreply](plugins/autoreply) |
 | Restarting ZNC drops every network | [`nubbe-engine`](engine) keeps them connected while Nubbe restarts |

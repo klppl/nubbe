@@ -303,12 +303,15 @@ server plugin load webhook allow-private-targets=true   (admins)
 
 | Plugin | What it does |
 | --- | --- |
+| [`autoop`](plugins/autoop.md) | Automatically grants `+o` or `+v` to trusted `nick!user@host` masks on join (rejects bare nicks and wildcard-only hosts). |
 | `autoreply` | Sends a one-time `NOTICE` auto-reply to private messages while detached (see [reference](plugins/autoreply.md)). |
 | `clientnotify` | Alerts other connected clients with a `BouncerServ` `NOTICE` when a client connects from a new IP (see [reference](plugins/clientnotify.md)). |
 | [`fail2ban`](plugins/fail2ban.md) | Temporarily refuses IRC connections after repeated failed logins. |
 | [`fish`](plugins/fish.md) | Encrypts and decrypts IRC messages and topics using FiSH. |
+| [`flooddetach`](plugins/flooddetach.md) | Opt-in protection that pauses forwarding messages from flooding channels to clients until traffic subsides. |
 | [`highlight`](plugins/highlight.md) | Server-wide and personal highlight rules (keywords, regex, channel filters) with a persistent highlight inbox. |
 | `ignore` | Drops messages, notices, CTCPs and invites from ignored nicks or masks before they reach clients or chat history ([docs](plugins/ignore.md)). |
+| [`kickrejoin`](plugins/kickrejoin.md) | Opt-in automatic rejoin after being kicked, with configurable delay and max attempts. |
 | `nickserv` | Identifies to NickServ on connect when SASL isn't available, ghosts and keeps your nick. See [nickserv](plugins/nickserv.md). |
 | `qauth` | Logs in to QuakeNet's Q on connect (CHALLENGEAUTH) and sets +x before joining channels. See [qauth](plugins/qauth.md). |
 | `watch` | Last-seen records and join/part/quit alerts for chosen nicks (`seen <nick>`). See [watch](plugins/watch.md). |
