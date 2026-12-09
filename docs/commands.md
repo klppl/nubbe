@@ -87,6 +87,22 @@ the proxy.
 | `channel update <#chan> -relay-detached highlight` | Get a notice when highlighted in a detached channel |
 | `channel delete <#chan>` | Leave and forget a channel |
 
+## History
+
+Read your stored history (needs the `db` or `fs` message store). Add
+`-network <name>` when you're not on a network connection.
+
+| Command | Does |
+|---|---|
+| `history targets` | Channels and nicks with stored messages, newest first |
+| `history search <text>` | Newest 20 matches across all targets; `-in <target>`, `-from <nick>`, `-limit N` (up to 100) |
+| `history export <target>` | Upload the target's history and reply with a download link; `-format json`, `-limit N` |
+
+Without [file uploads](configuration#filesystem-uploads), `history export` replies
+with the message count and the newest 10 lines; use the web admin **History**
+page or `nubbectl api history export` for the full export. Anyone with an
+export link can download it: delete it with `user delete-upload` when done.
+
 ## Your account
 
 | Command | Does |

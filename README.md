@@ -15,6 +15,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP)
 - Filesystem history stays with the account and network across renames
 - View and revoke active IRC and browser sessions
+- Browse, search and export your history in the web admin, `/msg *nubbe` or `nubbectl`
 - Filesystem uploads with storage quotas, expiry and removal
 - Web admin for users, networks, channels, plugins, logs and traffic
 - Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …

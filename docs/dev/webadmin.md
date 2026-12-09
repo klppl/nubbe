@@ -328,6 +328,27 @@ go run ./webadmin/cmd/webadmin-preview -password <admin-password>
 By default it listens on `127.0.0.1:8099` with an `admin` account and sample
 users, networks, and log entries.
 
+## History
+
+`adminapi.HistoryService` (`adminapi/history.go`) has two calls:
+`ListHistoryTargets` and `QueryHistory`. A query without `Text`/`From`
+browses one target with `LoadBeforeTime`; with them it runs
+`msgstore.SearchStore.Search` per target (all targets, up to 200, when none
+is named) and merges by time. The core reads the store on the user goroutine
+(`internal/bouncer/admin_history.go`), like `CHATHISTORY`. The memory store
+returns `ErrHistoryUnavailable`.
+
+`adminapi.ExportHistory` pages a query backwards through `QueryHistory` and
+writes text or JSON; the web export, BouncerServ `history export` and
+`nubbectl api history export` all use it. Paging uses the oldest message's
+time as the cursor, so messages sharing that exact millisecond across a page
+boundary can be skipped.
+
+Authorization differs from the other per-user pages: `canReadHistory`
+allows only the account itself, never an administrator. The JSON API has no
+such check because it is the operator's socket. BouncerServ `history export`
+stores uploads with `fileupload.Store`, under the account's upload quota.
+
 ## Session inventory
 
 Each embedded web listener registers its in-memory session store with the

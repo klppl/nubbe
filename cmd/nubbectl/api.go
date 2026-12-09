@@ -274,6 +274,8 @@ func runAPI(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPINetAuth(ctx, opts, rest[0], rest[1:])
 	case "channel":
 		return runAPIChannel(ctx, opts, rest[1:])
+	case "history":
+		return runAPIHistory(ctx, opts, rest[1:])
 	case "plugin":
 		return runAPIPlugin(ctx, opts, rest[1:])
 	case "logs":

@@ -123,6 +123,20 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user revoke-session* <name> <session-id|all>
 	Revoke one session or all sessions for the account and report the count.
 
+*api history targets* <user> <network-id>
+	List the channels and nicks with stored history, newest first.
+
+*api history show* <user> <network-id> <target> [-before time] [-limit N]
+	Show the newest messages of a target before _time_ (RFC 3339, default
+	now), oldest first. _N_ is 1-1000 (default 100).
+
+*api history search* <user> <network-id> [-in target] [-from nick] [-limit N] <text...>
+	Search stored messages in one target, or all of them, and show the newest
+	matches.
+
+*api history export* <user> <network-id> <target> [-format text|json] [-limit N]
+	Write a target's history to standard output, up to 50000 messages.
+
 *api user delete* <name>
 	Delete a user account.
 

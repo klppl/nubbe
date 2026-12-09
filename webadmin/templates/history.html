@@ -1,0 +1,78 @@
+{{define "content"}}
+<div class="page-header">
+	<h1>History on {{.NetworkName}}</h1>
+	<div class="actions">
+		<a class="btn" href="{{url (printf "/users/%s/networks/%d/edit" (pathEscape .TargetUser) .NetworkID)}}">Edit network</a>
+		<a class="btn" href="{{url (printf "/users/%s/networks" (pathEscape .TargetUser))}}">Back to networks</a>
+	</div>
+</div>
+
+{{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+
+<div class="card">
+	<form method="get" action="{{url .BaseURL}}">
+		<div class="form-group">
+			<label for="text">Search text</label>
+			<input id="text" name="text" type="search" value="{{.Text}}">
+		</div>
+		<div class="form-group">
+			<label for="target">In channel or nick</label>
+			<input id="target" name="target" type="text" class="mono" value="{{.Target}}" placeholder="all targets">
+		</div>
+		<div class="form-group">
+			<label for="from">From nick</label>
+			<input id="from" name="from" type="text" class="mono" value="{{.From}}">
+		</div>
+		<div class="actions">
+			<button type="submit" class="btn btn-primary">{{if or .Text .From}}Search{{else}}Show{{end}}</button>
+			<div class="help">Leave the search fields empty and name a target to browse it. Times are UTC.</div>
+		</div>
+	</form>
+</div>
+
+{{if .Targets}}
+<div class="card">
+	<h2>Targets</h2>
+	<p>
+	{{range .Targets}}
+	<a class="btn btn-sm mono" href="{{url $.BaseURL}}?target={{.Name}}" title="latest {{.LatestMessage.UTC.Format "2006-01-02 15:04"}}">{{.Name}}</a>
+	{{end}}
+	</p>
+</div>
+{{else if not .Error}}
+<p class="muted">No stored history on this network yet.</p>
+{{end}}
+
+{{if or .Target .Search}}
+<div class="page-header">
+	<h2>{{if .Search}}Search results{{if .Target}} in {{.Target}}{{end}}{{else}}{{.Target}}{{end}}</h2>
+	<div class="actions">
+		{{if .ExportText}}<a class="btn btn-sm" href="{{url .ExportText}}">Export text</a>
+		<a class="btn btn-sm" href="{{url .ExportJSON}}">Export JSON</a>{{end}}
+	</div>
+</div>
+{{if .Messages}}
+<div class="table-wrap">
+	<table>
+		<thead><tr><th>Time (UTC)</th>{{if not .Target}}<th>Target</th>{{end}}<th>From</th><th>Message</th></tr></thead>
+		<tbody>
+		{{range .Messages}}
+		<tr>
+			<td class="mono">{{.Time.UTC.Format "2006-01-02 15:04:05"}}</td>
+			{{if not $.Target}}<td class="mono">{{.Target}}</td>{{end}}
+			<td class="mono">{{if eq .Command "NOTICE"}}-{{.From}}-{{else}}{{.From}}{{end}}</td>
+			<td>{{.Text}}</td>
+		</tr>
+		{{end}}
+		</tbody>
+	</table>
+</div>
+{{else}}
+<p class="muted">No messages.</p>
+{{end}}
+<div class="actions">
+	{{if .OlderURL}}<a class="btn" href="{{url .OlderURL}}">Older</a>{{end}}
+	{{if .NewestURL}}<a class="btn" href="{{url .NewestURL}}">Newest</a>{{end}}
+</div>
+{{end}}
+{{end}}

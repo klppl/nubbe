@@ -89,6 +89,25 @@ A password update through the API disconnects existing IRC and browser
 sessions. The optional CLI flag `-revoke-all-sessions` and JSON field
 `revoke_all_sessions` explicitly request this when changing the password.
 
+## History
+
+Read an account's stored history from the operator socket:
+
+```sh
+nubbectl api history targets alex 1
+nubbectl api history show alex 1 '#nubbe' -limit 50 -before 2026-12-01T10:00:00Z
+nubbectl api history search alex 1 -in '#nubbe' -from bob deploy
+nubbectl api history export alex 1 '#nubbe' -format json > nubbe.json
+```
+
+`show` and `search` return up to 1,000 messages, oldest first; `export` pages
+through up to 50,000. The JSON endpoints are
+`GET /v1/users/{username}/networks/{id}/history/targets` and
+`GET /v1/users/{username}/networks/{id}/history` with the query parameters
+`target`, `text`, `from`, `before`, `after` (RFC 3339) and `limit`. Without
+`text` and `from`, `target` is required and the call returns the newest
+messages before `before`.
+
 ## Uploads
 
 - `nubbectl api user uploads <name>` lists the account's filesystem uploads,

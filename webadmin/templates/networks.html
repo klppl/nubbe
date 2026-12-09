@@ -56,6 +56,7 @@
 						</form>
 						{{end}}
 						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks/%d/channels" (pathEscape $.TargetUser) .ID)}}">Channels</a>
+						{{if eq $.CurrentUser.Username $.TargetUser}}<a class="btn btn-sm" href="{{url (printf "/users/%s/networks/%d/history" (pathEscape $.TargetUser) .ID)}}">History</a>{{end}}
 						<a class="btn btn-sm" href="{{url (printf "/users/%s/networks/%d/plugins" (pathEscape $.TargetUser) .ID)}}">Plugins</a>
 						<form class="inline-form" method="post" action="{{url (printf "/users/%s/networks/%d/delete" (pathEscape $.TargetUser) .ID)}}">
 							<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

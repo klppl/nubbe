@@ -35,6 +35,7 @@ accepts usernames of up to 256 bytes.
 | **Dashboard** | Version, uptime and live connection state of every network |
 | **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
+| **History** | Per network: browse a channel or nick page by page, search all stored messages, export as text or JSON |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |
 | **Account** | Nick, real name, auto-away message/delay/nick, `*buffextras` event replay, password and login certificates |
 | **Users** *(admin)* | Create, edit, disable and delete users |
@@ -77,6 +78,22 @@ browser sessions with IP addresses and connection times. Revoke a single
 session or all sessions on the account. Users can manage their own sessions
 and administrators can manage any account. Changing the password in web
 admin ends existing browser and IRC sessions for the account.
+
+## History
+
+Open **History** from a network (the networks list or the network edit page).
+It needs the `db` or `fs` [message store](configuration).
+
+- **Targets** lists every channel and nick with stored messages, newest first.
+  Pick one to read its newest 100 messages; **Older** pages back in time.
+- **Search** matches text, sender (**From nick**) or both, in one target or
+  across all of them (up to 200 targets).
+- **Export text** and **Export JSON** download what you're looking at: a
+  target's whole history, or all search results, up to 50,000 messages.
+
+History is private: only the account's own user can open it. Administrators
+don't get a **History** button for other accounts, and the pages answer 403.
+Only messages (`PRIVMSG`, `NOTICE`) are shown, not joins or parts. Times are UTC.
 
 ## Uploads
 

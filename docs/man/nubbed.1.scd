@@ -1018,6 +1018,45 @@ character.
 	*-network* <name>
 		Select a network. By default, the current network is selected, if any.
 
+*history targets* [-network <name>]
+	List the channels and nicks with stored history, newest first. Needs the
+	_db_ or _fs_ message store.
+
+*history search* [options...] <text>
+	Search stored PRIVMSG and NOTICE messages and show the newest matches,
+	oldest first.
+
+	Options are:
+
+	*-network* <name>
+		Select a network. By default, the current network is selected, if any.
+
+	*-in* <target>
+		Only search this channel or nick. By default, all targets are searched.
+
+	*-from* <nick>
+		Only match messages sent by this nick. The text may then be empty.
+
+	*-limit* <N>
+		Show at most N matches (1-100, default 20).
+
+*history export* [options...] <target>
+	Export the history of a channel or nick. With *file-upload* set, the
+	export is stored as an upload of the account and the reply is its download
+	link, which anyone with the link can open. Without uploads, the reply is the
+	message count and the newest 10 messages.
+
+	Options are:
+
+	*-network* <name>
+		Select a network. By default, the current network is selected, if any.
+
+	*-format* text|json
+		Export format (default text).
+
+	*-limit* <N>
+		Export only the newest N messages (default and maximum 50000).
+
 *user uploads* [username]
 	List the account's filesystem uploads and storage usage.
 

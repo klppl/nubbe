@@ -410,6 +410,25 @@ func init() {
 			},
 			global: true,
 		},
+		"history": {
+			children: serviceCommandSet{
+				"targets": {
+					usage:  "[-network name]",
+					desc:   "list channels and nicks with stored history, newest first",
+					handle: handleServiceHistoryTargets,
+				},
+				"search": {
+					usage:  "[-network name] [-in target] [-from nick] [-limit N] <text>",
+					desc:   "search stored messages (newest -limit matches, default 20, at most 100)",
+					handle: handleServiceHistorySearch,
+				},
+				"export": {
+					usage:  "[-network name] [-format text|json] [-limit N] <target>",
+					desc:   "export a target's history as a download link when uploads are enabled, or summarize it here",
+					handle: handleServiceHistoryExport,
+				},
+			},
+		},
 		"channel": {
 			children: serviceCommandSet{
 				"status": {

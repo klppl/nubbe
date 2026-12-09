@@ -53,6 +53,10 @@ API subcommands:
   api channel create <user> <network-id> <name> [-key K] [-detached] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
   api channel update <user> <network-id> <name> [-key K] [-detached true|false] [-relay-detached F] [-reattach-on F] [-detach-after D] [-detach-on F]
   api channel delete <user> <network-id> <name>
+  api history targets <user> <network-id>
+  api history show <user> <network-id> <target> [-before RFC3339] [-limit N]
+  api history search <user> <network-id> [-in target] [-from nick] [-limit N] <text...>
+  api history export <user> <network-id> <target> [-format text|json] [-limit N]
   api plugin list <user> [-network ID]
   api plugin enable|disable|inherit <user> <plugin> [-network ID]
   api plugin set <user> <plugin> [key=value...] [-stdin KEY] [-network ID]
