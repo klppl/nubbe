@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,9 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/v1/users/{username}", h.handleUser)
 	mux.HandleFunc("GET /v1/users/{username}/sessions", h.handleSessions)
 	mux.HandleFunc("DELETE /v1/users/{username}/sessions/{session}", h.handleRevokeSessions)
+	mux.HandleFunc("GET /v1/users/{username}/app-passwords", h.handleAppPasswords)
+	mux.HandleFunc("POST /v1/users/{username}/app-passwords", h.handleCreateAppPassword)
+	mux.HandleFunc("DELETE /v1/users/{username}/app-passwords/{id}", h.handleRevokeAppPassword)
 	mux.HandleFunc("DELETE /v1/users/{username}/browser-totp", h.handleResetBrowserTOTP)
 	mux.HandleFunc("GET /v1/server/audit", h.handleAudit)
 	mux.HandleFunc("GET /v1/server/history-usage", h.handleHistoryUsage)
@@ -92,6 +96,19 @@ func (h *handler) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	var req AuthenticateRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
+	}
+	if service, ok := h.svc.(interface {
+		AuthenticateAppPassword(context.Context, string, string) (*adminapi.User, error)
+	}); ok {
+		u, err := service.AuthenticateAppPassword(r.Context(), req.Username, req.Password)
+		if err == nil {
+			writeJSON(w, http.StatusOK, FromUser(*u))
+			return
+		}
+		if !errors.Is(err, adminapi.ErrUnauthorized) {
+			h.writeServiceError(w, r, err)
+			return
+		}
 	}
 	u, err := h.svc.Authenticate(r.Context(), req.Username, req.Password)
 	if err != nil {

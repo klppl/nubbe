@@ -348,9 +348,11 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session|uploads|delete-upload|history-usage|reset-totp> ...")
+		return fmt.Errorf("usage: nubbectl api user <show|create|update|delete|sessions|revoke-session|uploads|delete-upload|history-usage|reset-totp|app-passwords|create-app-password|revoke-app-password> ...")
 	}
 	switch rest[0] {
+	case "app-passwords", "create-app-password", "revoke-app-password":
+		return runAPIAppPasswords(ctx, opts, rest[0], rest[1:])
 	case "reset-totp":
 		return runAPIResetTOTP(ctx, opts, rest[1:])
 	case "history-usage":
@@ -368,7 +370,7 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 	case "delete":
 		return runAPIUserDelete(ctx, opts, rest[1:])
 	default:
-		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions, revoke-session, uploads, delete-upload, history-usage or reset-totp)", rest[0])
+		return fmt.Errorf("unknown user subcommand %q (expected show, create, update, delete, sessions, revoke-session, uploads, delete-upload, history-usage, reset-totp, app-passwords, create-app-password or revoke-app-password)", rest[0])
 	}
 }
 

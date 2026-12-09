@@ -13,6 +13,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Multiline messages (IRCv3 `draft/multiline`) when the IRC server supports them
 - Configurable auto-away (reason, delay, away nick) and ordered post-auth perform commands
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP)
+- Revocable per-device IRC app passwords
 - Authenticator-based two-factor sign-in for the web admin
 - Administrative audit log in the web admin and CLI
 - History storage summaries and a read-only retention preview

@@ -934,7 +934,7 @@ func (u *user) run() {
 				dc.monitored.SetCaseMapping(dc.network.casemap)
 			}
 
-			if !u.Enabled && u.srv.Config().EnableUsersOnAuth {
+			if !u.Enabled && dc.appPassword.ID == "" && u.srv.Config().EnableUsersOnAuth {
 				enabled := true
 				err := u.updateUser(ctx, database.UserUpdate{Enabled: &enabled})
 				if err != nil {
@@ -949,6 +949,15 @@ func (u *user) run() {
 				})
 				e.admitted <- false
 				break
+			}
+
+			if id := dc.appPassword.ID; id != "" {
+				valid, err := u.srv.db.AppPasswords().Exists(ctx, u.ID, id)
+				if err != nil || !valid {
+					dc.SendMessage(ctx, &irc.Message{Command: "ERROR", Params: []string{"App password unavailable"}})
+					e.admitted <- false
+					break
+				}
 			}
 
 			if err := dc.welcome(ctx, u); err != nil {

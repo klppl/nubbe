@@ -98,3 +98,11 @@ If your client has no network manager, use chat commands:
 ```
 
 See [Chat commands](commands), or use the [web admin](web-admin).
+
+### App passwords
+
+Create a separate app password for each device under **App passwords** in
+the web admin, or with `app-password create <device-name>` in BouncerServ.
+Use your usual bouncer username with the generated password in IRC PASS or
+SASL PLAIN. The account session inventory shows the app password's device
+name. Revoking the password disconnects the sessions using it.

@@ -820,4 +820,16 @@ func (*Service) ListAudit(context.Context, int) ([]adminapi.AuditEntry, error) {
 	return []adminapi.AuditEntry{}, nil
 }
 
+func (*Service) ListAppPasswords(context.Context, string) ([]adminapi.AppPassword, error) {
+	return []adminapi.AppPassword{}, nil
+}
+
+func (*Service) CreateAppPassword(context.Context, string, string) (adminapi.CreatedAppPassword, error) {
+	return adminapi.CreatedAppPassword{}, adminapi.ErrNotImplemented
+}
+
+func (*Service) RevokeAppPassword(context.Context, string, string) error {
+	return adminapi.ErrNotImplemented
+}
+
 func (*Service) ResetBrowserTOTP(context.Context, string) error { return adminapi.ErrNotImplemented }

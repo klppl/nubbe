@@ -117,3 +117,17 @@ operator's peer UID.
 `nubbectl api user reset-totp <name>` removes the account's web admin
 authenticator and recovery codes and revokes browser sessions. The JSON
 equivalent is `DELETE /v1/users/{username}/browser-totp`.
+
+### App passwords
+
+- `nubbectl api user create-app-password <name> <device-name>` prints the
+  generated credential once.
+- `nubbectl api user app-passwords <name>` lists device names and IDs.
+- `nubbectl api user revoke-app-password <name> <id>` invalidates the app
+  password and disconnects its IRC sessions.
+
+On the Unix JSON API, list or create credentials with
+`GET /v1/users/{username}/app-passwords` and
+`POST /v1/users/{username}/app-passwords` (body `{"name":"phone"}`).
+Delete one with `DELETE /v1/users/{username}/app-passwords/{id}`.
+The existing `POST /v1/authenticate` accepts app passwords for verification.

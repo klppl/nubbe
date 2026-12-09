@@ -492,6 +492,13 @@ func init() {
 				},
 			},
 		},
+		"app-password": {
+			children: serviceCommandSet{
+				"list":   {usage: "[username]", desc: "list app passwords", handle: handleAppPasswordList, global: true},
+				"create": {usage: "<device-name> [username]", desc: "create an app password", handle: handleAppPasswordCreate, global: true},
+				"revoke": {usage: "<id> [username]", desc: "revoke an app password and disconnect its sessions", handle: handleAppPasswordRevoke, global: true},
+			},
+		},
 		"device-certificate": {
 			children: serviceCommandSet{
 				"status": {
@@ -1929,6 +1936,10 @@ func handleServiceDeviceCertificateStatus(ctx *serviceContext, params []string) 
 }
 
 func handleServiceDeviceCertificateCreate(ctx *serviceContext, params []string) error {
+	if ctx.dc != nil && ctx.dc.appPassword.ID != "" {
+		ctx.adminService().RecordAuditDenial(ctx, "credentials.device-certificate.create")
+		return adminapi.ErrForbidden
+	}
 	fs := newFlagSet()
 	fingerprint := fs.String("fingerprint", "", "")
 	label := fs.String("label", "", "")

@@ -110,3 +110,10 @@ An administrator can reset an account's two-factor setup from this page.
 A Unix operator can reset it with `nubbectl api user reset-totp <name>`.
 Resetting removes the enrolled authenticator and recovery codes and revokes
 that account's browser sessions.
+
+### App passwords
+
+Open **App passwords** on your account to create, list or revoke named IRC
+credentials. The page shows the credential once when you create it. The
+session inventory includes the device name for sessions authenticated with
+an app password. Sign in to the web admin with your account password.

@@ -34,8 +34,12 @@ func handleUserSessions(ctx *serviceContext, args []string) error {
 		ctx.print("No active sessions.")
 	}
 	for _, session := range sessions {
-		ctx.print(fmt.Sprintf("%s %s client=%q ip=%q since=%s", session.ID, session.Kind,
-			session.ClientName, session.IP, session.Since.UTC().Format(time.RFC3339)))
+		var credential string
+		if session.AppPasswordName != "" {
+			credential = fmt.Sprintf(" app-password=%q", session.AppPasswordName)
+		}
+		ctx.print(fmt.Sprintf("%s %s client=%q ip=%q since=%s%s", session.ID, session.Kind,
+			session.ClientName, session.IP, session.Since.UTC().Format(time.RFC3339), credential))
 	}
 	return nil
 }

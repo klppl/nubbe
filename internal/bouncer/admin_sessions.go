@@ -53,6 +53,7 @@ func (s *adminService) accountSessions(ctx context.Context, username, id string,
 				ip, _, _ := net.SplitHostPort(dc.conn.RemoteAddr().String())
 				items = append(items, adminapi.AccountSession{
 					ID: publicID, Kind: "irc", ClientName: dc.clientName, IP: ip, Since: dc.connectedAt,
+					AppPasswordID: dc.appPassword.ID, AppPasswordName: dc.appPassword.Name,
 				})
 				if revoke {
 					dc.Close()

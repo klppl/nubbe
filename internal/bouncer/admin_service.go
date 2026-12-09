@@ -397,6 +397,10 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 			s.recordAudit(ctx, "credentials.password.set", username, auditErr)
 		}
 	}()
+	if s.selfDC != nil && s.selfDC.appPassword.ID != "" && (p.Password != nil || p.DisablePassword) {
+		return adminapi.ErrForbidden
+	}
+
 	if err := adminapi.CheckRevokeOnPasswordChange(p); err != nil {
 		return err
 	}
@@ -501,6 +505,10 @@ func (s *adminService) DeleteUser(ctx context.Context, username string) (auditEr
 			s.recordAudit(ctx, "user.delete", username, auditErr)
 		}
 	}()
+	if s.selfDC != nil && s.selfDC.appPassword.ID != "" {
+		return adminapi.ErrForbidden
+	}
+
 	record, err := s.getUserRecord(ctx, username)
 	if err != nil {
 		return err

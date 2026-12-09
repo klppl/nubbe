@@ -134,3 +134,11 @@ The full list with every flag is in the
 by network, with the current expiry preview. Administrators can use
 `server history-usage [duration]` to preview a server-wide policy such as
 `30d`. Pass `0` to preview disabling expiry.
+
+### App passwords
+
+Use `app-password create <device-name> [username]` to create a named IRC
+credential. Copy the password from the creation reply. Use
+`app-password list [username]` to find its ID, and
+`app-password revoke <id> [username]` to invalidate it and disconnect its
+active sessions. Administrators can specify another account.

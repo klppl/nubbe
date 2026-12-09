@@ -1039,6 +1039,16 @@ character.
 	expiry or a proposed duration such as _30d_. Use _0_ to preview disabling
 	expiry.
 
+*app-password create* <device-name> [username]
+	Create a per-device password for IRC PASS or SASL PLAIN. Copy it from
+	the response. It is shown once.
+
+*app-password list* [username]
+	List app password IDs and device names.
+
+*app-password revoke* <id> [username]
+	Invalidate the credential and close IRC sessions that use it.
+
 *user history-usage* [username]
 	Show history storage and the current expiry preview for an account.
 

@@ -182,3 +182,13 @@ Entries store the action and target without command payloads or setting values.
 Authentication and authorization remain independent of the audit database
 insert. Failed inserts are reported to the daemon log. The daemon expires
 entries on startup and daily afterward.
+
+## App passwords
+
+Nubbe stores a SHA-256 digest of each random app password and associates its
+public ID with admitted IRC sessions. It rechecks the credential on the user
+goroutine before admission. Revocation deletes the credential and closes
+matching sessions on that same goroutine. App-authenticated connections
+can manage their normal IRC networks, but lack IRC admin permissions and
+cannot change the account password, create replacement credentials or delete
+the account. Browser authentication uses the account password.

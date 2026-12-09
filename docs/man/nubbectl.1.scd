@@ -114,6 +114,15 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api user app-passwords* <name>
+	List the account's app password IDs and device names.
+
+*api user create-app-password* <name> <device-name>
+	Create a per-device IRC credential and print it once.
+
+*api user revoke-app-password* <name> <id>
+	Invalidate the credential and disconnect its IRC sessions.
+
 *api user reset-totp* <name>
 	Remove web admin two-factor authentication and recovery codes for an
 	account and revoke its browser sessions.
