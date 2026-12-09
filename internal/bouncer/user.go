@@ -20,6 +20,7 @@ import (
 	"github.com/SherClockHolmes/webpush-go"
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/internal/engineproto"
 	"github.com/klppl/nubbe/msgstore"
@@ -176,6 +177,9 @@ type network struct {
 	casemap   xirc.CaseMapping
 	// connectedAt is the time conn was set, only meaningful if conn != nil
 	connectedAt time.Time
+	// lastConnect describes how the last connection was set up (nil
+	// before the first one), for network status.
+	lastConnect *adminapi.ConnectInfo
 
 	// engineClosed is closed once stop has ended the network's nubbe-engine
 	// session (or left it detached). prevEngineClosed is the engine-closed
@@ -840,6 +844,7 @@ func (u *user) run() {
 
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
+			uc.network.lastConnect = uc.connectInfo(uc.network.connectedAt)
 			u.updatePluginUpstreamNicks()
 
 			uc.updateAway(ctx)

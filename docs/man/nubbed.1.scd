@@ -781,7 +781,11 @@ character.
 	Show a list of saved networks and their current status. Networks not using
 	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
 	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
-	Networks with a proxy are tagged "via proxy <host:port>".
+	Networks with a proxy are tagged "via proxy <host:port>". With
+	_upstream-engine_, a connected network also says whether its connection
+	is new or was resumed through *nubbe-engine*(1), how long it was
+	detached, how many buffered lines were replayed, and whether the buffer
+	overflowed so that messages may have been missed.
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.

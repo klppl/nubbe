@@ -115,3 +115,12 @@ gap into a new detach is not counted again.
 
 `nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
 `engineproto.Client` directly.
+
+## Resume diagnostics
+
+When a connection is in place (`eventUpstreamConnected`), `nubbed` stores
+`upstreamConn.connectInfo` on `network.lastConnect`
+(`internal/bouncer/resume_diag.go`): whether it went through the engine and,
+from `Reply.State`, the resume, `Buffered` count, `Gap` and `DetachedAt`. It
+is surfaced as `adminapi.NetworkStatus.LastConnect` (`last_connect` in JSON),
+whose `Summary()` is the text BouncerServ, the web admin and `nubbectl` show.

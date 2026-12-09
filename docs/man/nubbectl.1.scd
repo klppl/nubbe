@@ -134,6 +134,10 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api network show* <user> <id>
 	Show details and live status for network _id_ belonging to _user_.
+	_LastConnect_ (JSON: _last_connect_) says how the last connection since
+	*nubbed* started was set up: directly, newly through *nubbe-engine*(1),
+	or resumed from a detached engine session, with the number of buffered
+	lines replayed and whether a gap occurred.
 
 *api network create* <user> *-addr* <url> [options...]
 	Create a new upstream IRC network for _user_.

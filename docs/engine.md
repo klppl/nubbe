@@ -79,6 +79,17 @@ on the engine they were dialed through. You can confirm the engine is
 reachable and inspect held sessions on the **Server** page in the web admin
 or with `nubbectl api server info`.
 
+## Resume diagnostics
+
+After a restart, `network status` (`/msg *nubbe`), the web admin dashboard and
+networks page, and `nubbectl api network show` say for each network whether
+the connection was resumed through the engine, how long it was detached, how
+many buffered lines were replayed, and whether the buffer overflowed:
+
+```
+Libera (ircs://irc.libera.chat) [connected]: 12 channels; resumed through nubbe-engine after 42s, 318 buffered lines replayed
+```
+
 ## Updating
 
 Pull and recreate only `nubbe` — leave `nubbe-engine` running:

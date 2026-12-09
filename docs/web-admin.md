@@ -32,7 +32,7 @@ accepts usernames of up to 256 bytes.
 
 | Page | What you can do |
 |---|---|
-| **Dashboard** | Version, uptime and live connection state of every network |
+| **Dashboard** | Version, uptime and live connection state of every network; for [`nubbe-engine`](engine) connections, whether they were resumed and with how many replayed lines or a gap |
 | **My networks** | Add networks from a list of popular ones or by server, port and encryption; edit, delete and reconnect; auto-away and `*buffextras` overrides; ordered perform commands; SASL (PLAIN, SCRAM-SHA-256/512), client certificates |
 | **Channels** | Per network: joined or detached, topic, members; add, edit, detach |
 | **Plugins** | Turn plugins on or off, change settings, see their data and run actions |

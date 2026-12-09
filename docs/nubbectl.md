@@ -87,6 +87,11 @@ Network creation and update still accept `pass` and `connect_commands`, and
 `add`, `remove`, `move`, `clear` and `replace` edits. Send an empty string or
 empty array, respectively, to clear them.
 
+Network status has `last_connect` once the network has connected since
+`nubbed` started: `engine` (through `nubbe-engine`), `resumed`, `replayed`
+(buffered lines), `gap` (messages may have been missed), `detached_at`, `at`
+and a readable `summary`.
+
 `proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
 a direct connection). Responses redact its password as `xxxxx`; sending the
 redacted value back in an update keeps the stored password.
