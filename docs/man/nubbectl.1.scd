@@ -95,7 +95,7 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		empty clears).
 
 	*-buffextras* [true|false]
-		Opt in to replaying stored channel events as _*buffextras_ notices for
+		Opt in to replaying stored channel events as _\*buffextras_ notices for
 		clients without _draft/event-playback_ (default: false).
 
 	*-max-networks* <limit>
@@ -260,7 +260,7 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 		Per-network away nick override (supports _%nick%_; empty inherits user).
 
 	*-buffextras* true|false|inherit
-		Per-network _*buffextras_ override (_inherit_ uses the user's setting).
+		Per-network _\*buffextras_ override (_inherit_ uses the user's setting).
 
 	*-enabled* [true|false]
 		Enable or disable the network.
@@ -285,7 +285,7 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 	Append a perform command (or insert at 1-based position _N_).
 
 *api network perform remove* <user> <id> <N>
-	Remove the _N_th perform command (1-based).
+	Remove perform command number _N_ (1-based).
 
 *api network perform move* <user> <id> <from> <to>
 	Move a perform command from 1-based position _from_ to _to_.

@@ -8,6 +8,9 @@ for project files only: new Go code goes in a package directory.
 
 - `gofmt -l .` prints nothing.
 - `go build ./... && go vet ./... && go test -race ./...` pass.
+- Every `docs/man/*.scd` renders with `scdoc` (CI checks this). In scdoc,
+  `_` and `*` start formatting: escape a literal one as `\*`, and don't put
+  `_..._` inside a word.
 
 ## Documentation: keep it current in the same change
 

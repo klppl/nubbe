@@ -742,7 +742,7 @@ character.
 
 	*-buffextras* true|false|inherit
 		Override whether stored channel events (JOIN, PART, QUIT, KICK, TOPIC,
-		MODE, NICK) are replayed as _NOTICE_ lines from _*buffextras_ for
+		MODE, NICK) are replayed as _NOTICE_ lines from _\*buffextras_ for
 		clients that do not negotiate _draft/event-playback_. _inherit_ uses
 		the user's setting.
 
@@ -799,7 +799,7 @@ character.
 	are expanded when the command runs after registration and authentication.
 
 *network perform remove* [-network name] <N>
-	Remove the _N_th perform command (1-based).
+	Remove perform command number _N_ (1-based).
 
 *network perform move* [-network name] <from> <to>
 	Move a perform command from 1-based position _from_ to _to_.
@@ -1196,7 +1196,7 @@ character.
 
 	*-buffextras* true|false
 		Opt in to replaying stored channel events (JOIN, PART, QUIT, KICK,
-		TOPIC, MODE, NICK) as _NOTICE_ lines from _*buffextras_ (with original
+		TOPIC, MODE, NICK) as _NOTICE_ lines from _\*buffextras_ (with original
 		_@time_ when _server-time_ is enabled) during backlog and _CHATHISTORY_
 		replay for clients that do not negotiate _draft/event-playback_.
 		Disabled by default.
