@@ -38,6 +38,11 @@ IRCv3 bot mode is passed through: the upstream _BOT_ ISUPPORT token, the
 _bot_ message tag, WHO flags and RPL_WHOISBOT. BouncerServ messages carry the
 _bot_ tag.
 
+When the upstream server renames a channel (_draft/channel-rename_), the
+saved channel and its history are renamed too. Clients with the capability
+receive the RENAME; others receive a PART of the old name and a JOIN of the
+new one.
+
 Clients that enable the _znc.in/playback_ capability get no backlog on
 connection and request it from the *\*playback* service instead, as with ZNC's
 playback module: "PLAY <buffers> [from] [to]" replays the messages and notices

@@ -101,6 +101,9 @@ type Database interface {
 	GetMessageTarget(ctx context.Context, networkID int64, target string) (*MessageTarget, error)
 	ListMessageTargets(ctx context.Context, networkID int64) ([]MessageTarget, error)
 	StoreMessageTarget(ctx context.Context, networkID int64, mt *MessageTarget) error
+	// RenameMessageTarget moves a target's messages and receipts to a new
+	// name, merging them into the new name's when it already has some.
+	RenameMessageTarget(ctx context.Context, networkID int64, oldName, newName string) error
 	StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error)
 	ListMessageLastPerTarget(ctx context.Context, networkID int64, options *MessageOptions) ([]MessageTargetLast, error)
 	ListMessages(ctx context.Context, networkID int64, name string, options *MessageOptions) ([]*irc.Message, error)

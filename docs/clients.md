@@ -56,6 +56,19 @@ Nubbe passes IRCv3 bot mode through: the server's `BOT` mode letter, the
 client that asked). BouncerServ (`*nubbe`) is marked as a bot too: its
 messages carry the `bot` tag for clients with `message-tags`.
 
+## Channel renames
+
+When the IRC server renames a channel (IRCv3 `draft/channel-rename`, for
+example Ergo's `/RENAME`), Nubbe keeps the channel under its new name: the
+saved channel (with its detach settings) and its history move along. Clients
+with `draft/channel-rename` see the rename; other clients see you leave the
+old name and join the new one. A client with the capability can rename a
+channel itself with `/quote RENAME #old #new [reason]` when the server lets
+it. A detached channel stays detached and quiet.
+
+With `message-store fs`, if the new name already has logs for some day, the
+old name's file for that day stays where it was.
+
 ## ZNC playback
 
 Clients made for ZNC's playback module (Textual, WeeChat's `zncplayback.py`,

@@ -96,6 +96,19 @@ a msgid includes the referenced message. An unknown msgid is
   network's `HistoryID` directory, so they survive network renames.
 - `memory`: no chat history.
 
+## Channel renames
+
+`internal/bouncer/channel_rename.go` handles an upstream `RENAME` (the
+`draft/channel-rename` capability is requested upstream and passed through
+to clients). It re-keys `upstreamConn.channels` and `network.channels`,
+stores the saved channel (same row ID, new name) and moves history through
+the optional `msgstore.TargetRenamer`: the db store calls
+`Database.RenameMessageTarget` (message target, read and delivery receipts;
+merged into the new name when it has rows), the fs store moves the target
+directory. Clients without the capability get `PART` + self `JOIN` +
+`forwardChannel`. A channel's auto-detach timer captures its name when
+armed, so a rename re-arms it.
+
 ## Multiline messages
 
 `internal/bouncer/multiline.go`. `draft/multiline` is requested upstream and

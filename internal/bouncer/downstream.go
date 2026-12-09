@@ -284,6 +284,7 @@ var passthroughDownstreamCaps = map[string]string{
 	"message-tags":     "",
 	"multi-prefix":     "",
 
+	"draft/channel-rename":    "",
 	"draft/extended-monitor":  "",
 	"draft/message-redaction": "",
 }

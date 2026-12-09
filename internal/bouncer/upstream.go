@@ -49,6 +49,7 @@ var permanentUpstreamCaps = map[string]bool{
 	"draft/extended-monitor":     true,
 	"draft/message-redaction":    true,
 	"draft/multiline":            true,
+	"draft/channel-rename":       true,
 }
 
 // storableMessageTags is the static list of message tags that will cause
@@ -116,10 +117,12 @@ func (uc *upstreamChannel) updateAutoDetach(dur time.Duration) {
 		return
 	}
 
+	// Read the name now: a channel rename changes it on the user goroutine.
+	name := uc.Name
 	uc.detachTimer = time.AfterFunc(dur, func() {
 		uc.conn.network.user.sendEvent(eventChannelDetach{
 			uc:   uc.conn,
-			name: uc.Name,
+			name: name,
 		})
 	})
 }
@@ -1649,6 +1652,8 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			chMsg.Params[0] = ch
 			uc.produce(ctx, ch, chMsg, 0)
 		}
+	case "RENAME":
+		return uc.handleRename(ctx, msg)
 	case "KICK":
 		var channel, user string
 		if err := parseMessageParams(msg, &channel, &user); err != nil {
