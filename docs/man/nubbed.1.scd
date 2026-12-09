@@ -191,7 +191,9 @@ The following directives are supported:
 	and password, checked by the configured *auth* backend; disabled users
 	cannot log in. Accounts can enroll an authenticator on the web admin
 	two-factor page. Save the one-use recovery codes when enabling it. An
-	administrator can reset enrollment. Users with the admin flag can manage all users, their
+	administrator can reset enrollment. The account configuration page
+	exports JSON and previews an additive import into an existing account.
+	Users with the admin flag can manage all users, their
 	networks and view daemon logs; other users can only edit their own
 	account and manage their own networks. Session cookies are marked
 	_Secure_ on _https+admin_ and _http+admin+unix_ listeners, so the reverse

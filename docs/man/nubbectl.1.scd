@@ -114,6 +114,17 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 *api user delete-upload* <name> <upload-id>
 	Delete a filesystem upload and withdraw its download URL.
 
+*api user export-config* <name> [*-include-secrets*]
+	Output a versioned account configuration document with networks, saved
+	channels, away settings and plugin settings. Add *-include-secrets* to
+	include upstream credentials, perform commands and sensitive settings.
+
+*api user import-config* <name> <file|-> [*-dry-run*] [*-include-secrets*]
+	Add an account configuration from JSON in a file or from standard
+	input. Conflicts abort the transaction. Use *-dry-run* to validate and
+	preview without applying. Both export and import require an explicit
+	*-include-secrets* flag to transfer sensitive settings.
+
 *api user app-passwords* <name>
 	List the account's app password IDs and device names.
 

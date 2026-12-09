@@ -51,7 +51,7 @@ func (update UserUpdate) Apply(u *User) {
 	}
 }
 
-func updateUser(ctx context.Context, db *sql.DB, id int64, update UserUpdate) error {
+func updateUser(ctx context.Context, db configExecutor, id int64, update UserUpdate) error {
 	var assignments []string
 	var args []any
 	set := func(column string, value any) {

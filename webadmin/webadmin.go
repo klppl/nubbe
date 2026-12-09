@@ -169,6 +169,9 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 		s.mux.Handle("POST /users/{username}/two-factor/confirm", s.requireAuth(http.HandlerFunc(s.handleTOTPConfirm)))
 		s.mux.Handle("POST /users/{username}/two-factor/reset", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleTOTPReset))))
 	}
+	s.mux.Handle("GET /users/{username}/config", s.requireAuth(http.HandlerFunc(s.handleAccountConfig)))
+	s.mux.Handle("GET /users/{username}/config/export", s.requireAuth(http.HandlerFunc(s.handleExportAccountConfig)))
+	s.mux.Handle("POST /users/{username}/config/{stage}", s.requireAuth(http.HandlerFunc(s.handleImportAccountConfig)))
 	s.mux.Handle("GET /users/{username}/app-passwords", s.requireAuth(http.HandlerFunc(s.handleAppPasswords)))
 	s.mux.Handle("POST /users/{username}/app-passwords", s.requireAuth(http.HandlerFunc(s.handleCreateAppPassword)))
 	s.mux.Handle("POST /users/{username}/app-passwords/{id}/revoke", s.requireAuth(http.HandlerFunc(s.handleRevokeAppPassword)))

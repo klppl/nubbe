@@ -29,6 +29,8 @@ API subcommands:
   api user create <name> [-password-stdin] [-admin] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user update <name> [-password-stdin] [-password-prompt] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]
   api user delete <name>
+  api user export-config <name> [-include-secrets]
+  api user import-config <name> <file|-> [-dry-run] [-include-secrets]
   api user app-passwords <name>
   api user create-app-password <name> <device-name>
   api user revoke-app-password <name> <id>

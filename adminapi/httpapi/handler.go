@@ -43,6 +43,8 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/v1/users/{username}", h.handleUser)
 	mux.HandleFunc("GET /v1/users/{username}/sessions", h.handleSessions)
 	mux.HandleFunc("DELETE /v1/users/{username}/sessions/{session}", h.handleRevokeSessions)
+	mux.HandleFunc("GET /v1/users/{username}/config", h.handleExportAccountConfig)
+	mux.HandleFunc("POST /v1/users/{username}/config", h.handleImportAccountConfig)
 	mux.HandleFunc("GET /v1/users/{username}/app-passwords", h.handleAppPasswords)
 	mux.HandleFunc("POST /v1/users/{username}/app-passwords", h.handleCreateAppPassword)
 	mux.HandleFunc("DELETE /v1/users/{username}/app-passwords/{id}", h.handleRevokeAppPassword)

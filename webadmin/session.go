@@ -15,15 +15,16 @@ import (
 const tokenBytes = 32
 
 type session struct {
-	ID           string
-	Username     string
-	Identity     adminapi.SessionIdentity
-	CSRFToken    string
-	ExpiresAt    time.Time
-	Since        time.Time
-	IP           string
-	totpSecret   string
-	totpDeadline time.Time
+	ID            string
+	Username      string
+	Identity      adminapi.SessionIdentity
+	CSRFToken     string
+	ExpiresAt     time.Time
+	Since         time.Time
+	IP            string
+	totpSecret    string
+	totpDeadline  time.Time
+	configPreview *accountConfigPreview
 }
 
 type sessionStore struct {
@@ -165,5 +166,37 @@ func (s *sessionStore) setTOTPEnrollment(id, secret string) bool {
 	}
 	session.totpSecret = secret
 	session.totpDeadline = now.Add(10 * time.Minute)
+	return true
+}
+
+type accountConfigPreview struct {
+	username       string
+	checksum       [32]byte
+	includeSecrets bool
+	expires        time.Time
+}
+
+// checkAccountConfigPreview stores the preview or consumes its matching
+// confirmation. The browser holds the document and the session retains only
+// the checksum.
+func (s *sessionStore) checkAccountConfigPreview(id, username string, doc []byte, includeSecrets, preview bool) bool {
+	checksum := sha256.Sum256(doc)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.sessions[id]
+	now := s.now()
+	if session == nil || !now.Before(session.ExpiresAt) {
+		return false
+	}
+	if preview {
+		session.configPreview = &accountConfigPreview{username, checksum, includeSecrets, now.Add(10 * time.Minute)}
+		return true
+	}
+	pending := session.configPreview
+	if pending == nil || !now.Before(pending.expires) || pending.username != username ||
+		pending.checksum != checksum || pending.includeSecrets != includeSecrets {
+		return false
+	}
+	session.configPreview = nil
 	return true
 }

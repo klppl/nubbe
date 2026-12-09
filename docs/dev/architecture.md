@@ -192,3 +192,15 @@ matching sessions on that same goroutine. App-authenticated connections
 can manage their normal IRC networks, but lack IRC admin permissions and
 cannot change the account password, create replacement credentials or delete
 the account. Browser authentication uses the account password.
+
+## Account configuration transfer
+
+Version 1 uses a portable JSON document with settings scoped by their
+position inside the account or a network. It omits local database IDs and
+assigns new network and channel IDs on import. The default export excludes
+credentials, raw perform commands, and secret and unclassified plugin
+values. The import builds and validates a plan on the account goroutine.
+It serializes with plugin setting writes, commits the plan in one database
+transaction, and publishes the new networks and invalidates the settings
+cache only after commit. The web session binds its preview to the document
+checksum and destination account.

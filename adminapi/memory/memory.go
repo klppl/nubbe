@@ -833,3 +833,11 @@ func (*Service) RevokeAppPassword(context.Context, string, string) error {
 }
 
 func (*Service) ResetBrowserTOTP(context.Context, string) error { return adminapi.ErrNotImplemented }
+
+func (*Service) ExportAccountConfig(context.Context, string, bool) (adminapi.AccountConfig, error) {
+	return adminapi.AccountConfig{}, adminapi.ErrNotImplemented
+}
+
+func (*Service) ImportAccountConfig(context.Context, string, adminapi.AccountConfig, adminapi.AccountConfigImportOptions) (adminapi.AccountConfigSummary, error) {
+	return adminapi.AccountConfigSummary{}, adminapi.ErrNotImplemented
+}

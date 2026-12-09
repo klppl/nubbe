@@ -117,3 +117,15 @@ Open **App passwords** on your account to create, list or revoke named IRC
 credentials. The page shows the credential once when you create it. The
 session inventory includes the device name for sessions authenticated with
 an app password. Sign in to the web admin with your account password.
+
+### Import or export an account configuration
+
+Open **Import or export** on the account to download the configuration as
+JSON. Paste a configuration into the import form and preview it before
+applying it. An import adds networks and their channels and plugin settings
+to the account. Resolve conflicts before applying.
+
+The **Include credentials and sensitive settings** checkbox includes
+network credentials, perform commands, and secret or unclassified plugin
+settings. Use **Allow credentials and sensitive settings** to load such a
+document. Protect it like a password.

@@ -15,6 +15,7 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - Upstream SASL PLAIN, SCRAM-SHA-256/512 and EXTERNAL (CertFP)
 - Revocable per-device IRC app passwords
 - Authenticator-based two-factor sign-in for the web admin
+- Per-account configuration import and export with a dry run
 - Administrative audit log in the web admin and CLI
 - History storage summaries and a read-only retention preview
 - Filesystem history stays with the account and network across renames

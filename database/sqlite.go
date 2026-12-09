@@ -587,6 +587,10 @@ func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, 
 func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Network) error {
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()
+	return storeNetworkSqlite(ctx, db.db, userID, network)
+}
+
+func storeNetworkSqlite(ctx context.Context, db configExecutor, userID int64, network *Network) error {
 
 	var saslMechanism, saslPlainUsername, saslPlainPassword sql.NullString
 	if network.SASL.Mechanism != "" {
@@ -638,7 +642,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 
 	var err error
 	if network.ID != 0 {
-		_, err = db.db.ExecContext(ctx, `
+		_, err = db.ExecContext(ctx, `
 			UPDATE Network
 			SET name = :name, addr = :addr, nick = :nick, username = :username,
 				realname = :realname, certfp = :certfp, pass = :pass, connect_commands = :connect_commands,
@@ -653,7 +657,7 @@ func (db *SqliteDB) StoreNetwork(ctx context.Context, userID int64, network *Net
 		historyID := newHistoryID()
 		args = append(args, sql.Named("history_id", historyID))
 		var res sql.Result
-		res, err = db.db.ExecContext(ctx, `
+		res, err = db.ExecContext(ctx, `
 			INSERT INTO Network(user, name, addr, nick, username, realname, certfp, pass,
 				connect_commands, sasl_mechanism, sasl_plain_username,
 				sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
@@ -767,6 +771,10 @@ func (db *SqliteDB) ListChannels(ctx context.Context, networkID int64) ([]Channe
 func (db *SqliteDB) StoreChannel(ctx context.Context, networkID int64, ch *Channel) error {
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()
+	return storeChannelSqlite(ctx, db.db, networkID, ch)
+}
+
+func storeChannelSqlite(ctx context.Context, db configExecutor, networkID int64, ch *Channel) error {
 
 	args := []interface{}{
 		sql.Named("network", networkID),
@@ -784,14 +792,14 @@ func (db *SqliteDB) StoreChannel(ctx context.Context, networkID int64, ch *Chann
 
 	var err error
 	if ch.ID != 0 {
-		_, err = db.db.ExecContext(ctx, `UPDATE Channel
+		_, err = db.ExecContext(ctx, `UPDATE Channel
 			SET network = :network, name = :name, key = :key, detached = :detached,
 				detached_internal_msgid = :detached_internal_msgid, relay_detached = :relay_detached,
 				reattach_on = :reattach_on, detach_after = :detach_after, detach_on = :detach_on
 			WHERE id = :id`, args...)
 	} else {
 		var res sql.Result
-		res, err = db.db.ExecContext(ctx, `INSERT INTO Channel(network, name, key, detached, detached_internal_msgid, relay_detached, reattach_on, detach_after, detach_on)
+		res, err = db.ExecContext(ctx, `INSERT INTO Channel(network, name, key, detached, detached_internal_msgid, relay_detached, reattach_on, detach_after, detach_on)
 			VALUES (:network, :name, :key, :detached, :detached_internal_msgid, :relay_detached, :reattach_on, :detach_after, :detach_on)`, args...)
 		if err != nil {
 			return err

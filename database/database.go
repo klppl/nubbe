@@ -45,6 +45,7 @@ type Database interface {
 	PruneAudit(ctx context.Context, cutoff time.Time) error
 	BrowserTOTP() BrowserTOTPStore
 	AppPasswords() AppPasswordStore
+	ImportAccountConfig(context.Context, int64, *AccountConfigImport) error
 	HistoryUsage(ctx context.Context, username string, cutoff time.Time) ([]HistoryUsage, error)
 	Stats(ctx context.Context) (*DatabaseStats, error)
 

@@ -131,3 +131,26 @@ On the Unix JSON API, list or create credentials with
 `POST /v1/users/{username}/app-passwords` (body `{"name":"phone"}`).
 Delete one with `DELETE /v1/users/{username}/app-passwords/{id}`.
 The existing `POST /v1/authenticate` accepts app passwords for verification.
+
+### Account configuration
+
+```sh
+nubbectl api user export-config alice > alice.json
+nubbectl api user import-config alice-copy alice.json -dry-run
+nubbectl api user import-config alice-copy alice.json
+```
+
+The versioned JSON contains networks, saved channels, plugin settings, and
+away settings. Add `-include-secrets` to both export and import for channel
+keys, network PASS and SASL credentials, proxy authentication, perform
+commands, and secret or unclassified plugin settings. Store that document
+as a credential. Account passwords, app passwords, authenticators, plugin
+runtime data, and chat history are outside the format.
+
+Import adds networks and settings to an existing account. It rejects
+conflicts and applies the entire document in one transaction. Use `-` for
+stdin in place of a filename.
+
+The Unix API uses `GET /v1/users/{username}/config` (optional
+`?include_secrets=true`) and `POST /v1/users/{username}/config`. Send an
+import as `{"config": {...}, "dry_run": true, "include_secrets": false}`.

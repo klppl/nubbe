@@ -413,6 +413,10 @@ func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network
 func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *Network) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()
+	return storeNetworkPostgres(ctx, db.db, userID, network)
+}
+
+func storeNetworkPostgres(ctx context.Context, db configExecutor, userID int64, network *Network) error {
 
 	netName := toNullString(network.Name)
 	nick := toNullString(network.Nick)
@@ -447,7 +451,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 	var err error
 	if network.ID == 0 {
 		historyID := newHistoryID()
-		err = db.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			INSERT INTO "Network" ("user", name, addr, nick, username, realname, certfp, pass, connect_commands,
 				sasl_mechanism, sasl_plain_username, sasl_plain_password, sasl_external_cert,
 				sasl_external_key, auto_away, enabled, tls_insecure_skip_verify, proxy,
@@ -462,7 +466,7 @@ func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *N
 			network.HistoryID = historyID
 		}
 	} else {
-		_, err = db.db.ExecContext(ctx, `
+		_, err = db.ExecContext(ctx, `
 			UPDATE "Network"
 			SET name = $2, addr = $3, nick = $4, username = $5, realname = $6, certfp = $7, pass = $8,
 				connect_commands = $9, sasl_mechanism = $10, sasl_plain_username = $11,
@@ -539,13 +543,17 @@ func (db *PostgresDB) ListChannels(ctx context.Context, networkID int64) ([]Chan
 func (db *PostgresDB) StoreChannel(ctx context.Context, networkID int64, ch *Channel) error {
 	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
 	defer cancel()
+	return storeChannelPostgres(ctx, db.db, networkID, ch)
+}
+
+func storeChannelPostgres(ctx context.Context, db configExecutor, networkID int64, ch *Channel) error {
 
 	key := toNullString(ch.Key)
 	detachAfter := int64(math.Ceil(ch.DetachAfter.Seconds()))
 
 	var err error
 	if ch.ID == 0 {
-		err = db.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			INSERT INTO "Channel" (network, name, key, detached, detached_internal_msgid, relay_detached, reattach_on,
 				detach_after, detach_on)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -553,7 +561,7 @@ func (db *PostgresDB) StoreChannel(ctx context.Context, networkID int64, ch *Cha
 			networkID, ch.Name, key, ch.Detached, toNullString(ch.DetachedInternalMsgID),
 			ch.RelayDetached, ch.ReattachOn, detachAfter, ch.DetachOn).Scan(&ch.ID)
 	} else {
-		_, err = db.db.ExecContext(ctx, `
+		_, err = db.ExecContext(ctx, `
 			UPDATE "Channel"
 			SET name = $2, key = $3, detached = $4, detached_internal_msgid = $5,
 				relay_detached = $6, reattach_on = $7, detach_after = $8, detach_on = $9
