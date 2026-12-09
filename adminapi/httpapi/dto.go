@@ -94,6 +94,42 @@ type NetworkStatus struct {
 	LastError      string             `json:"last_error"`
 	Channels       int                `json:"channels"`
 	ConnectedSince time.Time          `json:"connected_since"`
+	LastConnect    *ConnectInfo       `json:"last_connect,omitempty"`
+}
+
+// ConnectInfo is the JSON representation of adminapi.ConnectInfo.
+type ConnectInfo struct {
+	At         time.Time  `json:"at"`
+	Engine     bool       `json:"engine"`
+	Resumed    bool       `json:"resumed"`
+	Replayed   int        `json:"replayed"`
+	Gap        bool       `json:"gap"`
+	DetachedAt *time.Time `json:"detached_at,omitempty"`
+	Recovered  int        `json:"recovered,omitempty"`
+	Summary    string     `json:"summary"`
+}
+
+func fromConnectInfo(c *adminapi.ConnectInfo) *ConnectInfo {
+	if c == nil {
+		return nil
+	}
+	out := &ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap, Recovered: c.Recovered, Summary: c.Summary()}
+	if !c.DetachedAt.IsZero() {
+		at := c.DetachedAt
+		out.DetachedAt = &at
+	}
+	return out
+}
+
+func (c *ConnectInfo) toAPI() *adminapi.ConnectInfo {
+	if c == nil {
+		return nil
+	}
+	out := &adminapi.ConnectInfo{At: c.At, Engine: c.Engine, Resumed: c.Resumed, Replayed: c.Replayed, Gap: c.Gap, Recovered: c.Recovered}
+	if c.DetachedAt != nil {
+		out.DetachedAt = *c.DetachedAt
+	}
+	return out
 }
 
 // LogRecord is the JSON representation of adminapi.LogRecord.
@@ -300,6 +336,7 @@ func FromNetworkStatus(n adminapi.NetworkStatus) NetworkStatus {
 		LastError:      n.LastError,
 		Channels:       n.Channels,
 		ConnectedSince: n.ConnectedSince,
+		LastConnect:    fromConnectInfo(n.LastConnect),
 	}
 }
 
@@ -310,6 +347,7 @@ func (n NetworkStatus) toAPI() adminapi.NetworkStatus {
 		LastError:      n.LastError,
 		Channels:       n.Channels,
 		ConnectedSince: n.ConnectedSince,
+		LastConnect:    n.LastConnect.toAPI(),
 	}
 }
 

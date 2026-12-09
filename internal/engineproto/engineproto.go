@@ -23,6 +23,10 @@
 //     session is detached: the engine keeps the IRC connection, answers
 //     PINGs, keeps tracking state and buffers what the server sends.
 //   - OpClose ends a session; the engine sends QUIT first.
+//   - With buffer persistence, a detached session's buffer is also saved to
+//     disk. OpConnect with Recover set, for a session the engine no longer
+//     holds, dials a new connection and sends the saved lines first (see
+//     Reply.Recovered).
 //   - When the IRC server closes the connection, the engine closes the
 //     attached stream (nubbed sees EOF and reconnects as usual) or, if
 //     detached, forgets the session.
@@ -89,6 +93,11 @@ type Request struct {
 	Dial *DialOptions `json:"dial,omitempty"`
 	// Quit is the QUIT message sent by OpClose.
 	Quit string `json:"quit,omitempty"`
+	// Recover asks OpConnect to send the lines an engine with buffer
+	// persistence saved for the session when it cannot be resumed (for
+	// example after an engine restart), see Reply.Recovered. An engine
+	// that does not know the field ignores it.
+	Recover bool `json:"recover,omitempty"`
 }
 
 // DialOptions says how to reach the IRC server.
@@ -208,6 +217,20 @@ type Reply struct {
 	LocalAddr  string `json:"local_addr,omitempty"`
 	RemoteAddr string `json:"remote_addr,omitempty"`
 
+	// For OpConnect of a new (not resumed) session with Request.Recover:
+	// Recovered lines saved by buffer persistence follow the reply on the
+	// stream, before live traffic. They were received by an earlier
+	// connection, and carry a "time" tag. RecoveredGap is set if lines
+	// were dropped before they were saved (the buffer overflowed);
+	// RecoveredDetachedAt is when the earlier connection was detached.
+	// Lines received after the engine lost the earlier connection are
+	// missing either way.
+	Recovered           int        `json:"recovered,omitempty"`
+	RecoveredGap        bool       `json:"recovered_gap,omitempty"`
+	RecoveredDetachedAt *time.Time `json:"recovered_detached_at,omitempty"`
+	// RecoveredLines holds the Recovered lines, read by Client.Connect.
+	RecoveredLines []string `json:"-"`
+
 	// For OpList.
 	Sessions []SessionInfo `json:"sessions,omitempty"`
 }
@@ -257,7 +280,9 @@ type SessionInfo struct {
 	DetachedAt  *time.Time `json:"detached_at,omitempty"`
 	Channels    int        `json:"channels"`
 	Buffered    int        `json:"buffered"`
-	Gap         bool       `json:"gap,omitempty"`
+	// BufferedBytes is the size of the Buffered lines.
+	BufferedBytes int  `json:"buffered_bytes,omitempty"`
+	Gap           bool `json:"gap,omitempty"`
 }
 
 // SessionID is the session ID nubbed uses for a network.
@@ -435,11 +460,56 @@ var testHookRoundTripDone func()
 // Connect opens or resumes a session. On success the returned Conn carries
 // IRC lines.
 func (c *Client) Connect(ctx context.Context, session string, dial *DialOptions) (*Conn, *Reply, error) {
-	netConn, r, rep, err := c.roundTrip(ctx, &Request{Op: OpConnect, Session: session, Dial: dial})
+	return c.connect(ctx, &Request{Op: OpConnect, Session: session, Dial: dial})
+}
+
+// ConnectRecover is Connect with Request.Recover set: it reads the
+// recovered lines into Reply.RecoveredLines before returning.
+func (c *Client) ConnectRecover(ctx context.Context, session string, dial *DialOptions) (*Conn, *Reply, error) {
+	return c.connect(ctx, &Request{Op: OpConnect, Session: session, Dial: dial, Recover: true})
+}
+
+func (c *Client) connect(ctx context.Context, req *Request) (*Conn, *Reply, error) {
+	netConn, r, rep, err := c.roundTrip(ctx, req)
 	if err != nil {
 		return nil, nil, err
 	}
+	if rep.Recovered > 0 {
+		timeout := c.Timeout
+		if timeout == 0 {
+			timeout = 30 * time.Second
+		}
+		netConn.SetReadDeadline(time.Now().Add(timeout))
+		for range rep.Recovered {
+			line, err := readStreamLine(r)
+			if err != nil {
+				netConn.Close()
+				return nil, nil, fmt.Errorf("failed to read recovered lines from nubbe-engine: %v", err)
+			}
+			rep.RecoveredLines = append(rep.RecoveredLines, line)
+		}
+		netConn.SetReadDeadline(time.Time{})
+	}
 	return &Conn{Conn: netConn, r: r}, rep, nil
+}
+
+// readStreamLine reads an IRC line ("\r\n" stripped) of at most
+// MaxLineLength bytes.
+func readStreamLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	for {
+		chunk, isPrefix, err := r.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		line = append(line, chunk...)
+		if len(line) > MaxLineLength {
+			return "", fmt.Errorf("line too long")
+		}
+		if !isPrefix {
+			return strings.TrimSuffix(string(line), "\r"), nil
+		}
+	}
 }
 
 // Close ends a session, sending QUIT with the given message.

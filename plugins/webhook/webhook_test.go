@@ -90,8 +90,8 @@ func TestRegisteredAndMetadata(t *testing.T) {
 	if p.Description() == "" {
 		t.Fatal("Description() is empty")
 	}
-	if len(p.Settings()) != 6 {
-		t.Fatalf("len(Settings()) = %d, want 6", len(p.Settings()))
+	if len(p.Settings()) != 10 {
+		t.Fatalf("len(Settings()) = %d, want 10", len(p.Settings()))
 	}
 }
 
@@ -806,14 +806,14 @@ func TestPanelsAndActions(t *testing.T) {
 	ctx := context.Background()
 	aliceReq := plugin.UIRequest{Scope: plugin.ScopeUser, User: "alice"}
 
-	// Non-user scope returns no panels or actions.
-	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}); err != nil || len(panels) != 0 || len(actions) != 0 {
+	// Network scope returns routes and headers panels and actions.
+	if panels, actions, err := env.Manager.PluginUI(ctx, pluginName, plugin.UIRequest{Scope: plugin.ScopeNetwork, User: "alice", Network: "libera"}); err != nil || len(panels) != 2 || len(actions) != 5 {
 		t.Fatalf("network UI = %v, %v, %v", panels, actions, err)
 	}
 
-	// Initial empty counters.
+	// Initial empty counters and user headers panel.
 	panels, actions, err := env.Manager.PluginUI(ctx, pluginName, aliceReq)
-	if err != nil || len(panels) != 1 || panels[0].Title != "Delivery" || len(actions) != 1 || actions[0].Key != "test" {
+	if err != nil || len(panels) != 2 || panels[0].Title != "Delivery" || panels[1].Key != "headers" || len(actions) != 3 || actions[0].Key != "test" {
 		t.Fatalf("initial UI = %+v, %+v, %v", panels, actions, err)
 	}
 	if got := panels[0].Rows[0].Cells; !slices.Equal(got, []string{"0", "0", "0", "0", "—", "—"}) {

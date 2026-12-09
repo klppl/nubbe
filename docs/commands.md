@@ -50,7 +50,7 @@ See [Plugins](plugins/) for what each plugin offers.
 
 | Command | Does |
 |---|---|
-| `network status` | List your networks and their connection state |
+| `network status` | List your networks and their connection state; with [`nubbe-engine`](engine), whether the last connect was resumed, how many buffered lines were replayed or saved messages recovered, and whether messages may have been missed |
 | `network create -addr <host> [-name <name>]` | Add a network |
 | `network update [name] -nick <nick> …` | Change a network (including `-auto-away`, `-away-message`, `-away-delay`, `-away-nick`, `-buffextras`). With filesystem history, renaming fails if the destination already has history. |
 | `network update [name] -proxy socks5://127.0.0.1:9050` | Connect through a SOCKS5 proxy (`-proxy ""` connects directly again) |

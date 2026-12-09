@@ -62,3 +62,30 @@ func listServerSettings(ctx context.Context, db *sql.DB) (map[string]string, err
 	}
 	return out, rows.Err()
 }
+
+func listServerPluginData(ctx context.Context, db *sql.DB, plugin string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, "SELECT key, value FROM server_plugin_data WHERE plugin = $1", plugin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
+func storeServerPluginData(ctx context.Context, db *sql.DB, plugin, key, value string) error {
+	_, err := db.ExecContext(ctx, "INSERT INTO server_plugin_data (plugin, key, value) VALUES ($1, $2, $3) ON CONFLICT (plugin, key) DO UPDATE SET value = excluded.value", plugin, key, value)
+	return err
+}
+
+func deleteServerPluginData(ctx context.Context, db *sql.DB, plugin, key string) error {
+	_, err := db.ExecContext(ctx, "DELETE FROM server_plugin_data WHERE plugin = $1 AND key = $2", plugin, key)
+	return err
+}

@@ -26,16 +26,19 @@ again.
 
 | Plugin | What it does | Like ZNC's |
 |---|---|---|
+| [autoop](autoop) | Auto-op (`+o`) and auto-voice (`+v`) for trusted `nick!user@host` masks | `autoop`, `autovoice` |
 | [autoreply](autoreply) | Replies once to private messages while you're away | `autoreply` |
 | [clientnotify](clientnotify) | Tells you when someone logs in from a new IP | `clientnotify` |
 | [fail2ban](fail2ban) | Blocks IPs after repeated failed logins | `fail2ban` |
 | [fish](fish) | FiSH (Blowfish) encrypted chats, for every client | `crypt` |
-| [highlight](highlight) | Server-wide keyword alerts | |
-| [ignore](ignore) | Drops messages from ignored people before they reach you | |
+| [flooddetach](flooddetach) | Pauses forwarding flooding channels to clients until traffic calms down *(opt-in)* | `flooddetach` |
+| [highlight](highlight) | Personal highlight rules (keywords, regex, channels) and persistent highlight inbox | |
+| [ignore](ignore) | Drops messages from ignored people before they reach you (timed, per-channel, `SILENCE`) | |
+| [kickrejoin](kickrejoin) | Rejoins channels automatically after a kick with delay and max attempts *(opt-in)* | `kickrejoin` |
 | [nickserv](nickserv) | Identifies to NickServ and keeps your nick | `nickserv`, `keepnick` |
 | [qauth](qauth) | Logs in to QuakeNet's Q and hides your host | `q` |
 | [watch](watch) | "Last seen" and join/quit alerts for chosen nicks | `watch`, `seen` |
-| [webhook](webhook) | Push notifications to ntfy, Discord, Slack or any URL | `push` |
+| [webhook](webhook) | Push notifications to ntfy, Discord, Slack or any URL (routing, headers, quiet hours) | `push` |
 
 ## Quick reference
 

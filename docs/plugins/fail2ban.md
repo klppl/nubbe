@@ -53,6 +53,7 @@ fail2ban unban <ip>
 
 ## Good to know
 
-- A successful login clears the IP's failures.
-- Bans live in memory and are cleared on restart.
+- A successful login clears the IP's failures while preserving active bans.
+- Active bans are persisted in Nubbe's database and survive restarts and `fail2ban` config changes (unless an IP is newly added to `allow` or expires).
+- When a Prometheus listener is enabled, `fail2ban` exports `nubbe_plugin_fail2ban_bans_total`, `nubbe_plugin_fail2ban_blocks_total`, and `nubbe_plugin_fail2ban_failures_total`.
 - Behind a proxy, set `accept-proxy-ip` so Nubbe sees real client IPs.

@@ -890,6 +890,9 @@ func handleServiceNetworkStatus(ctx *serviceContext, params []string) error {
 				statuses = append(statuses, "connected")
 			}
 			details = fmt.Sprintf("%v channels", uc.channels.Len())
+			if net.lastConnect != nil && net.lastConnect.Engine {
+				details += "; " + net.lastConnect.Summary()
+			}
 		} else if !net.Enabled {
 			statuses = append(statuses, "disabled")
 		} else {

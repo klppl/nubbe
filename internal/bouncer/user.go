@@ -178,6 +178,9 @@ type network struct {
 	casemap   xirc.CaseMapping
 	// connectedAt is the time conn was set, only meaningful if conn != nil
 	connectedAt time.Time
+	// lastConnect describes how the last connection was set up (nil
+	// before the first one), for network status.
+	lastConnect *adminapi.ConnectInfo
 
 	// engineClosed is closed once stop has ended the network's nubbe-engine
 	// session (or left it detached). prevEngineClosed is the engine-closed
@@ -842,6 +845,7 @@ func (u *user) run() {
 
 			uc.network.conn = uc
 			uc.network.connectedAt = time.Now()
+			uc.network.lastConnect = uc.connectInfo(uc.network.connectedAt)
 			u.updatePluginUpstreamNicks()
 
 			uc.updateAway(ctx)
@@ -872,6 +876,7 @@ func (u *user) run() {
 				u.startResumed(ctx, uc)
 			} else {
 				u.startJoin(ctx, uc, e.delayJoin)
+				uc.deliverRecovered(ctx)
 			}
 		case eventJoinRelease:
 			u.handleJoinRelease(ctx, e)

@@ -57,6 +57,19 @@ On update, omit `-pass` and `-connect-command` to keep their saved values.
 Repeat `-connect-command` for each command in the replacement list. Pass an
 empty string to either flag to clear the corresponding value.
 
+## Engine sessions
+
+`nubbectl engine` talks to the `nubbe-engine` socket directly, even while
+`nubbed` is stopped:
+
+```sh
+nubbectl engine list
+nubbectl engine -socket /run/nubbe-engine/engine.sock list
+nubbectl engine close u1/n2 "Moving servers"
+```
+
+See [Restart without disconnecting](engine#inspecting-sessions).
+
 ## JSON API
 
 The same operations are a REST API on the `unix+adminapi` socket, for your own
@@ -73,6 +86,12 @@ Network creation and update still accept `pass` and `connect_commands`, and
 `POST /v1/users/{username}/networks/{id}/connect-commands` supports ordered
 `add`, `remove`, `move`, `clear` and `replace` edits. Send an empty string or
 empty array, respectively, to clear them.
+
+Network status has `last_connect` once the network has connected since
+`nubbed` started: `engine` (through `nubbe-engine`), `resumed`, `replayed`
+(buffered lines), `recovered` (saved messages recovered after the engine lost
+the connection), `gap` (messages may have been missed), `detached_at`, `at`
+and a readable `summary`.
 
 `proxy` is the SOCKS5 proxy URL (`socks5://[user:pass@]host:port`, empty for
 a direct connection). Responses redact its password as `xxxxx`; sending the

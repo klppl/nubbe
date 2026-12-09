@@ -535,16 +535,19 @@ The following directives are supported:
 	Bundled plugins (see <https://klppl.github.io/nubbe/plugins/> for each
 	one's per-user settings and commands):
 
+	- _autoop_: auto-op (+o) and auto-voice (+v) for trusted nick!user@host masks
 	- _autoreply_: replies once to private messages while the user is away
 	- _clientnotify_: notices when a client logs in from a new IP address
 	- _fail2ban_: bans IP addresses after repeated failed logins
 	- _fish_: FiSH (Blowfish) encryption of channels and private messages
-	- _highlight_: server-wide keyword alerts
-	- _ignore_: drops messages from ignored masks
+	- _flooddetach_: pauses forwarding flooding channels to clients until traffic calms down (opt-in)
+	- _highlight_: server-wide and per-user highlight rules with a persistent highlight inbox
+	- _ignore_: drops messages from ignored masks (timed, per-channel, optional SILENCE)
+	- _kickrejoin_: rejoins channels after a kick with delay and max attempts (opt-in)
 	- _nickserv_: identifies to NickServ and regains the nick
 	- _qauth_: logs in to QuakeNet's Q and sets the hidden host mode
 	- _watch_: last-seen times and alerts for chosen nicks
-	- _webhook_: push notifications to ntfy, Discord, Slack or any URL
+	- _webhook_: push notifications to ntfy, Discord, Slack or any URL (routing, custom headers, quiet hours)
 
 	Only these plugins take options in the block; the others accept none:
 
@@ -553,7 +556,8 @@ The following directives are supported:
 		1024, default 5). *timeout* <duration>: ban duration (default 15m).
 		*window* <duration>: period failures are counted over (default
 		15m). *allow* <ip-or-cidr...>: addresses never banned; may be
-		repeated.
+		repeated. Active bans are persisted in the database across restarts
+		and configuration changes.
 
 	*highlight*
 		*keyword* <text...>: a keyword that triggers a notice from
@@ -793,7 +797,13 @@ character.
 	Show a list of saved networks and their current status. Networks not using
 	certificate-verified TLS are tagged "pinned" (_-certfp_), "TLS unverified"
 	(_-tls-insecure-skip-verify_) or "plain-text" (_irc+insecure://_).
-	Networks with a proxy are tagged "via proxy <host:port>".
+	Networks with a proxy are tagged "via proxy <host:port>". With
+	_upstream-engine_, a connected network also says whether its connection
+	is new or was resumed through *nubbe-engine*(1), how long it was
+	detached, how many buffered lines were replayed, and whether the buffer
+	overflowed so that messages may have been missed. After the engine lost
+	the connection, it says how many saved messages *nubbe-engine*(1)
+	recovered (_-buffer-dir_).
 
 *channel status* [options...]
 	Show a list of saved channels and their current status.

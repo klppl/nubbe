@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"gopkg.in/irc.v4"
@@ -34,9 +35,10 @@ type valueKey struct {
 // Backend is an in-memory plugin.Backend. Every user and network is
 // accepted; configure ClientCounts and NetworkNames as needed.
 type Backend struct {
-	mu     sync.Mutex
-	sent   []Sent
-	values map[valueKey]string
+	mu       sync.Mutex
+	sent     []Sent
+	values   map[valueKey]string
+	counters map[string]*testCounter
 
 	// ClientCounts maps "user/network" (network may be empty) to the value
 	// returned by ClientCount.
@@ -57,6 +59,7 @@ var _ plugin.Backend = (*Backend)(nil)
 func NewBackend() *Backend {
 	return &Backend{
 		values:        make(map[valueKey]string),
+		counters:      make(map[string]*testCounter),
 		ClientCounts:  make(map[string]int),
 		UpstreamNicks: make(map[string]string),
 		NetworkNames:  make(map[string][]string),
@@ -170,6 +173,46 @@ func (b *Backend) Users() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Sorted(maps.Keys(b.NetworkNames))
+}
+
+type testCounter struct {
+	val atomic.Uint64
+}
+
+func (c *testCounter) Inc()         { c.val.Add(1) }
+func (c *testCounter) Add(n uint64) { c.val.Add(n) }
+
+func (b *Backend) PluginCounter(pluginName, name, _ string) plugin.Counter {
+	full, ok := plugin.MetricName(pluginName, name)
+	if !ok {
+		return plugin.NoopCounter()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.counters == nil {
+		b.counters = make(map[string]*testCounter)
+	}
+	c := b.counters[full]
+	if c == nil {
+		c = &testCounter{}
+		b.counters[full] = c
+	}
+	return c
+}
+
+// CounterValue returns the current value of the named plugin counter.
+func (b *Backend) CounterValue(pluginName, name string) uint64 {
+	full, ok := plugin.MetricName(pluginName, name)
+	if !ok {
+		return 0
+	}
+	b.mu.Lock()
+	c := b.counters[full]
+	b.mu.Unlock()
+	if c == nil {
+		return 0
+	}
+	return c.val.Load()
 }
 
 // Env is a plugin loaded into a real plugin.Manager backed by a Backend.

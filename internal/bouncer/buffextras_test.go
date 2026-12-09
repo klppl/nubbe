@@ -80,15 +80,10 @@ func TestServer_buffextrasPlayback(t *testing.T) {
 	uc := mustAccept(t, upstream)
 	defer uc.Close()
 	registerUpstreamConn(t, uc)
-	var sawJoin bool
-	for _, m := range roundtrip(t, uc) {
-		if m.Command == "JOIN" && len(m.Params) > 0 && m.Params[0] == "#go" {
-			sawJoin = true
-		}
-	}
-	if !sawJoin {
-		t.Fatal("upstream did not send JOIN #go")
-	}
+	// The join can be queued after the server answers an upstream PING.
+	readUntil(t, uc, "JOIN #go", func(msg *irc.Message) bool {
+		return msg.Command == "JOIN" && len(msg.Params) > 0 && msg.Params[0] == "#go"
+	}, nil)
 
 	// Complete upstream channel join with existing members carol & mallory.
 	uc.WriteMessage(irc.MustParseMessage(":" + testUsername + "!u@h JOIN #go"))

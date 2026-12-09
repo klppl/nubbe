@@ -35,6 +35,9 @@
 					{{if eq .State "connected"}}
 					<div class="muted">{{.Channels}} channels</div>
 					{{end}}
+					{{if and .LastConnect .LastConnect.Engine}}
+					<div class="{{if .LastConnect.Gap}}err-text{{else}}muted{{end}}">{{.LastConnect.Summary}}</div>
+					{{end}}
 					{{if .LastError}}
 					<div class="err-text">{{.LastError}}</div>
 					{{end}}

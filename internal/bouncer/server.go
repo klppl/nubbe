@@ -193,6 +193,7 @@ type Server struct {
 	fileConfig        *Config
 	settingsOverrides map[string]string
 	pluginData        *pluginDataCache
+	pluginMetrics     pluginMetrics
 	connLimiter       *connLimiter
 	// pluginCtx is cancelled on shutdown, see plugin.Initializer.
 	pluginCtx    context.Context

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -24,6 +25,10 @@ type frame struct {
 	at     time.Time
 	// msg is raw parsed once by readServer, outside the session lock.
 	msg *irc.Message
+	// recovered is set for a line recovered from buffer persistence: it
+	// belongs to an earlier connection, so it is not tracked, and it is
+	// not buffered again.
+	recovered bool
 }
 
 func (f frame) wire() string {
@@ -66,6 +71,11 @@ type session struct {
 	buffer      []frame
 	bufferBytes int
 	gap         bool
+	// file is the buffer file while detached, with buffer persistence.
+	file *os.File
+	// recovered holds lines recovered from buffer persistence, for the
+	// first attach of a new session.
+	recovered *recovered
 }
 
 func (s *session) info() (engineproto.SessionInfo, bool) {
@@ -80,6 +90,8 @@ func (s *session) info() (engineproto.SessionInfo, bool) {
 		Channels:    len(s.state.Channels),
 		Buffered:    len(s.buffer),
 		Gap:         s.gap,
+
+		BufferedBytes: s.bufferBytes,
 	}
 	if !s.detachedAt.IsZero() {
 		at := s.detachedAt
@@ -126,7 +138,21 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		LocalAddr:  s.upstream.LocalAddr().String(),
 		RemoteAddr: s.upstream.RemoteAddr().String(),
 	}
+	if rec := s.recovered; rec != nil {
+		s.recovered = nil
+		st.queue = append(rec.frames, st.queue...)
+		for _, f := range rec.frames {
+			st.bytes += len(f.raw)
+		}
+		reply.Recovered = len(rec.frames)
+		reply.RecoveredGap = rec.gap
+		if !rec.detachedAt.IsZero() {
+			at := rec.detachedAt
+			reply.RecoveredDetachedAt = &at
+		}
+	}
 	if !s.detachedAt.IsZero() {
+		s.persistRemove()
 		s.state = s.resumeState()
 		state := s.state.clone().SessionState
 		state.DetachedAt = s.detachedAt
@@ -134,6 +160,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		state.Gap = s.gap
 		reply.Resumed = true
 		reply.State = &state
+		s.engine.counters.resumes.Add(1)
 	}
 	s.snapshot = tracker{}
 	s.buffer = nil
@@ -263,7 +290,9 @@ func (s *session) delivered(st *stream, f frame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.attached == st {
-		s.state.track(rawMessage(f.raw), f.msg)
+		if !f.recovered {
+			s.state.track(rawMessage(f.raw), f.msg)
+		}
 		st.bytes -= len(f.wire())
 		st.queue[0] = frame{}
 		st.queue = st.queue[1:]
@@ -290,6 +319,7 @@ func (s *session) detach(pending []frame, overflow bool) []string {
 	if !overflow {
 		s.snapshot = s.state.clone()
 	}
+	s.persistOpen()
 	var pongs []string
 	for _, f := range pending {
 		if pong := s.bufferFrame(f); pong != "" {
@@ -300,6 +330,9 @@ func (s *session) detach(pending []frame, overflow bool) []string {
 }
 
 func (s *session) bufferFrame(f frame) string {
+	if f.recovered {
+		return "" // not delivered to the stream that ended: dropped
+	}
 	msg := f.msg
 	if msg != nil && msg.Command == "PING" {
 		pong := irc.Message{Command: "PONG", Params: msg.Params}
@@ -318,10 +351,13 @@ func (s *session) bufferFrame(f frame) string {
 		s.bufferBytes = 0
 		s.snapshot = tracker{}
 		s.gap = true
+		s.engine.counters.bufferGaps.Add(1)
+		s.persistOpen() // the header records the gap
 		return ""
 	}
 	s.buffer = append(s.buffer, f)
 	s.bufferBytes += len(f.replay)
+	s.persistWrite(f.replay)
 	return ""
 }
 
@@ -344,6 +380,7 @@ func (s *session) readServer() {
 	s.abortUpstream()
 	s.mu.Lock()
 	s.dead = true
+	s.persistClose() // kept for a later connect to recover
 	st := s.attached
 	if st != nil {
 		st.ending = true
@@ -428,6 +465,7 @@ func (s *session) watchLiveness(interval, timeout time.Duration) {
 			timer.Reset(interval - idle)
 		case idle >= interval+timeout && pingedAt == last:
 			s.engine.options.Logger.Warn("IRC upstream ping timeout, closing connection", "session", s.id, "addr", s.addr)
+			s.engine.counters.pingTimeouts.Add(1)
 			s.abortUpstream()
 			return
 		case pingedAt != last:
@@ -480,6 +518,7 @@ func (s *session) queueFrame(f frame) []string {
 			st.bytes+len(f.raw) > max(DefaultBufferBytes, s.engine.options.BufferBytes) {
 			st.stop()
 			s.attached = nil
+			s.engine.counters.bufferGaps.Add(1)
 			pongs = s.detach(st.queue, true)
 			if pong := s.bufferFrame(f); pong != "" {
 				pongs = append(pongs, pong)

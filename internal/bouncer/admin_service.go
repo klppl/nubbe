@@ -824,6 +824,10 @@ func liveUserStatus(u *user) *adminapi.UserStatus {
 		if net.lastError != nil {
 			ns.LastError = net.lastError.Error()
 		}
+		if net.lastConnect != nil {
+			info := *net.lastConnect
+			ns.LastConnect = &info
+		}
 		st.Networks = append(st.Networks, ns)
 	}
 	sortNetworkStatuses(st.Networks)

@@ -22,9 +22,9 @@ all your devices share one IRC identity, with the admin comfort of ZNC.
 - View and revoke active IRC and browser sessions
 - Filesystem uploads with storage quotas, expiry and removal
 - Web admin for users, networks, channels, plugins, logs and traffic
-- Plugins loaded live: FiSH, NickServ, QuakeNet Q, ignore, webhooks, fail2ban, …
+- Plugins loaded live: FiSH, NickServ, QuakeNet Q, highlight inbox, ignore, webhooks, fail2ban, autoop, kickrejoin, flooddetach, …
 - Control from any client with `/msg *nubbe`, or from scripts with `nubbectl`
-- Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC
+- Optional `nubbe-engine` daemon to restart or upgrade without disconnecting IRC, with Prometheus metrics, resume diagnostics and optional on-disk buffers
 - [Backup and restore guide](https://klppl.github.io/nubbe/backup) for SQLite, PostgreSQL, history and uploads
 - Static binaries and a container image for amd64 and arm64
 

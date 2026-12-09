@@ -1401,3 +1401,12 @@ func (db *PostgresDB) DeleteServerSetting(ctx context.Context, key string) error
 	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
 	return err
 }
+func (db *PostgresDB) ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error) {
+	return listServerPluginData(ctx, db.db, plugin)
+}
+func (db *PostgresDB) StoreServerPluginData(ctx context.Context, plugin, key, value string) error {
+	return storeServerPluginData(ctx, db.db, plugin, key, value)
+}
+func (db *PostgresDB) DeleteServerPluginData(ctx context.Context, plugin, key string) error {
+	return deleteServerPluginData(ctx, db.db, plugin, key)
+}
