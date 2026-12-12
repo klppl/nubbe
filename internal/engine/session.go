@@ -133,10 +133,11 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		gapUntilReply: s.gap,
 	}
 	reply := &engineproto.Reply{
-		Version:    version,
-		OK:         true,
-		LocalAddr:  s.upstream.LocalAddr().String(),
-		RemoteAddr: s.upstream.RemoteAddr().String(),
+		Version:       version,
+		EngineVersion: s.engine.options.Version,
+		OK:            true,
+		LocalAddr:     s.upstream.LocalAddr().String(),
+		RemoteAddr:    s.upstream.RemoteAddr().String(),
 	}
 	if rec := s.recovered; rec != nil {
 		s.recovered = nil

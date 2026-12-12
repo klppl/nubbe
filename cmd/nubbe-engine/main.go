@@ -67,6 +67,7 @@ func run() error {
 	if *debug {
 		level = slog.LevelDebug
 	}
+	options.Version = Version
 	options.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -133,6 +133,9 @@ With *-metrics-listen*, nubbe-engine exports:
 
 Go runtime and process metrics are exported as well.
 
+Session queries report the running engine build version. Engines from 0.6 or
+earlier omit it.
+
 Use *nubbectl engine list* and *nubbectl engine close* (see *nubbectl*(1))
 to inspect and close sessions over the socket.
 

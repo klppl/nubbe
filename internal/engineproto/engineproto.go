@@ -204,10 +204,12 @@ func (o *TLSOptions) Config() (*tls.Config, error) {
 
 // Reply is sent by the engine.
 type Reply struct {
-	Version int    `json:"v"`
-	OK      bool   `json:"ok"`
-	Code    string `json:"code,omitempty"`
-	Error   string `json:"error,omitempty"`
+	// EngineVersion is the engine build version. Older engines omit it.
+	EngineVersion string `json:"engine_version,omitempty"`
+	Version       int    `json:"v"`
+	OK            bool   `json:"ok"`
+	Code          string `json:"code,omitempty"`
+	Error         string `json:"error,omitempty"`
 
 	// For OpConnect.
 	Resumed bool          `json:"resumed,omitempty"`
@@ -523,10 +525,19 @@ func (c *Client) Close(ctx context.Context, session, quit string) error {
 
 // List returns the engine's sessions.
 func (c *Client) List(ctx context.Context) ([]SessionInfo, error) {
+	rep, err := c.ListWithVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rep.Sessions, nil
+}
+
+// ListWithVersion returns the engine's sessions and build version in its reply.
+func (c *Client) ListWithVersion(ctx context.Context) (*Reply, error) {
 	netConn, _, rep, err := c.roundTrip(ctx, &Request{Op: OpList})
 	if err != nil {
 		return nil, err
 	}
 	netConn.Close()
-	return rep.Sessions, nil
+	return rep, nil
 }

@@ -41,6 +41,7 @@ const (
 
 // Options configure an Engine. Zero buffer limits mean the defaults.
 type Options struct {
+	Version     string // engine build version reported to clients
 	BufferLines int
 	BufferBytes int
 	MaxDetach   time.Duration
@@ -319,7 +320,7 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		slices.SortFunc(infos, func(a, b engineproto.SessionInfo) int {
 			return strings.Compare(a.Session, b.Session)
 		})
-		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, OK: true, Sessions: infos})
+		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, EngineVersion: e.options.Version, OK: true, Sessions: infos})
 	default:
 		replyError(conn, version, engineproto.CodeBadRequest, fmt.Errorf("unknown operation %q", req.Op))
 	}

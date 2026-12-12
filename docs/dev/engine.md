@@ -40,6 +40,9 @@ sends host names unresolved to the proxy.
 | `close` (`OpClose`) | `session`, optional `quit` | Sends `QUIT` upstream, closes the session, replies `ok: true` |
 | `list` (`OpList`) | — | Replies with `sessions` (`[]SessionInfo`, including `buffered_bytes`) for admin inspection and `nubbectl engine list` |
 
+Successful `connect` and `list` replies include the optional `engine_version`
+build version. Older clients ignore it, and older engines omit it.
+
 Failed replies return `ok: false` with a `code` (`bad_request`, `version`,
 `dial_failed`, `not_found`, `internal`) and human-readable `error`. A
 `connect` that loses a race with engine shutdown (dialed, but quit before it

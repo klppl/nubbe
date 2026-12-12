@@ -104,6 +104,9 @@ docker compose up -d --no-deps nubbe
 The new `nubbe` container attaches to every existing session and replays any
 lines buffered during the restart.
 
+The engine responds to session queries with its build version. Engines
+from 0.6 or earlier omit this information.
+
 ## Engine flags
 
 Pass flags as the container `command:` or on the command line when running
