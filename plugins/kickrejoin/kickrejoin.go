@@ -15,6 +15,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const (
@@ -228,7 +229,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		if msg.Prefix != nil && len(msg.Params) >= 1 && msg.Params[0] != "" {
 			own := p.ownNick(ev)
 			if own != "" && foldEqual(own, msg.Prefix.Name) {
-				ck := chanKey{ev.User, ev.Network, fold(msg.Params[0])}
+				ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(msg.Params[0])}
 				p.mu.Lock()
 				if st := p.states[ck]; st != nil {
 					if st.timer != nil {
@@ -243,7 +244,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	case "471", "473", "474", "475":
 		// ERR_CHANNELISFULL, ERR_INVITEONLYCHAN, ERR_BANNEDFROMCHAN, ERR_BADCHANNELKEY
 		if len(msg.Params) >= 2 && msg.Params[1] != "" {
-			ck := chanKey{ev.User, ev.Network, fold(msg.Params[1])}
+			ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(msg.Params[1])}
 			p.mu.Lock()
 			if st := p.states[ck]; st != nil {
 				if st.timer != nil {
@@ -277,7 +278,7 @@ func (p *Plugin) handleKick(ev *plugin.MessageEvent) {
 	delaySecs := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyDelay), defaultDelaySecs, minDelaySecs, maxDelaySecs)
 	maxAttempts := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyMaxAttempts), defaultMaxAttempts, 1, maxMaxAttempts)
 
-	ck := chanKey{ev.User, ev.Network, fold(channel)}
+	ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(channel)}
 	now := p.now().UTC()
 
 	p.mu.Lock()
@@ -360,7 +361,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	p.mu.Unlock()
 
 	slices.SortFunc(items, func(a, b rowData) int {
-		return strings.Compare(fold(a.channel), fold(b.channel))
+		return strings.Compare(ircutil.FoldUTF8(a.channel), ircutil.FoldUTF8(b.channel))
 	})
 
 	rows := make([]plugin.PanelRow, 0, len(items))
@@ -408,57 +409,15 @@ func channelAllowed(ch, filterRaw string) bool {
 	if len(pats) == 0 {
 		return true
 	}
-	folded := fold(ch)
+	folded := ircutil.FoldUTF8(ch)
 	for _, pat := range pats {
-		if globMatch(fold(pat), folded) {
+		if ircutil.GlobMatch(ircutil.FoldUTF8(pat), folded) {
 			return true
 		}
 	}
 	return false
 }
 
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
-}
-
-func fold(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		case r == '[':
-			return '{'
-		case r == ']':
-			return '}'
-		case r == '\\':
-			return '|'
-		case r == '~':
-			return '^'
-		}
-		return r
-	}, s)
-}
-
 func foldEqual(a, b string) bool {
-	return fold(a) == fold(b)
+	return ircutil.FoldUTF8(a) == ircutil.FoldUTF8(b)
 }
