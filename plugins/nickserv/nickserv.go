@@ -25,6 +25,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const pluginName = "nickserv"
@@ -160,28 +161,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 
 func sessionKey(user, network string) string { return user + "\x00" + network }
 
-// ircLower lowercases s with RFC 1459 casemapping, the most permissive of
-// the common casemappings, for comparing nicks.
-func ircLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		switch {
-		case c >= 'A' && c <= 'Z':
-			b[i] = c + ('a' - 'A')
-		case c == '[':
-			b[i] = '{'
-		case c == ']':
-			b[i] = '}'
-		case c == '\\':
-			b[i] = '|'
-		case c == '~':
-			b[i] = '^'
-		}
-	}
-	return string(b)
-}
-
-func nickEqual(a, b string) bool { return ircLower(a) == ircLower(b) }
+func nickEqual(a, b string) bool { return ircutil.Fold(a) == ircutil.Fold(b) }
 
 // validServiceNick ensures the NickServ target is a single IRC nick and cannot
 // send credentials to a channel or multiple comma-separated targets.
@@ -608,7 +588,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	case s.phase == phaseIdentifying && containsAny(lower, failureMarkers):
 		p.failLocked(ev.User, ev.Network, s, strings.TrimSpace(text))
-	case s.ghostPending && containsAny(lower, ghostMarkers) && strings.Contains(ircLower(text), ircLower(s.desired)):
+	case s.ghostPending && containsAny(lower, ghostMarkers) && strings.Contains(ircutil.Fold(text), ircutil.Fold(s.desired)):
 		if s.ghostTimer != nil {
 			s.ghostTimer.Stop()
 		}
