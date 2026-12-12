@@ -606,3 +606,194 @@ func TestSqliteTargetCacheInvalidationAndConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestSqliteListMessageLastPerTargetMatchesLegacy(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sdb := db.(*SqliteDB)
+
+	ctx := context.Background()
+	user := &User{Username: "alice"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	net1 := NewNetwork("irc+insecure://one.example")
+	if err := db.StoreNetwork(ctx, user.ID, net1); err != nil {
+		t.Fatal(err)
+	}
+	net2 := NewNetwork("irc+insecure://two.example")
+	if err := db.StoreNetwork(ctx, user.ID, net2); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	ts := func(min int) string {
+		return base.Add(time.Duration(min) * time.Minute).Format(sqliteTimeLayout)
+	}
+
+	// Empty target (no messages at all).
+	if err := db.StoreMessageTarget(ctx, net1.ID, &MessageTarget{Target: "#empty", Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Event-only target (JOIN, text IS NULL).
+	if _, err := db.StoreMessages(ctx, net1.ID, "#events-only", []*irc.Message{{
+		Tags:    irc.Tags{"time": ts(5)},
+		Prefix:  &irc.Prefix{Name: "bob"},
+		Command: "JOIN",
+		Params:  []string{"#events-only"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Target with PRIVMSG followed by later JOIN event, plus out-of-order older PRIVMSG.
+	if _, err := db.StoreMessages(ctx, net1.ID, "#mixed", []*irc.Message{
+		{
+			Tags:    irc.Tags{"time": ts(20)},
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "PRIVMSG",
+			Params:  []string{"#mixed", "latest privmsg"},
+		},
+		{
+			Tags:    irc.Tags{"time": ts(10)}, // out-of-order older time with higher id
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "PRIVMSG",
+			Params:  []string{"#mixed", "older privmsg"},
+		},
+		{
+			Tags:    irc.Tags{"time": ts(30)},
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "JOIN",
+			Params:  []string{"#mixed"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Normal targets with distinct latest times.
+	if _, err := db.StoreMessages(ctx, net1.ID, "#early", []*irc.Message{{
+		Tags:    irc.Tags{"time": ts(1)},
+		Prefix:  &irc.Prefix{Name: "bob"},
+		Command: "PRIVMSG",
+		Params:  []string{"#early", "hi"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StoreMessages(ctx, net1.ID, "#late", []*irc.Message{{
+		Tags:    irc.Tags{"time": ts(40)},
+		Prefix:  &irc.Prefix{Name: "bob"},
+		Command: "PRIVMSG",
+		Params:  []string{"#late", "latest"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Another network (must not leak into net1).
+	if _, err := db.StoreMessages(ctx, net2.ID, "#other", []*irc.Message{{
+		Tags:    irc.Tags{"time": ts(50)},
+		Prefix:  &irc.Prefix{Name: "bob"},
+		Command: "PRIVMSG",
+		Params:  []string{"#other", "other"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run the legacy correlated subquery directly for comparison.
+	runLegacy := func(opts *MessageOptions) []MessageTargetLast {
+		t.Helper()
+		inner := `SELECT time FROM Message WHERE target = MessageTarget.id `
+		if !opts.Events {
+			inner += `AND text IS NOT NULL `
+		}
+		inner += `ORDER BY time DESC LIMIT 1`
+		q := `SELECT target, (` + inner + `) latest FROM MessageTarget WHERE network = :network `
+		if !opts.AfterTime.IsZero() {
+			q += `AND latest > :after `
+		}
+		if !opts.BeforeTime.IsZero() {
+			q += `AND latest < :before `
+		}
+		if opts.TakeLast {
+			q += `ORDER BY latest DESC `
+		} else {
+			q += `ORDER BY latest ASC `
+		}
+		q += `LIMIT :limit`
+		rows, err := sdb.db.QueryContext(ctx, q,
+			sql.Named("network", net1.ID),
+			sql.Named("after", sqliteTime{opts.AfterTime}),
+			sql.Named("before", sqliteTime{opts.BeforeTime}),
+			sql.Named("limit", opts.Limit),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []MessageTargetLast
+		for rows.Next() {
+			var mt MessageTargetLast
+			var tm sqliteTime
+			if err := rows.Scan(&mt.Name, &tm); err != nil {
+				t.Fatal(err)
+			}
+			mt.LatestMessage = tm.Time
+			out = append(out, mt)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if opts.TakeLast {
+			for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+		return out
+	}
+
+	cases := []struct {
+		name string
+		opts MessageOptions
+	}{
+		{"all_asc_no_events", MessageOptions{Limit: 10, Events: false}},
+		{"all_desc_no_events", MessageOptions{Limit: 10, Events: false, TakeLast: true}},
+		{"all_asc_events", MessageOptions{Limit: 10, Events: true}},
+		{"all_desc_events", MessageOptions{Limit: 10, Events: true, TakeLast: true}},
+		{"after_no_events", MessageOptions{AfterTime: base.Add(2 * time.Minute), Limit: 10}},
+		{"after_events", MessageOptions{AfterTime: base.Add(2 * time.Minute), Limit: 10, Events: true}},
+		{"before_no_events", MessageOptions{BeforeTime: base.Add(35 * time.Minute), Limit: 10}},
+		{"before_events", MessageOptions{BeforeTime: base.Add(35 * time.Minute), Limit: 10, Events: true}},
+		{"window_take_last_limit2", MessageOptions{AfterTime: base, BeforeTime: base.Add(45 * time.Minute), Limit: 2, TakeLast: true}},
+		{"window_asc_limit2_events", MessageOptions{AfterTime: base, BeforeTime: base.Add(45 * time.Minute), Limit: 2, Events: true}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := runLegacy(&tc.opts)
+			got, err := db.ListMessageLastPerTarget(ctx, net1.ID, &tc.opts)
+			if err != nil {
+				t.Fatalf("ListMessageLastPerTarget: %v", err)
+			}
+			// Compare exact count, timestamps, and names (for equal NULL timestamps, compare sets).
+			if len(got) != len(want) {
+				t.Fatalf("len = %d, want %d\ngot:  %+v\nwant: %+v", len(got), len(want), got, want)
+			}
+			for i := range got {
+				if !got[i].LatestMessage.Equal(want[i].LatestMessage) {
+					t.Fatalf("idx %d time = %v, want %v\ngot:  %+v\nwant: %+v", i, got[i].LatestMessage, want[i].LatestMessage, got, want)
+				}
+				if !got[i].LatestMessage.IsZero() && got[i].Name != want[i].Name {
+					t.Fatalf("idx %d name = %q, want %q\ngot:  %+v\nwant: %+v", i, got[i].Name, want[i].Name, got, want)
+				}
+			}
+			// Also verify exact name set match (covers zero-time ties).
+			gotNames := make(map[string]int, len(got))
+			wantNames := make(map[string]int, len(want))
+			for i := range got {
+				gotNames[got[i].Name]++
+				wantNames[want[i].Name]++
+			}
+			if fmt.Sprint(gotNames) != fmt.Sprint(wantNames) {
+				t.Fatalf("name sets differ: got=%v want=%v", gotNames, wantNames)
+			}
+		})
+	}
+}

@@ -1503,43 +1503,41 @@ func (db *SqliteDB) ListMessageLastPerTarget(ctx context.Context, networkID int6
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()
 
-	innerQuery := `
-		SELECT time
-		FROM Message
-		WHERE target = MessageTarget.id `
-	if !options.Events {
-		innerQuery += `AND text IS NOT NULL `
-	}
-	innerQuery += `
-		ORDER BY time DESC
-		LIMIT 1
-	`
-
+	args := []any{networkID}
 	query := `
-		SELECT target, (` + innerQuery + `) latest
-		FROM MessageTarget
-		WHERE network = :network `
+		SELECT t.target, MAX(m.time) AS latest
+		FROM MessageTarget AS t
+		LEFT JOIN Message AS m ON m.target = t.id`
+	if !options.Events {
+		query += ` AND m.text IS NOT NULL`
+	}
+	query += `
+		WHERE t.network = ?
+		GROUP BY t.id`
+
+	var having []string
 	if !options.AfterTime.IsZero() {
 		// compares time strings by lexicographical order
-		query += `AND latest > :after `
+		having = append(having, `MAX(m.time) > ?`)
+		args = append(args, sqliteTime{options.AfterTime})
 	}
 	if !options.BeforeTime.IsZero() {
 		// compares time strings by lexicographical order
-		query += `AND latest < :before `
+		having = append(having, `MAX(m.time) < ?`)
+		args = append(args, sqliteTime{options.BeforeTime})
+	}
+	if len(having) > 0 {
+		query += ` HAVING ` + strings.Join(having, ` AND `)
 	}
 	if options.TakeLast {
-		query += `ORDER BY latest DESC `
+		query += ` ORDER BY latest DESC`
 	} else {
-		query += `ORDER BY latest ASC `
+		query += ` ORDER BY latest ASC`
 	}
-	query += `LIMIT :limit`
+	query += ` LIMIT ?`
+	args = append(args, options.Limit)
 
-	rows, err := db.db.QueryContext(ctx, query,
-		sql.Named("network", networkID),
-		sql.Named("after", sqliteTime{options.AfterTime}),
-		sql.Named("before", sqliteTime{options.BeforeTime}),
-		sql.Named("limit", options.Limit),
-	)
+	rows, err := db.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
