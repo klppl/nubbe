@@ -50,14 +50,14 @@ const (
 	DriverOAuth2   = Driver("oauth2")
 )
 
-func New(driver Driver, source string) (*Authenticator, error) {
+func New(ctx context.Context, driver Driver, source string) (*Authenticator, error) {
 	switch driver {
 	case DriverInternal:
 		return NewInternal(), nil
 	case DriverHTTP:
 		return newHTTP(source)
 	case DriverOAuth2:
-		return newOAuth2(source)
+		return newOAuth2(ctx, source)
 	case DriverPAM:
 		return newPAM()
 	default:

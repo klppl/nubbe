@@ -51,8 +51,8 @@ func main() {
 	flag.StringVar(&configPath, "config", "", "path to configuration file")
 	flag.Parse()
 
-	quasselDbPath := flag.Arg(0)
-	if quasselDbPath == "" {
+	quasselDBPath := flag.Arg(0)
+	if quasselDBPath == "" {
 		flag.Usage()
 		os.Exit(1)
 	}
@@ -76,7 +76,7 @@ func main() {
 
 	// TODO(arsen): this should be able to handle SQLite QuasselCore DBs,
 	// but I haven't had the opportunity to implement that yet
-	qdb, err := sql.Open("postgres", quasselDbPath)
+	qdb, err := sql.Open("postgres", quasselDBPath)
 	if err != nil {
 		log.Fatalf("failed to open Quassel database: %v", err)
 	}
@@ -117,9 +117,9 @@ func main() {
 			"Processing network (id=%v, owner=%v, server=%v, identity=%v, nick=%v): %s",
 			network.ID,
 			network.OwnerUsername,
-			network.IrcServerId,
-			network.IdentityId,
-			network.NickId,
+			network.IRCServerID,
+			network.IdentityID,
+			network.NickID,
 			network.Name,
 		)
 		if networkMap[network.ID] != nil {
@@ -128,7 +128,7 @@ func main() {
 		}
 
 		schema := "irc"
-		if network.UseSsl {
+		if network.UseSSL {
 			schema = "ircs"
 		}
 		newNetAddr := fmt.Sprintf(
@@ -153,7 +153,7 @@ func main() {
 			newNet.ConnectCommands = append(newNet.ConnectCommands, cmd)
 		}
 
-		if network.SslKey != nil && network.SslCert != nil {
+		if network.SSLKey != nil && network.SSLCert != nil {
 			// If we have any keys present, enable SASL
 			// EXTERNAL.  This mechanism is used even for
 			// servers that (like OFTC) do not support SASL
@@ -161,20 +161,20 @@ func main() {
 			// with client certificates anyway.
 			newNet.SASL.Mechanism = "EXTERNAL"
 			newNet.SASL.External.CertBlob =
-				maybeDecodePem(network.SslCert)
+				maybeDecodePEM(network.SSLCert)
 			newNet.SASL.External.PrivKeyBlob =
-				maybeConvertPkcs1to8(maybeDecodePem(network.SslKey))
-		} else if network.SaslAccount != "" && network.SaslPassword != "" {
+				maybeConvertPKCS1To8(maybeDecodePEM(network.SSLKey))
+		} else if network.SASLAccount != "" && network.SASLPassword != "" {
 			newNet.SASL.Mechanism = "PLAIN"
-			newNet.SASL.Plain.Username = network.SaslAccount
-			newNet.SASL.Plain.Password = network.SaslPassword
-		} else if network.UseSasl {
+			newNet.SASL.Plain.Username = network.SASLAccount
+			newNet.SASL.Plain.Password = network.SASLPassword
+		} else if network.UseSASL {
 			log.Printf("Cannot handle SASL for this one?")
 		}
 
 		newNet.AutoAway = network.AutoAway
 
-		if err := db.StoreNetwork(ctx, userMap[network.OwnerId].ID, newNet); err != nil {
+		if err := db.StoreNetwork(ctx, userMap[network.OwnerID].ID, newNet); err != nil {
 			log.Fatalf("failed to store net: %v", err)
 		}
 
@@ -227,7 +227,7 @@ func main() {
 	}
 
 	err = loadMessages(qdb, func(quasM *QuasselBacklogRow) {
-		m := quasM.convertToIrcMsg()
+		m := quasM.convertToIRCMsg()
 		if m == nil {
 			return
 		}
@@ -357,18 +357,18 @@ func loadUsers(qdb *sql.DB, f func(id int64, username string)) error {
 
 type QuasselNetwork struct {
 	ID          int64
-	IdentityId  int
-	NickId      int
-	IrcServerId int
+	IdentityID  int
+	NickID      int
+	IRCServerID int
 
 	OwnerUsername string
-	OwnerId       int64
+	OwnerID       int64
 	Name          string
 
 	// ircserver cols
 	Hostname string
 	Port     int
-	UseSsl   bool
+	UseSSL   bool
 
 	Nick     string
 	Realname string
@@ -380,11 +380,11 @@ type QuasselNetwork struct {
 	// No cert fingerprint :-(
 
 	// SASL
-	UseSasl      bool
-	SaslAccount  string
-	SaslPassword string
-	SslCert      []byte
-	SslKey       []byte
+	UseSASL      bool
+	SASLAccount  string
+	SASLPassword string
+	SSLCert      []byte
+	SSLKey       []byte
 
 	AutoAway bool
 }
@@ -425,16 +425,17 @@ func loadNetworks(qdb *sql.DB, f func(*QuasselNetwork)) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 
 	for rows.Next() {
 		var network QuasselNetwork
-		err := rows.Scan(&network.ID, &network.IdentityId, &network.NickId,
-			&network.IrcServerId, &network.OwnerUsername, &network.OwnerId,
-			&network.Name, &network.Hostname, &network.Port, &network.UseSsl,
+		err := rows.Scan(&network.ID, &network.IdentityID, &network.NickID,
+			&network.IRCServerID, &network.OwnerUsername, &network.OwnerID,
+			&network.Name, &network.Hostname, &network.Port, &network.UseSSL,
 			&network.Nick, &network.Realname, &network.UseAutoIdentify,
 			&network.AutoIdentifyService, &network.AutoIdentifyPassword,
-			&network.UseSasl, &network.SaslAccount, &network.SaslPassword,
-			&network.SslCert, &network.SslKey, &network.AutoAway)
+			&network.UseSASL, &network.SASLAccount, &network.SASLPassword,
+			&network.SSLCert, &network.SSLKey, &network.AutoAway)
 		if err != nil {
 			return err
 		}
@@ -460,6 +461,7 @@ func loadChannels(qdb *sql.DB, f func(*QuasselBuffer)) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 
 	for rows.Next() {
 		var channel QuasselBuffer
@@ -506,7 +508,7 @@ func loadMessages(qdb *sql.DB, f func(*QuasselBacklogRow)) error {
 	for rows.Next() {
 		var row QuasselBacklogRow
 		err := rows.Scan(&row.MessageID, &row.Message, &row.Time, &row.Type,
-			&row.Sender, &row.BufferName, &row.BufferId, &row.BufferType,
+			&row.Sender, &row.BufferName, &row.BufferID, &row.BufferType,
 			&row.UserID, &row.NetworkID)
 		if err != nil {
 			return err
@@ -517,9 +519,9 @@ func loadMessages(qdb *sql.DB, f func(*QuasselBacklogRow)) error {
 	return rows.Err()
 }
 
-// Given PEM contents in maybePem, return decoded body.
-func maybeDecodePem(maybePem []byte) []byte {
-	p, rest := pem.Decode(maybePem)
+// Given PEM contents in maybePEM, return decoded body.
+func maybeDecodePEM(maybePEM []byte) []byte {
+	p, rest := pem.Decode(maybePEM)
 	if p == nil {
 		return rest
 	}
@@ -531,19 +533,19 @@ func maybeDecodePem(maybePem []byte) []byte {
 	return p.Bytes
 }
 
-// If MAYBEPKCS1 is a PKCS#1 formatted private key, convert it into a PKCS#8
+// If maybePKCS1 is a PKCS#1 formatted private key, convert it into a PKCS#8
 // formatted key.  Do nothing otherwise.
-func maybeConvertPkcs1to8(maybePkcs1 []byte) []byte {
-	key, err := x509.ParsePKCS1PrivateKey(maybePkcs1)
+func maybeConvertPKCS1To8(maybePKCS1 []byte) []byte {
+	key, err := x509.ParsePKCS1PrivateKey(maybePKCS1)
 	if err == nil {
 		newBytes, err := x509.MarshalPKCS8PrivateKey(key)
 		if err != nil {
 			log.Printf("Could not convert PKCS#1 key, ignoring...")
-			return maybePkcs1
+			return maybePKCS1
 		}
 		return newBytes
 	}
-	return maybePkcs1
+	return maybePKCS1
 }
 
 type QuasselBacklogRow struct {
@@ -556,7 +558,7 @@ type QuasselBacklogRow struct {
 	Sender string
 
 	BufferName string
-	BufferId   int64
+	BufferID   int64
 	BufferType uint64
 
 	UserID    int64
@@ -585,7 +587,7 @@ var (
 	mTypeInvite       uint64 = 0x20000
 )
 
-func (m *QuasselBacklogRow) convertToIrcMsg() *irc.Message {
+func (m *QuasselBacklogRow) convertToIRCMsg() *irc.Message {
 	prefix := irc.ParsePrefix(m.Sender)
 	tags := map[string]string{
 		"time":              xirc.FormatServerTime(m.Time),

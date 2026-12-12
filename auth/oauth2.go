@@ -51,8 +51,11 @@ func decodeOAuthJSON(r io.Reader, dst any) error {
 	return json.Unmarshal(body, dst)
 }
 
-func newOAuth2(authURL string) (*Authenticator, error) {
-	ctx, cancel := context.WithTimeout(context.TODO(), 10*time.Second)
+func newOAuth2(ctx context.Context, authURL string) (*Authenticator, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	u, err := url.Parse(authURL)

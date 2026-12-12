@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,5 +125,104 @@ func TestUploadOwnershipAndExpiry(t *testing.T) {
 	}
 	if usage, err := u.Usage(ctx, nil); err != nil || usage.Bytes != 0 {
 		t.Fatalf("usage after expiry = %+v, %v", usage, err)
+	}
+}
+
+func TestUploadIncrementalQuotaAndPerUserWalk(t *testing.T) {
+	dir := t.TempDir()
+	ctx := t.Context()
+	alice := &database.User{ID: 1, CreatedAt: time.Unix(10, 0)}
+	bob := &database.User{ID: 2, CreatedAt: time.Unix(20, 0)}
+
+	// UserBytes-only uploader should only inspect the target user's directory,
+	// and Usage(ctx, alice) should only walk alice's directory.
+	u := &fileuploadFS{dir: dir, limits: Limits{UserBytes: 6, Expiry: time.Hour}}
+	bobDir := filepath.Join(dir, uploadAccountDir(bob))
+	if err := os.MkdirAll(bobDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bobDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bobDir, 0700) })
+
+	if _, err := u.store(ctx, strings.NewReader("abcd"), alice, "", "a.txt", 4); err != nil {
+		t.Fatalf("alice store failed despite unreadable bob dir: %v", err)
+	}
+	if _, err := u.store(ctx, strings.NewReader("123"), alice, "", "b.txt", 3); err == nil {
+		t.Fatalf("expected user quota error for alice")
+	}
+	usage, err := u.Usage(ctx, alice)
+	if err != nil || usage.Bytes != 4 || usage.Count != 1 {
+		t.Fatalf("alice usage = %+v, %v", usage, err)
+	}
+
+	// Deleting alice's upload must update the cached user usage so she can upload again.
+	if err := u.Delete(ctx, alice, usage.Files[0].ID); err != nil {
+		t.Fatalf("delete alice upload: %v", err)
+	}
+	link, err := u.store(ctx, strings.NewReader("123456"), alice, "", "c.txt", 6)
+	if err != nil {
+		t.Fatalf("alice store after delete failed: %v", err)
+	}
+
+	// Restore bobDir permissions so Prune can walk the whole root and reclaim alice's expired file.
+	if err := os.Chmod(bobDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name, err := url.PathUnescape(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Prune(ctx, time.Now()); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if _, err := u.store(ctx, strings.NewReader("123456"), alice, "", "d.txt", 6); err != nil {
+		t.Fatalf("alice store after prune failed: %v", err)
+	}
+}
+
+func TestUploadQuotaConcurrentRace(t *testing.T) {
+	dir := t.TempDir()
+	ctx := t.Context()
+	u := &fileuploadFS{dir: dir, limits: Limits{UserBytes: 20, GlobalBytes: 30}}
+	users := []*database.User{
+		{ID: 1, CreatedAt: time.Unix(1, 0)},
+		{ID: 2, CreatedAt: time.Unix(2, 0)},
+		{ID: 3, CreatedAt: time.Unix(3, 0)},
+	}
+
+	var wg sync.WaitGroup
+	for _, usr := range users {
+		for range 8 {
+			wg.Add(1)
+			go func(user *database.User) {
+				defer wg.Done()
+				_, _ = u.store(ctx, strings.NewReader("12345"), user, "", "f.txt", 5)
+				_, _ = u.Usage(ctx, user)
+			}(usr)
+		}
+	}
+	wg.Wait()
+
+	total, err := u.Usage(ctx, nil)
+	if err != nil {
+		t.Fatalf("Usage(nil): %v", err)
+	}
+	if total.Bytes > 30 {
+		t.Fatalf("global quota exceeded under concurrency: %d > 30", total.Bytes)
+	}
+	for _, usr := range users {
+		uu, err := u.Usage(ctx, usr)
+		if err != nil {
+			t.Fatalf("Usage(user %d): %v", usr.ID, err)
+		}
+		if uu.Bytes > 20 {
+			t.Fatalf("user %d quota exceeded under concurrency: %d > 20", usr.ID, uu.Bytes)
+		}
 	}
 }
