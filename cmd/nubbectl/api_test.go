@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"log/slog"
 	"net"
 	"net/http/httptest"
@@ -315,5 +316,73 @@ func TestInteractivePasswordPrompt(t *testing.T) {
 	idx = 0
 	if err := runAPI(context.Background(), opts, []string{"user", "create", "carol"}); err == nil || !strings.Contains(err.Error(), "do not match") {
 		t.Fatalf("expected mismatch error, got: %v", err)
+	}
+}
+
+func TestParsePositiveID(t *testing.T) {
+	if got, err := parsePositiveID("42"); err != nil || got != 42 {
+		t.Fatalf("parsePositiveID(42) = (%d, %v), want (42, nil)", got, err)
+	}
+	for _, raw := range []string{"0", "-1", "-42", "abc", "", "12x"} {
+		if _, err := parsePositiveID(raw); err == nil || !strings.Contains(err.Error(), "invalid id") {
+			t.Fatalf("parsePositiveID(%q) err = %v, want invalid id error", raw, err)
+		}
+	}
+}
+
+func TestSubCmdHelpers(t *testing.T) {
+	var stderr bytes.Buffer
+	opts := &apiOptions{stderr: &stderr}
+
+	var count int
+	pos, err := opts.parseSubCmd("test", "usage: test <arg>", []string{"hello", "-n", "3", "-o", "json"}, 1, 1, func(fs *flag.FlagSet) {
+		fs.IntVar(&count, "n", 0, "count")
+	})
+	if err != nil {
+		t.Fatalf("parseSubCmd valid: %v", err)
+	}
+	if len(pos) != 1 || pos[0] != "hello" || count != 3 || opts.output != "json" {
+		t.Fatalf("parseSubCmd got pos=%v count=%d output=%q", pos, count, opts.output)
+	}
+
+	if _, err := opts.parseSubCmd("test", "usage: test <arg>", nil, 1, 1, nil); err == nil || err.Error() != "usage: test <arg>" {
+		t.Fatalf("parseSubCmd missing arg err = %v", err)
+	}
+	if _, err := opts.parseSubCmd("test", "usage: test <arg>", []string{"a", "b"}, 1, 1, nil); err == nil || err.Error() != "usage: test <arg>" {
+		t.Fatalf("parseSubCmd extra arg err = %v", err)
+	}
+	opts.output = "yaml"
+	if _, err := opts.parseSubCmd("test", "usage: test", nil, 0, 0, nil); err == nil || !strings.Contains(err.Error(), "invalid output format") {
+		t.Fatalf("parseSubCmd invalid output err = %v", err)
+	}
+
+	// runSubCmd invokes fn with the injected client and validates args before connecting.
+	svc := memory.New(memory.Options{BcryptCost: bcrypt.MinCost})
+	opts = &apiOptions{output: "text", stderr: &stderr, client: svc}
+	called := false
+	err = opts.runSubCmd("test", "usage: test <x>", []string{"ok"}, 1, 1, nil, func(c adminapi.Service, gotPos []string) error {
+		called = true
+		if c != svc || len(gotPos) != 1 || gotPos[0] != "ok" {
+			t.Fatalf("unexpected callback args: c=%v pos=%v", c, gotPos)
+		}
+		return nil
+	})
+	if err != nil || !called {
+		t.Fatalf("runSubCmd err=%v called=%v", err, called)
+	}
+
+	// Rejecting non-positive IDs consistently across commands.
+	for _, cmd := range [][]string{
+		{"network", "show", "alice", "0"},
+		{"network", "update", "-name", "x", "--", "alice", "-1"},
+		{"network", "delete", "alice", "abc"},
+		{"network", "perform", "list", "alice", "0"},
+		{"channel", "list", "alice", "0"},
+		{"history", "targets", "--", "alice", "-2"},
+	} {
+		_, _, err := runCLI(t, "/nonexistent", "", cmd...)
+		if err == nil || !strings.Contains(err.Error(), "invalid id") {
+			t.Fatalf("cmd %v err = %v, want invalid id", cmd, err)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -15,23 +16,27 @@ import (
 // runAPIPluginUI implements "nubbectl api plugin ui|run": plugin panels and
 // actions. Without a user (or with -server) they target the server scope.
 func runAPIPluginUI(ctx context.Context, opts *apiOptions, action string, args []string) error {
-	fs := newSubFlagSet("nubbectl api plugin "+action, opts.stderr)
-	opts.addCommonFlags(fs)
-	var networkID int64
-	fs.Int64Var(&networkID, "network", 0, "network ID (default: user-wide scope)")
-	var server bool
-	fs.BoolVar(&server, "server", false, "use the server-wide scope")
-	var stdinKey string
+	var (
+		networkID int64
+		server    bool
+		stdinKey  string
+	)
 	usage := "[<user>] <plugin> [-network ID] [-server]"
 	if action == "run" {
-		fs.StringVar(&stdinKey, "stdin", "", "read the value of this field from stdin (for secrets)")
 		usage = "[<user>] <plugin> <action> [key=value...] [-stdin KEY] [-network ID] [-server]"
 	}
-	pos, err := parseMixedArgs(fs, args)
+	usageStr := fmt.Sprintf("usage: nubbectl api plugin %s %s", action, usage)
+	pos, err := opts.parseSubCmd("nubbectl api plugin "+action, usageStr, args, 1, -1, func(fs *flag.FlagSet) {
+		fs.Int64Var(&networkID, "network", 0, "network ID (default: user-wide scope)")
+		fs.BoolVar(&server, "server", false, "use the server-wide scope")
+		if action == "run" {
+			fs.StringVar(&stdinKey, "stdin", "", "read the value of this field from stdin (for secrets)")
+		}
+	})
 	if err != nil {
 		return err
 	}
-	usageErr := fmt.Errorf("usage: nubbectl api plugin %s %s", action, usage)
+	usageErr := fmt.Errorf("%s", usageStr)
 
 	// Positional arguments before the first key=value.
 	names := pos
@@ -57,13 +62,10 @@ func runAPIPluginUI(ctx context.Context, opts *apiOptions, action string, args [
 		return usageErr
 	}
 	if networkID < 0 {
-		return fmt.Errorf("invalid network ID %d", networkID)
+		return fmt.Errorf("invalid id %d", networkID)
 	}
 	if server && networkID != 0 {
 		return fmt.Errorf("-network cannot be used with the server scope")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
 	}
 	user := ""
 	if !server {
@@ -88,33 +90,29 @@ func runAPIPluginUI(ctx context.Context, opts *apiOptions, action string, args [
 		}
 	}
 
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
+	return opts.withClient(func(client adminapi.Service) error {
+		if action == "ui" {
+			ui, err := client.GetPluginUI(ctx, user, networkID, plugin)
+			if err != nil {
+				return err
+			}
+			if opts.output == "json" {
+				return writeIndentedJSON(opts.stdout, httpapi.FromPluginUI(*ui))
+			}
+			return writePluginUIText(opts.stdout, ui)
+		}
 
-	if action == "ui" {
-		ui, err := client.GetPluginUI(ctx, user, networkID, plugin)
+		key := names[1]
+		msg, err := client.RunPluginAction(ctx, user, networkID, plugin, key, values)
 		if err != nil {
 			return err
 		}
-		if opts.output == "json" {
-			return writeIndentedJSON(opts.stdout, httpapi.FromPluginUI(*ui))
+		text := msg
+		if text == "" {
+			text = fmt.Sprintf("Ran %s %s", plugin, key)
 		}
-		return writePluginUIText(opts.stdout, ui)
-	}
-
-	key := names[1]
-	msg, err := client.RunPluginAction(ctx, user, networkID, plugin, key, values)
-	if err != nil {
-		return err
-	}
-	text := msg
-	if text == "" {
-		text = fmt.Sprintf("Ran %s %s", plugin, key)
-	}
-	return formatActionResult(opts.stdout, opts.output, text, httpapi.PluginActionResult{Message: msg})
+		return formatActionResult(opts.stdout, opts.output, text, httpapi.PluginActionResult{Message: msg})
+	})
 }
 
 // formatRowAction formats a row action as the arguments of "plugin run".

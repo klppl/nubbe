@@ -83,6 +83,60 @@ func (o *apiOptions) addCommonFlags(fs *flag.FlagSet) {
 	fs.StringVar(&o.socket, "socket", o.socket, "path to unix+adminapi socket")
 }
 
+// parsePositiveID parses a strictly positive 64-bit integer ID argument.
+func parsePositiveID(raw string) (int64, error) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid id %q", raw)
+	}
+	return id, nil
+}
+
+// parseSubCmd builds a subcommand FlagSet with common flags, calls register
+// (when non-nil) to add subcommand flags, parses mixed flags and positional
+// arguments, enforces the positional argument count (maxArgs < 0 means no
+// upper bound), and validates the -o output format.
+func (o *apiOptions) parseSubCmd(name, usage string, args []string, minArgs, maxArgs int, register func(*flag.FlagSet)) ([]string, error) {
+	fs := newSubFlagSet(name, o.stderr)
+	o.addCommonFlags(fs)
+	if register != nil {
+		register(fs)
+	}
+	pos, err := parseMixedArgs(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) < minArgs || (maxArgs >= 0 && len(pos) > maxArgs) {
+		return nil, fmt.Errorf("%s", usage)
+	}
+	if err := o.validateOutput(); err != nil {
+		return nil, err
+	}
+	return pos, nil
+}
+
+// withClient obtains an admin API client, runs fn, and closes idle connections.
+func (o *apiOptions) withClient(fn func(adminapi.Service) error) error {
+	client, cleanup, err := o.getClient()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return fn(client)
+}
+
+// runSubCmd combines parseSubCmd and withClient for subcommands that need no
+// extra validation between flag parsing and opening the admin API client.
+func (o *apiOptions) runSubCmd(name, usage string, args []string, minArgs, maxArgs int, register func(*flag.FlagSet), fn func(adminapi.Service, []string) error) error {
+	pos, err := o.parseSubCmd(name, usage, args, minArgs, maxArgs, register)
+	if err != nil {
+		return err
+	}
+	return o.withClient(func(client adminapi.Service) error {
+		return fn(client, pos)
+	})
+}
+
 func newSubFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -293,55 +347,23 @@ func runAPI(ctx context.Context, opts *apiOptions, args []string) error {
 }
 
 func runAPIStatus(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api status", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 0 {
-		return fmt.Errorf("usage: nubbectl api status")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	st, err := client.ServerStatus(ctx)
-	if err != nil {
-		return err
-	}
-	return formatServerStatus(opts.stdout, opts.output, st)
+	return opts.runSubCmd("nubbectl api status", "usage: nubbectl api status", args, 0, 0, nil, func(client adminapi.Service, _ []string) error {
+		st, err := client.ServerStatus(ctx)
+		if err != nil {
+			return err
+		}
+		return formatServerStatus(opts.stdout, opts.output, st)
+	})
 }
 
 func runAPIUsers(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api users", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 0 {
-		return fmt.Errorf("usage: nubbectl api users")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	users, err := client.ListUsers(ctx)
-	if err != nil {
-		return err
-	}
-	return formatUsers(opts.stdout, opts.output, users)
+	return opts.runSubCmd("nubbectl api users", "usage: nubbectl api users", args, 0, 0, nil, func(client adminapi.Service, _ []string) error {
+		users, err := client.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		return formatUsers(opts.stdout, opts.output, users)
+	})
 }
 
 func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
@@ -381,29 +403,13 @@ func runAPIUser(ctx context.Context, opts *apiOptions, args []string) error {
 }
 
 func runAPIUserShow(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api user show", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user show <name>")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	st, err := client.GetUser(ctx, pos[0])
-	if err != nil {
-		return err
-	}
-	return formatUserShow(opts.stdout, opts.output, st)
+	return opts.runSubCmd("nubbectl api user show", "usage: nubbectl api user show <name>", args, 1, 1, nil, func(client adminapi.Service, pos []string) error {
+		st, err := client.GetUser(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		return formatUserShow(opts.stdout, opts.output, st)
+	})
 }
 
 type optionalAwayDelay struct {
@@ -487,27 +493,24 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 		awayNick      optionalString
 		buffextras    optionalBool
 	)
-	fs := newSubFlagSet("nubbectl api user create", opts.stderr)
-	opts.addCommonFlags(fs)
-	fs.BoolVar(&passwordStdin, "password-stdin", false, "read user password from stdin")
-	fs.Var(&admin, "admin", "grant administrator privileges")
-	fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
-	fs.Var(&nick, "nick", "default nickname")
-	fs.Var(&realname, "realname", "default realname")
-	fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
-	fs.Var(&awayMessage, "away-message", "default auto-away message")
-	fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
-	fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%, e.g. %nick%_away)")
-	fs.Var(&buffextras, "buffextras", "replay channel events as *buffextras notices for clients without event-playback (true|false)")
-
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd(
+		"nubbectl api user create",
+		"usage: nubbectl api user create <name> [-password-stdin] [-admin] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]",
+		args, 1, 1,
+		func(fs *flag.FlagSet) {
+			fs.BoolVar(&passwordStdin, "password-stdin", false, "read user password from stdin")
+			fs.Var(&admin, "admin", "grant administrator privileges")
+			fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
+			fs.Var(&nick, "nick", "default nickname")
+			fs.Var(&realname, "realname", "default realname")
+			fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
+			fs.Var(&awayMessage, "away-message", "default auto-away message")
+			fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
+			fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%, e.g. %nick%_away)")
+			fs.Var(&buffextras, "buffextras", "replay channel events as *buffextras notices for clients without event-playback (true|false)")
+		},
+	)
 	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user create <name> [-password-stdin] [-admin] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-max-networks N]")
-	}
-	if err := opts.validateOutput(); err != nil {
 		return err
 	}
 
@@ -516,28 +519,24 @@ func runAPIUserCreate(ctx context.Context, opts *apiOptions, args []string) erro
 		return err
 	}
 
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	u, err := client.CreateUser(ctx, pos[0], adminapi.UserParams{
-		Password:    &pw,
-		Admin:       admin.ptr(),
-		Enabled:     enabled.ptr(),
-		Nick:        nick.ptr(),
-		Realname:    realname.ptr(),
-		MaxNetworks: maxNetworks.ptr(),
-		AwayMessage: awayMessage.ptr(),
-		AwayDelay:   awayDelay.ptr(),
-		AwayNick:    awayNick.ptr(),
-		Buffextras:  buffextras.ptr(),
+	return opts.withClient(func(client adminapi.Service) error {
+		u, err := client.CreateUser(ctx, pos[0], adminapi.UserParams{
+			Password:    &pw,
+			Admin:       admin.ptr(),
+			Enabled:     enabled.ptr(),
+			Nick:        nick.ptr(),
+			Realname:    realname.ptr(),
+			MaxNetworks: maxNetworks.ptr(),
+			AwayMessage: awayMessage.ptr(),
+			AwayDelay:   awayDelay.ptr(),
+			AwayNick:    awayNick.ptr(),
+			Buffextras:  buffextras.ptr(),
+		})
+		if err != nil {
+			return err
+		}
+		return formatUserCreated(opts.stdout, opts.output, u)
 	})
-	if err != nil {
-		return err
-	}
-	return formatUserCreated(opts.stdout, opts.output, u)
 }
 
 func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) error {
@@ -556,30 +555,27 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		awayNick          optionalString
 		buffextras        optionalBool
 	)
-	fs := newSubFlagSet("nubbectl api user update", opts.stderr)
-	opts.addCommonFlags(fs)
-	fs.BoolVar(&passwordStdin, "password-stdin", false, "read new user password from stdin")
-	fs.BoolVar(&passwordPrompt, "password-prompt", false, "prompt interactively for a new password")
-	fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "revoke all active sessions after changing the password")
-	fs.BoolVar(&noPassword, "disable-password", false, "clear the password (password-less login only, e.g. client certificates)")
-	fs.Var(&admin, "admin", "grant or revoke administrator privileges (true|false)")
-	fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
-	fs.Var(&nick, "nick", "default nickname")
-	fs.Var(&realname, "realname", "default realname")
-	fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
-	fs.Var(&awayMessage, "away-message", "default auto-away message (empty string resets)")
-	fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
-	fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%; empty string clears)")
-	fs.Var(&buffextras, "buffextras", "replay channel events as *buffextras notices for clients without event-playback (true|false)")
-
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd(
+		"nubbectl api user update",
+		"usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]",
+		args, 1, 1,
+		func(fs *flag.FlagSet) {
+			fs.BoolVar(&passwordStdin, "password-stdin", false, "read new user password from stdin")
+			fs.BoolVar(&passwordPrompt, "password-prompt", false, "prompt interactively for a new password")
+			fs.BoolVar(&revokeAllSessions, "revoke-all-sessions", false, "revoke all active sessions after changing the password")
+			fs.BoolVar(&noPassword, "disable-password", false, "clear the password (password-less login only, e.g. client certificates)")
+			fs.Var(&admin, "admin", "grant or revoke administrator privileges (true|false)")
+			fs.Var(&enabled, "enabled", "enable or disable user (true|false)")
+			fs.Var(&nick, "nick", "default nickname")
+			fs.Var(&realname, "realname", "default realname")
+			fs.Var(&maxNetworks, "max-networks", "maximum number of enabled networks (-1 for server default)")
+			fs.Var(&awayMessage, "away-message", "default auto-away message (empty string resets)")
+			fs.Var(&awayDelay, "away-delay", "delay before auto-away after last client detaches (seconds or duration like 2m)")
+			fs.Var(&awayNick, "away-nick", "default nick when auto-away (supports %nick%; empty string clears)")
+			fs.Var(&buffextras, "buffextras", "replay channel events as *buffextras notices for clients without event-playback (true|false)")
+		},
+	)
 	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user update <name> [-password-stdin|-password-prompt|-disable-password] [-revoke-all-sessions] [-admin true|false] [-enabled true|false] [-nick X] [-realname X] [-away-message X] [-away-delay D] [-away-nick X] [-buffextras true|false] [-max-networks N]")
-	}
-	if err := opts.validateOutput(); err != nil {
 		return err
 	}
 	if passwordStdin && passwordPrompt {
@@ -620,73 +616,37 @@ func runAPIUserUpdate(ctx context.Context, opts *apiOptions, args []string) erro
 		return fmt.Errorf("no fields specified to update")
 	}
 
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := client.UpdateUser(ctx, pos[0], params); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("updated user %s", pos[0]),
-		map[string]any{"username": pos[0], "updated": true},
-	)
+	return opts.withClient(func(client adminapi.Service) error {
+		if err := client.UpdateUser(ctx, pos[0], params); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("updated user %s", pos[0]),
+			map[string]any{"username": pos[0], "updated": true},
+		)
+	})
 }
 
 func runAPIUserDelete(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api user delete", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api user delete <name>")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := client.DeleteUser(ctx, pos[0]); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("deleted user %s", pos[0]),
-		map[string]any{"username": pos[0], "deleted": true},
-	)
+	return opts.runSubCmd("nubbectl api user delete", "usage: nubbectl api user delete <name>", args, 1, 1, nil, func(client adminapi.Service, pos []string) error {
+		if err := client.DeleteUser(ctx, pos[0]); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("deleted user %s", pos[0]),
+			map[string]any{"username": pos[0], "deleted": true},
+		)
+	})
 }
 
 func runAPINetworks(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api networks", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api networks <user>")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	nets, err := client.ListNetworks(ctx, pos[0])
-	if err != nil {
-		return err
-	}
-	return formatNetworks(opts.stdout, opts.output, nets)
+	return opts.runSubCmd("nubbectl api networks", "usage: nubbectl api networks <user>", args, 1, 1, nil, func(client adminapi.Service, pos []string) error {
+		nets, err := client.ListNetworks(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		return formatNetworks(opts.stdout, opts.output, nets)
+	})
 }
 
 func runAPINetwork(ctx context.Context, opts *apiOptions, args []string) error {
@@ -718,33 +678,21 @@ func runAPINetwork(ctx context.Context, opts *apiOptions, args []string) error {
 }
 
 func runAPINetworkShow(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network show", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network show", "usage: nubbectl api network show <user> <id>", args, 2, 2, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: nubbectl api network show <user> <id>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
-	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-
-	net, err := client.GetNetwork(ctx, pos[0], id)
-	if err != nil {
-		return err
-	}
-	return formatNetworkShow(opts.stdout, opts.output, net)
+	return opts.withClient(func(client adminapi.Service) error {
+		net, err := client.GetNetwork(ctx, pos[0], id)
+		if err != nil {
+			return err
+		}
+		return formatNetworkShow(opts.stdout, opts.output, net)
+	})
 }
 
 type networkFlagValues struct {
@@ -821,106 +769,64 @@ func (f *networkFlagValues) anySet() bool {
 
 func runAPINetworkCreate(ctx context.Context, opts *apiOptions, args []string) error {
 	var nf networkFlagValues
-	fs := newSubFlagSet("nubbectl api network create", opts.stderr)
-	opts.addCommonFlags(fs)
-	nf.register(fs)
-
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network create", "usage: nubbectl api network create <user> -addr URL [flags...]", args, 1, 1, nf.register)
 	if err != nil {
 		return err
-	}
-	if len(pos) != 1 {
-		return fmt.Errorf("usage: nubbectl api network create <user> -addr URL [flags...]")
 	}
 	if !nf.addr.set || strings.TrimSpace(nf.addr.val) == "" {
 		return fmt.Errorf("-addr is required")
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	net, err := client.CreateNetwork(ctx, pos[0], nf.toParams())
-	if err != nil {
-		return err
-	}
-	return formatNetworkCreated(opts.stdout, opts.output, net)
+	return opts.withClient(func(client adminapi.Service) error {
+		net, err := client.CreateNetwork(ctx, pos[0], nf.toParams())
+		if err != nil {
+			return err
+		}
+		return formatNetworkCreated(opts.stdout, opts.output, net)
+	})
 }
 
 func runAPINetworkUpdate(ctx context.Context, opts *apiOptions, args []string) error {
 	var nf networkFlagValues
-	fs := newSubFlagSet("nubbectl api network update", opts.stderr)
-	opts.addCommonFlags(fs)
-	nf.register(fs)
-
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network update", "usage: nubbectl api network update <user> <id> [flags...]", args, 2, 2, nf.register)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: nubbectl api network update <user> <id> [flags...]")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
+		return err
 	}
 	if !nf.anySet() {
 		return fmt.Errorf("no fields specified to update")
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := client.UpdateNetwork(ctx, pos[0], id, nf.toParams()); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("updated network %d", id),
-		map[string]any{"user": pos[0], "id": id, "updated": true},
-	)
+	return opts.withClient(func(client adminapi.Service) error {
+		if err := client.UpdateNetwork(ctx, pos[0], id, nf.toParams()); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("updated network %d", id),
+			map[string]any{"user": pos[0], "id": id, "updated": true},
+		)
+	})
 }
 
 func runAPINetworkDelete(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network delete", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network delete", "usage: nubbectl api network delete <user> <id>", args, 2, 2, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: nubbectl api network delete <user> <id>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
-	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-
-	if err := client.DeleteNetwork(ctx, pos[0], id); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("deleted network %d", id),
-		map[string]any{"user": pos[0], "id": id, "deleted": true},
-	)
+	return opts.withClient(func(client adminapi.Service) error {
+		if err := client.DeleteNetwork(ctx, pos[0], id); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("deleted network %d", id),
+			map[string]any{"user": pos[0], "id": id, "deleted": true},
+		)
+	})
 }
 
 func runAPILogs(ctx context.Context, opts *apiOptions, args []string) error {
@@ -928,17 +834,12 @@ func runAPILogs(ctx context.Context, opts *apiOptions, args []string) error {
 		limit    int
 		levelStr string
 	)
-	fs := newSubFlagSet("nubbectl api logs", opts.stderr)
-	opts.addCommonFlags(fs)
-	fs.IntVar(&limit, "n", 100, "maximum number of log entries to return")
-	fs.StringVar(&levelStr, "level", "info", "minimum log level (debug, info, warn, error)")
-
-	pos, err := parseMixedArgs(fs, args)
+	_, err := opts.parseSubCmd("nubbectl api logs", "usage: nubbectl api logs [-n 100] [-level info]", args, 0, 0, func(fs *flag.FlagSet) {
+		fs.IntVar(&limit, "n", 100, "maximum number of log entries to return")
+		fs.StringVar(&levelStr, "level", "info", "minimum log level (debug, info, warn, error)")
+	})
 	if err != nil {
 		return err
-	}
-	if len(pos) != 0 {
-		return fmt.Errorf("usage: nubbectl api logs [-n 100] [-level info]")
 	}
 	if limit < 0 {
 		return fmt.Errorf("-n must be non-negative")
@@ -947,21 +848,13 @@ func runAPILogs(ctx context.Context, opts *apiOptions, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	recs, err := client.RecentLogs(ctx, limit, level)
-	if err != nil {
-		return err
-	}
-	return formatLogs(opts.stdout, opts.output, recs)
+	return opts.withClient(func(client adminapi.Service) error {
+		recs, err := client.RecentLogs(ctx, limit, level)
+		if err != nil {
+			return err
+		}
+		return formatLogs(opts.stdout, opts.output, recs)
+	})
 }
 
 func readUserPassword(opts *apiOptions, fromStdin bool) (string, error) {

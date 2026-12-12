@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -28,23 +28,16 @@ func runAPINetAuth(ctx context.Context, opts *apiOptions, group string, args []s
 
 func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action string, args []string) error {
 	command := group + " " + action
-	fs := newSubFlagSet("nubbectl api "+command, opts.stderr)
-	opts.addCommonFlags(fs)
 	var fromStdin, sha512 bool
 	var keyType string
 	var bits int
 	arguments, count := "<user> <id>", 2
 	switch command {
 	case "sasl set-plain":
-		fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
 		arguments, count = "<user> <id> <sasl-username> [-password-stdin]", 3
 	case "sasl set-scram":
-		fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
-		fs.BoolVar(&sha512, "sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
 		arguments, count = "<user> <id> <sasl-username> [-sha512] [-password-stdin]", 3
 	case "cert generate":
-		fs.StringVar(&keyType, "key-type", "rsa", "key type (rsa, ecdsa or ed25519)")
-		fs.IntVar(&bits, "bits", 0, "RSA key size (default 3072)")
 		arguments = "<user> <id> [-key-type TYPE] [-bits N]"
 	case "device-cert list":
 		arguments, count = "<user>", 1
@@ -52,124 +45,125 @@ func runAPINetAuthAction(ctx context.Context, opts *apiOptions, group, action st
 	default:
 		return fmt.Errorf("unknown API subcommand %q", command)
 	}
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api "+command, fmt.Sprintf("usage: nubbectl api %s %s", command, arguments), args, count, count, func(fs *flag.FlagSet) {
+		switch command {
+		case "sasl set-plain":
+			fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
+		case "sasl set-scram":
+			fs.BoolVar(&fromStdin, "password-stdin", false, "read the SASL password from stdin")
+			fs.BoolVar(&sha512, "sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
+		case "cert generate":
+			fs.StringVar(&keyType, "key-type", "rsa", "key type (rsa, ecdsa or ed25519)")
+			fs.IntVar(&bits, "bits", 0, "RSA key size (default 3072)")
+		}
+	})
 	if err != nil {
 		return err
-	}
-	if len(pos) != count {
-		return fmt.Errorf("usage: nubbectl api %s %s", command, arguments)
 	}
 	user := pos[0]
 	var id int64
 	if count > 1 {
-		id, err = strconv.ParseInt(pos[1], 10, 64)
-		if err != nil || id <= 0 {
-			return fmt.Errorf("invalid id %q", pos[1])
-		}
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	result := func(text string, data any) error {
-		return formatActionResult(opts.stdout, opts.output, text, data)
-	}
-	updated := map[string]any{"user": user, "id": id}
-	switch command {
-	case "sasl status":
-		status, err := client.GetNetworkSASL(ctx, user, id)
+		id, err = parsePositiveID(pos[1])
 		if err != nil {
 			return err
 		}
-		text := "SASL is disabled"
-		switch status.Mechanism {
-		case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
-			text = fmt.Sprintf("SASL %s enabled with username %q", status.Mechanism, status.PlainUsername)
-		case "EXTERNAL":
-			text = fmt.Sprintf("SASL EXTERNAL enabled (client certificate: %t)", status.HasCert)
+	}
+	return opts.withClient(func(client adminapi.Service) error {
+		result := func(text string, data any) error {
+			return formatActionResult(opts.stdout, opts.output, text, data)
 		}
-		return result(text, (*httpapi.SASLStatus)(status))
-	case "sasl set-plain":
-		password, err := readUserPassword(opts, fromStdin)
-		if err != nil {
-			return err
-		}
-		if err := client.SetNetworkSASLPlain(ctx, user, id, pos[2], password); err != nil {
-			return err
-		}
-		updated["mechanism"] = "PLAIN"
-		return result("SASL PLAIN credentials saved", updated)
-	case "sasl set-scram":
-		mechanism := "SCRAM-SHA-256"
-		if sha512 {
-			mechanism = "SCRAM-SHA-512"
-		}
-		password, err := readUserPassword(opts, fromStdin)
-		if err != nil {
-			return err
-		}
-		if err := client.SetNetworkSASLPassword(ctx, user, id, mechanism, pos[2], password); err != nil {
-			return err
-		}
-		updated["mechanism"] = mechanism
-		return result("SASL "+mechanism+" credentials saved", updated)
-	case "sasl reset":
-		if err := client.ResetNetworkSASL(ctx, user, id); err != nil {
-			return err
-		}
-		updated["reset"] = true
-		return result("SASL credentials reset", updated)
-	case "cert generate", "cert fingerprint":
-		get := client.NetworkCertFingerprints
-		if action == "generate" {
-			get = func(ctx context.Context, user string, id int64) (*adminapi.CertFingerprints, error) {
-				return client.GenerateNetworkCert(ctx, user, id, keyType, bits)
+		updated := map[string]any{"user": user, "id": id}
+		switch command {
+		case "sasl status":
+			status, err := client.GetNetworkSASL(ctx, user, id)
+			if err != nil {
+				return err
 			}
-		}
-		fp, err := get(ctx, user, id)
-		if err != nil {
-			return err
-		}
-		return result(fmt.Sprintf("SHA-1: %s\nSHA-256: %s\nSHA-512: %s", fp.SHA1, fp.SHA256, fp.SHA512), (*httpapi.CertFingerprints)(fp))
-	case "network reconnect":
-		if err := client.ReconnectNetwork(ctx, user, id); err != nil {
-			return err
-		}
-		updated["reconnecting"] = true
-		return result("Upstream reconnect requested", updated)
-	case "device-cert list":
-		certs, err := client.ListDeviceCertificates(ctx, user)
-		if err != nil {
-			return err
-		}
-		if opts.output == "json" {
-			out := make([]httpapi.DeviceCertificate, len(certs))
-			for i, cert := range certs {
-				out[i] = httpapi.DeviceCertificate(cert)
+			text := "SASL is disabled"
+			switch status.Mechanism {
+			case "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512":
+				text = fmt.Sprintf("SASL %s enabled with username %q", status.Mechanism, status.PlainUsername)
+			case "EXTERNAL":
+				text = fmt.Sprintf("SASL EXTERNAL enabled (client certificate: %t)", status.HasCert)
 			}
-			return writeIndentedJSON(opts.stdout, out)
-		}
-		w := newTabWriter(opts.stdout)
-		fmt.Fprintln(w, "ID\tLABEL\tSHA-512 FINGERPRINT\tLAST USED\tLAST IP")
-		for _, cert := range certs {
-			used := "-"
-			if !cert.LastUsed.IsZero() {
-				used = cert.LastUsed.Format(time.RFC3339)
+			return result(text, (*httpapi.SASLStatus)(status))
+		case "sasl set-plain":
+			password, err := readUserPassword(opts, fromStdin)
+			if err != nil {
+				return err
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", cert.ID, cert.Label, cert.Fingerprint, used, cert.LastIP)
+			if err := client.SetNetworkSASLPlain(ctx, user, id, pos[2], password); err != nil {
+				return err
+			}
+			updated["mechanism"] = "PLAIN"
+			return result("SASL PLAIN credentials saved", updated)
+		case "sasl set-scram":
+			mechanism := "SCRAM-SHA-256"
+			if sha512 {
+				mechanism = "SCRAM-SHA-512"
+			}
+			password, err := readUserPassword(opts, fromStdin)
+			if err != nil {
+				return err
+			}
+			if err := client.SetNetworkSASLPassword(ctx, user, id, mechanism, pos[2], password); err != nil {
+				return err
+			}
+			updated["mechanism"] = mechanism
+			return result("SASL "+mechanism+" credentials saved", updated)
+		case "sasl reset":
+			if err := client.ResetNetworkSASL(ctx, user, id); err != nil {
+				return err
+			}
+			updated["reset"] = true
+			return result("SASL credentials reset", updated)
+		case "cert generate", "cert fingerprint":
+			get := client.NetworkCertFingerprints
+			if action == "generate" {
+				get = func(ctx context.Context, user string, id int64) (*adminapi.CertFingerprints, error) {
+					return client.GenerateNetworkCert(ctx, user, id, keyType, bits)
+				}
+			}
+			fp, err := get(ctx, user, id)
+			if err != nil {
+				return err
+			}
+			return result(fmt.Sprintf("SHA-1: %s\nSHA-256: %s\nSHA-512: %s", fp.SHA1, fp.SHA256, fp.SHA512), (*httpapi.CertFingerprints)(fp))
+		case "network reconnect":
+			if err := client.ReconnectNetwork(ctx, user, id); err != nil {
+				return err
+			}
+			updated["reconnecting"] = true
+			return result("Upstream reconnect requested", updated)
+		case "device-cert list":
+			certs, err := client.ListDeviceCertificates(ctx, user)
+			if err != nil {
+				return err
+			}
+			if opts.output == "json" {
+				out := make([]httpapi.DeviceCertificate, len(certs))
+				for i, cert := range certs {
+					out[i] = httpapi.DeviceCertificate(cert)
+				}
+				return writeIndentedJSON(opts.stdout, out)
+			}
+			w := newTabWriter(opts.stdout)
+			fmt.Fprintln(w, "ID\tLABEL\tSHA-512 FINGERPRINT\tLAST USED\tLAST IP")
+			for _, cert := range certs {
+				used := "-"
+				if !cert.LastUsed.IsZero() {
+					used = cert.LastUsed.Format(time.RFC3339)
+				}
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", cert.ID, cert.Label, cert.Fingerprint, used, cert.LastIP)
+			}
+			return w.Flush()
+		case "device-cert delete":
+			if err := client.DeleteDeviceCertificate(ctx, user, id); err != nil {
+				return err
+			}
+			updated["deleted"] = true
+			return result(fmt.Sprintf("Deleted device certificate %d", id), updated)
 		}
-		return w.Flush()
-	case "device-cert delete":
-		if err := client.DeleteDeviceCertificate(ctx, user, id); err != nil {
-			return err
-		}
-		updated["deleted"] = true
-		return result(fmt.Sprintf("Deleted device certificate %d", id), updated)
-	}
-	return fmt.Errorf("unknown API subcommand %q", command)
+		return fmt.Errorf("unknown API subcommand %q", command)
+	})
 }

@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strconv"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -41,17 +40,10 @@ func runAPIChannel(ctx context.Context, opts *apiOptions, args []string) error {
 }
 
 // channelArgs parses "<user> <network-id> [name]" positional arguments.
-func channelArgs(pos []string, withName bool, usage string) (user string, netID int64, name string, err error) {
-	want := 2
-	if withName {
-		want = 3
-	}
-	if len(pos) != want {
-		return "", 0, "", fmt.Errorf("usage: %s", usage)
-	}
-	netID, err = strconv.ParseInt(pos[1], 10, 64)
+func channelArgs(pos []string, withName bool) (user string, netID int64, name string, err error) {
+	netID, err = parsePositiveID(pos[1])
 	if err != nil {
-		return "", 0, "", fmt.Errorf("invalid network id %q", pos[1])
+		return "", 0, "", err
 	}
 	if withName {
 		name = pos[2]
@@ -60,57 +52,39 @@ func channelArgs(pos []string, withName bool, usage string) (user string, netID 
 }
 
 func runAPIChannelList(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api channel list", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api channel list", "usage: nubbectl api channel list <user> <network-id>", args, 2, 2, nil)
 	if err != nil {
 		return err
 	}
-	user, netID, _, err := channelArgs(pos, false, "nubbectl api channel list <user> <network-id>")
+	user, netID, _, err := channelArgs(pos, false)
 	if err != nil {
 		return err
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	chs, err := client.ListChannels(ctx, user, netID)
-	if err != nil {
-		return err
-	}
-	return formatChannels(opts.stdout, opts.output, chs)
+	return opts.withClient(func(client adminapi.Service) error {
+		chs, err := client.ListChannels(ctx, user, netID)
+		if err != nil {
+			return err
+		}
+		return formatChannels(opts.stdout, opts.output, chs)
+	})
 }
 
 func runAPIChannelShow(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api channel show", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api channel show", "usage: nubbectl api channel show <user> <network-id> <name>", args, 3, 3, nil)
 	if err != nil {
 		return err
 	}
-	user, netID, name, err := channelArgs(pos, true, "nubbectl api channel show <user> <network-id> <name>")
+	user, netID, name, err := channelArgs(pos, true)
 	if err != nil {
 		return err
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	ch, err := client.GetChannel(ctx, user, netID, name)
-	if err != nil {
-		return err
-	}
-	return formatChannelShow(opts.stdout, opts.output, ch)
+	return opts.withClient(func(client adminapi.Service) error {
+		ch, err := client.GetChannel(ctx, user, netID, name)
+		if err != nil {
+			return err
+		}
+		return formatChannelShow(opts.stdout, opts.output, ch)
+	})
 }
 
 type channelFlagValues struct {
@@ -155,15 +129,11 @@ func (f *channelFlagValues) toParams() (adminapi.ChannelParams, error) {
 
 func runAPIChannelWrite(ctx context.Context, opts *apiOptions, verb string, args []string) error {
 	var cf channelFlagValues
-	fs := newSubFlagSet("nubbectl api channel "+verb, opts.stderr)
-	opts.addCommonFlags(fs)
-	cf.register(fs)
-
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api channel "+verb, "usage: nubbectl api channel "+verb+" <user> <network-id> <name> [flags...]", args, 3, 3, cf.register)
 	if err != nil {
 		return err
 	}
-	user, netID, name, err := channelArgs(pos, true, "nubbectl api channel "+verb+" <user> <network-id> <name> [flags...]")
+	user, netID, name, err := channelArgs(pos, true)
 	if err != nil {
 		return err
 	}
@@ -174,56 +144,40 @@ func runAPIChannelWrite(ctx context.Context, opts *apiOptions, verb string, args
 	if err != nil {
 		return err
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if verb == "create" {
-		err = client.CreateChannel(ctx, user, netID, name, p)
-	} else {
-		err = client.UpdateChannel(ctx, user, netID, name, p)
-	}
-	if err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("%sd channel %s", verb, name),
-		map[string]any{"user": user, "network_id": netID, "name": name, verb + "d": true},
-	)
+	return opts.withClient(func(client adminapi.Service) error {
+		if verb == "create" {
+			err = client.CreateChannel(ctx, user, netID, name, p)
+		} else {
+			err = client.UpdateChannel(ctx, user, netID, name, p)
+		}
+		if err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("%sd channel %s", verb, name),
+			map[string]any{"user": user, "network_id": netID, "name": name, verb + "d": true},
+		)
+	})
 }
 
 func runAPIChannelDelete(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api channel delete", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api channel delete", "usage: nubbectl api channel delete <user> <network-id> <name>", args, 3, 3, nil)
 	if err != nil {
 		return err
 	}
-	user, netID, name, err := channelArgs(pos, true, "nubbectl api channel delete <user> <network-id> <name>")
+	user, netID, name, err := channelArgs(pos, true)
 	if err != nil {
 		return err
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := client.DeleteChannel(ctx, user, netID, name); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		fmt.Sprintf("deleted channel %s", name),
-		map[string]any{"user": user, "network_id": netID, "name": name, "deleted": true},
-	)
+	return opts.withClient(func(client adminapi.Service) error {
+		if err := client.DeleteChannel(ctx, user, netID, name); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			fmt.Sprintf("deleted channel %s", name),
+			map[string]any{"user": user, "network_id": netID, "name": name, "deleted": true},
+		)
+	})
 }
 
 func channelState(ch adminapi.ChannelStatus) string {

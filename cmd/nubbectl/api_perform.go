@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"strconv"
@@ -54,52 +55,33 @@ func formatPerformList(w io.Writer, format string, cmds []string) error {
 }
 
 func runAPINetworkPerformList(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network perform list", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network perform list", "usage: nubbectl api network perform list <user> <network-id>", args, 2, 2, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: nubbectl api network perform list <user> <network-id>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
-	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-
-	net, err := client.GetNetwork(ctx, pos[0], id)
-	if err != nil {
-		return err
-	}
-	return formatPerformList(opts.stdout, opts.output, net.ConnectCommandsRedacted)
+	return opts.withClient(func(client adminapi.Service) error {
+		net, err := client.GetNetwork(ctx, pos[0], id)
+		if err != nil {
+			return err
+		}
+		return formatPerformList(opts.stdout, opts.output, net.ConnectCommandsRedacted)
+	})
 }
 
 func runAPINetworkPerformAdd(ctx context.Context, opts *apiOptions, args []string) error {
 	var index int
-	fs := newSubFlagSet("nubbectl api network perform add", opts.stderr)
-	opts.addCommonFlags(fs)
-	fs.IntVar(&index, "index", 0, "1-based insert position (default: append)")
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network perform add", "usage: nubbectl api network perform add <user> <network-id> [-index N] <command>", args, 3, -1, func(fs *flag.FlagSet) {
+		fs.IntVar(&index, "index", 0, "1-based insert position (default: append)")
+	})
 	if err != nil {
 		return err
 	}
-	if len(pos) < 3 {
-		return fmt.Errorf("usage: nubbectl api network perform add <user> <network-id> [-index N] <command>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
-	}
-	if err := opts.validateOutput(); err != nil {
 		return err
 	}
 	edit := adminapi.ConnectCommandEdit{
@@ -113,70 +95,49 @@ func runAPINetworkPerformAdd(ctx context.Context, opts *apiOptions, args []strin
 		zero := index - 1
 		edit.Index = &zero
 	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	redacted, err := client.EditConnectCommands(ctx, pos[0], id, edit)
-	if err != nil {
-		return err
-	}
-	return formatPerformList(opts.stdout, opts.output, redacted)
+	return opts.withClient(func(client adminapi.Service) error {
+		redacted, err := client.EditConnectCommands(ctx, pos[0], id, edit)
+		if err != nil {
+			return err
+		}
+		return formatPerformList(opts.stdout, opts.output, redacted)
+	})
 }
 
 func runAPINetworkPerformRemove(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network perform remove", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network perform remove", "usage: nubbectl api network perform remove <user> <network-id> <N>", args, 3, 3, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 3 {
-		return fmt.Errorf("usage: nubbectl api network perform remove <user> <network-id> <N>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
+		return err
 	}
 	n, err := strconv.Atoi(pos[2])
 	if err != nil || n < 1 {
 		return fmt.Errorf("invalid index %q (expected 1-based number)", pos[2])
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	zero := n - 1
-	redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
-		Action: adminapi.ConnectCommandRemove,
-		Index:  &zero,
+	return opts.withClient(func(client adminapi.Service) error {
+		zero := n - 1
+		redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
+			Action: adminapi.ConnectCommandRemove,
+			Index:  &zero,
+		})
+		if err != nil {
+			return err
+		}
+		return formatPerformList(opts.stdout, opts.output, redacted)
 	})
-	if err != nil {
-		return err
-	}
-	return formatPerformList(opts.stdout, opts.output, redacted)
 }
 
 func runAPINetworkPerformMove(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network perform move", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network perform move", "usage: nubbectl api network perform move <user> <network-id> <from> <to>", args, 4, 4, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 4 {
-		return fmt.Errorf("usage: nubbectl api network perform move <user> <network-id> <from> <to>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
+		return err
 	}
 	from, err := strconv.Atoi(pos[2])
 	if err != nil || from < 1 {
@@ -186,55 +147,36 @@ func runAPINetworkPerformMove(ctx context.Context, opts *apiOptions, args []stri
 	if err != nil || to < 1 {
 		return fmt.Errorf("invalid destination index %q (expected 1-based number)", pos[3])
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	zeroFrom := from - 1
-	redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
-		Action:  adminapi.ConnectCommandMove,
-		Index:   &zeroFrom,
-		ToIndex: to - 1,
+	return opts.withClient(func(client adminapi.Service) error {
+		zeroFrom := from - 1
+		redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
+			Action:  adminapi.ConnectCommandMove,
+			Index:   &zeroFrom,
+			ToIndex: to - 1,
+		})
+		if err != nil {
+			return err
+		}
+		return formatPerformList(opts.stdout, opts.output, redacted)
 	})
-	if err != nil {
-		return err
-	}
-	return formatPerformList(opts.stdout, opts.output, redacted)
 }
 
 func runAPINetworkPerformClear(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api network perform clear", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api network perform clear", "usage: nubbectl api network perform clear <user> <network-id>", args, 2, 2, nil)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: nubbectl api network perform clear <user> <network-id>")
-	}
-	id, err := strconv.ParseInt(pos[1], 10, 64)
-	if err != nil {
-		return fmt.Errorf("invalid network id %q", pos[1])
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
+	id, err := parsePositiveID(pos[1])
 	if err != nil {
 		return err
 	}
-	defer cleanup()
-
-	redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
-		Action: adminapi.ConnectCommandClear,
+	return opts.withClient(func(client adminapi.Service) error {
+		redacted, err := client.EditConnectCommands(ctx, pos[0], id, adminapi.ConnectCommandEdit{
+			Action: adminapi.ConnectCommandClear,
+		})
+		if err != nil {
+			return err
+		}
+		return formatPerformList(opts.stdout, opts.output, redacted)
 	})
-	if err != nil {
-		return err
-	}
-	return formatPerformList(opts.stdout, opts.output, redacted)
 }
