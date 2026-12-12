@@ -478,3 +478,131 @@ func TestSqliteDeleteMessagesBeforeBatched(t *testing.T) {
 		t.Fatalf("after canceled delete: len=%d err=%v, want 5", len(got), err)
 	}
 }
+
+func TestSqliteTargetCacheInvalidationAndConcurrency(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sdb := db.(*SqliteDB)
+
+	ctx := context.Background()
+	user := &User{Username: "alice"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	net1 := NewNetwork("irc+insecure://one.example")
+	if err := db.StoreNetwork(ctx, user.ID, net1); err != nil {
+		t.Fatal(err)
+	}
+	net2 := NewNetwork("irc+insecure://two.example")
+	if err := db.StoreNetwork(ctx, user.ID, net2); err != nil {
+		t.Fatal(err)
+	}
+
+	makeMsg := func(target, text string) *irc.Message {
+		return &irc.Message{
+			Tags:    irc.Tags{"time": "2026-01-01T00:00:00.000Z"},
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "PRIVMSG",
+			Params:  []string{target, text},
+		}
+	}
+
+	// Single and batch inserts populate the cache.
+	if _, err := db.StoreMessages(ctx, net1.ID, "#a", []*irc.Message{makeMsg("#a", "one")}); err != nil {
+		t.Fatal(err)
+	}
+	idA, ok := sdb.lookupCachedTarget(net1.ID, "#a")
+	if !ok || idA <= 0 {
+		t.Fatalf("expected #a to be cached, got id=%d ok=%v", idA, ok)
+	}
+
+	// Rename invalidates both old and new names; inserting again creates a fresh target for #a.
+	if err := db.RenameMessageTarget(ctx, net1.ID, "#a", "#b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sdb.lookupCachedTarget(net1.ID, "#a"); ok {
+		t.Fatal("expected #a to be invalidated after rename")
+	}
+	if _, err := db.StoreMessages(ctx, net1.ID, "#a", []*irc.Message{makeMsg("#a", "new-a")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StoreMessages(ctx, net1.ID, "#b", []*irc.Message{makeMsg("#b", "two"), makeMsg("#b", "three")}); err != nil {
+		t.Fatal(err)
+	}
+	msgsA, err := db.ListMessages(ctx, net1.ID, "#a", &MessageOptions{Limit: 10})
+	if err != nil || len(msgsA) != 1 || msgsA[0].Params[1] != "new-a" {
+		t.Fatalf("messages in #a = %v, err=%v", msgsA, err)
+	}
+	msgsB, err := db.ListMessages(ctx, net1.ID, "#b", &MessageOptions{Limit: 10})
+	if err != nil || len(msgsB) != 3 {
+		t.Fatalf("messages in #b = %d, err=%v; want 3", len(msgsB), err)
+	}
+
+	// DeleteNetwork invalidates only that network's cached targets.
+	if _, err := db.StoreMessages(ctx, net2.ID, "#keep", []*irc.Message{makeMsg("#keep", "stay")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteNetwork(ctx, net1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sdb.lookupCachedTarget(net1.ID, "#a"); ok {
+		t.Fatal("expected net1 #a to be invalidated after DeleteNetwork")
+	}
+	if _, ok := sdb.lookupCachedTarget(net2.ID, "#keep"); !ok {
+		t.Fatal("expected net2 #keep to stay cached after DeleteNetwork(net1)")
+	}
+
+	// Bounded cache check.
+	for i := 0; i < sqliteTargetCacheMax+10; i++ {
+		sdb.cacheTarget(net2.ID, fmt.Sprintf("#chan-%d", i), int64(i+100))
+	}
+	sdb.targetCacheMu.RLock()
+	cacheLen := len(sdb.targetCache)
+	sdb.targetCacheMu.RUnlock()
+	if cacheLen > sqliteTargetCacheMax {
+		t.Fatalf("cache length = %d, exceeds cap %d", cacheLen, sqliteTargetCacheMax)
+	}
+
+	// DeleteUser clears the cache.
+	if err := db.DeleteUser(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	sdb.targetCacheMu.RLock()
+	cacheLen = len(sdb.targetCache)
+	sdb.targetCacheMu.RUnlock()
+	if cacheLen != 0 {
+		t.Fatalf("cache length after DeleteUser = %d, want 0", cacheLen)
+	}
+
+	// Concurrent reads/writes/invalidations under -race.
+	user2 := &User{Username: "carol"}
+	if err := db.StoreUser(ctx, user2); err != nil {
+		t.Fatal(err)
+	}
+	net3 := NewNetwork("irc+insecure://three.example")
+	if err := db.StoreNetwork(ctx, user2.ID, net3); err != nil {
+		t.Fatal(err)
+	}
+	errCh := make(chan error, 4)
+	for g := 0; g < 4; g++ {
+		g := g
+		go func() {
+			target := fmt.Sprintf("#race-%d", g)
+			for i := 0; i < 25; i++ {
+				if _, err := db.StoreMessages(ctx, net3.ID, target, []*irc.Message{makeMsg(target, fmt.Sprintf("m-%d", i))}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+			errCh <- nil
+		}()
+	}
+	for g := 0; g < 4; g++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent StoreMessages: %v", err)
+		}
+	}
+}

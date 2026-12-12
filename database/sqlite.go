@@ -9,9 +9,11 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -64,8 +66,23 @@ func (t sqliteTime) Value() (sqldriver.Value, error) {
 //go:embed sqlite_schema.sql
 var sqliteSchema string
 
+const sqliteTargetCacheMax = 4096
+
+type sqliteTargetKey struct {
+	networkID int64
+	target    string
+}
+
 type SqliteDB struct {
 	db *sql.DB
+
+	stmtMu           sync.Mutex
+	insertMsgStmt    *sql.Stmt
+	upsertTargetStmt *sql.Stmt
+	selectTargetStmt *sql.Stmt
+
+	targetCacheMu sync.RWMutex
+	targetCache   map[sqliteTargetKey]int64
 }
 
 func OpenSqliteDB(source string) (Database, error) {
@@ -98,7 +115,118 @@ func OpenTempSqliteDB() (Database, error) {
 }
 
 func (db *SqliteDB) Close() error {
+	db.closeStmts()
 	return db.db.Close()
+}
+
+func (db *SqliteDB) closeStmts() {
+	db.stmtMu.Lock()
+	defer db.stmtMu.Unlock()
+	for _, s := range []*sql.Stmt{db.insertMsgStmt, db.upsertTargetStmt, db.selectTargetStmt} {
+		if s != nil {
+			s.Close()
+		}
+	}
+	db.insertMsgStmt = nil
+	db.upsertTargetStmt = nil
+	db.selectTargetStmt = nil
+}
+
+func (db *SqliteDB) ensureMessageStmts() (insertStmt, upsertStmt, selectStmt *sql.Stmt, err error) {
+	db.stmtMu.Lock()
+	defer db.stmtMu.Unlock()
+	if db.insertMsgStmt != nil {
+		return db.insertMsgStmt, db.upsertTargetStmt, db.selectTargetStmt, nil
+	}
+	insertStmt, err = db.db.Prepare(`
+		INSERT INTO Message(target, raw, time, sender, text, msgid)
+		VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	upsertStmt, err = db.db.Prepare(`
+		INSERT INTO MessageTarget(network, target)
+		VALUES (?, ?)
+		ON CONFLICT DO NOTHING`)
+	if err != nil {
+		insertStmt.Close()
+		return nil, nil, nil, err
+	}
+	selectStmt, err = db.db.Prepare(`
+		SELECT id FROM MessageTarget WHERE network = ? AND target = ?`)
+	if err != nil {
+		insertStmt.Close()
+		upsertStmt.Close()
+		return nil, nil, nil, err
+	}
+	db.insertMsgStmt = insertStmt
+	db.upsertTargetStmt = upsertStmt
+	db.selectTargetStmt = selectStmt
+	return insertStmt, upsertStmt, selectStmt, nil
+}
+
+func (db *SqliteDB) lookupCachedTarget(networkID int64, name string) (int64, bool) {
+	db.targetCacheMu.RLock()
+	id, ok := db.targetCache[sqliteTargetKey{networkID: networkID, target: name}]
+	db.targetCacheMu.RUnlock()
+	return id, ok
+}
+
+func (db *SqliteDB) cacheTarget(networkID int64, name string, id int64) {
+	db.targetCacheMu.Lock()
+	if db.targetCache == nil {
+		db.targetCache = make(map[sqliteTargetKey]int64)
+	} else if len(db.targetCache) >= sqliteTargetCacheMax {
+		clear(db.targetCache)
+	}
+	db.targetCache[sqliteTargetKey{networkID: networkID, target: name}] = id
+	db.targetCacheMu.Unlock()
+}
+
+func (db *SqliteDB) invalidateAllTargets() {
+	db.targetCacheMu.Lock()
+	clear(db.targetCache)
+	db.targetCacheMu.Unlock()
+}
+
+func (db *SqliteDB) invalidateNetworkTargets(networkID int64) {
+	db.targetCacheMu.Lock()
+	for k := range db.targetCache {
+		if k.networkID == networkID {
+			delete(db.targetCache, k)
+		}
+	}
+	db.targetCacheMu.Unlock()
+}
+
+func (db *SqliteDB) invalidateTarget(networkID int64, name string) {
+	db.targetCacheMu.Lock()
+	delete(db.targetCache, sqliteTargetKey{networkID: networkID, target: name})
+	db.targetCacheMu.Unlock()
+}
+
+func (db *SqliteDB) resolveMessageTargetID(ctx context.Context, networkID int64, name string, upsertStmt, selectStmt *sql.Stmt) (int64, error) {
+	if id, ok := db.lookupCachedTarget(networkID, name); ok {
+		return id, nil
+	}
+	var id int64
+	err := selectStmt.QueryRowContext(ctx, networkID, name).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		res, execErr := upsertStmt.ExecContext(ctx, networkID, name)
+		if execErr != nil {
+			return 0, execErr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			id, err = res.LastInsertId()
+		} else {
+			err = selectStmt.QueryRowContext(ctx, networkID, name).Scan(&id)
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	db.cacheTarget(networkID, name, id)
+	return id, nil
 }
 
 func (db *SqliteDB) upgrade() error {
@@ -522,7 +650,11 @@ func (db *SqliteDB) DeleteUser(ctx context.Context, id int64) error {
 		return err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateAllTargets()
+	return nil
 }
 
 func (db *SqliteDB) ListNetworks(ctx context.Context, userID int64) ([]Network, error) {
@@ -731,7 +863,11 @@ func (db *SqliteDB) DeleteNetwork(ctx context.Context, id int64) error {
 		return err
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateNetworkTargets(id)
+	return nil
 }
 
 func (db *SqliteDB) ListChannels(ctx context.Context, networkID int64) ([]Channel, error) {
@@ -1274,6 +1410,27 @@ func (db *SqliteDB) StoreMessageTarget(ctx context.Context, networkID int64, mt 
 	return err
 }
 
+func extractSqliteMessageFields(msg *irc.Message) (raw string, t time.Time, text, msgid sql.NullString, err error) {
+	if tag, ok := msg.Tags["time"]; ok {
+		t, err = time.Parse(xirc.ServerTimeLayout, tag)
+		if err != nil {
+			return "", time.Time{}, sql.NullString{}, sql.NullString{}, fmt.Errorf("failed to parse message time tag: %w", err)
+		}
+	} else {
+		t = time.Now()
+	}
+
+	switch msg.Command {
+	case "PRIVMSG", "NOTICE":
+		if len(msg.Params) > 1 {
+			text.Valid = true
+			text.String = stripANSI(msg.Params[1])
+		}
+	}
+
+	return msg.String(), t, text, toNullString(msg.Tags["msgid"]), nil
+}
+
 func (db *SqliteDB) StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error) {
 	if len(msgs) == 0 {
 		return nil, nil
@@ -1282,63 +1439,53 @@ func (db *SqliteDB) StoreMessages(ctx context.Context, networkID int64, name str
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(len(msgs))*sqliteQueryTimeout)
 	defer cancel()
 
+	insertStmt, upsertStmt, selectStmt, err := db.ensureMessageStmts()
+	if err != nil {
+		return nil, err
+	}
+
+	if len(msgs) == 1 {
+		raw, t, text, msgid, err := extractSqliteMessageFields(msgs[0])
+		if err != nil {
+			return nil, err
+		}
+		targetID, err := db.resolveMessageTargetID(ctx, networkID, name, upsertStmt, selectStmt)
+		if err != nil {
+			return nil, err
+		}
+		res, err := insertStmt.ExecContext(ctx, targetID, raw, sqliteTime{t}, msgs[0].Name, text, msgid)
+		if err != nil {
+			return nil, err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+		return []int64{id}, nil
+	}
+
+	targetID, err := db.resolveMessageTargetID(ctx, networkID, name, upsertStmt, selectStmt)
+	if err != nil {
+		return nil, err
+	}
+
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO MessageTarget(network, target)
-		VALUES (:network, :target)
-		ON CONFLICT DO NOTHING`,
-		sql.Named("network", networkID),
-		sql.Named("target", name),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO Message(target, raw, time, sender, text, msgid)
-		SELECT id, :raw, :time, :sender, :text, :msgid
-		FROM MessageTarget as t
-		WHERE network = :network AND target = :target`)
-	if err != nil {
-		return nil, err
-	}
+	txInsert := tx.StmtContext(ctx, insertStmt)
+	defer txInsert.Close()
 
 	ids := make([]int64, len(msgs))
 	for i, msg := range msgs {
-		var t time.Time
-		if tag, ok := msg.Tags["time"]; ok {
-			var err error
-			t, err = time.Parse(xirc.ServerTimeLayout, tag)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse message time tag: %w", err)
-			}
-		} else {
-			t = time.Now()
+		raw, t, text, msgid, err := extractSqliteMessageFields(msg)
+		if err != nil {
+			return nil, err
 		}
 
-		var text sql.NullString
-		switch msg.Command {
-		case "PRIVMSG", "NOTICE":
-			if len(msg.Params) > 1 {
-				text.Valid = true
-				text.String = stripANSI(msg.Params[1])
-			}
-		}
-
-		res, err = insertStmt.ExecContext(ctx,
-			sql.Named("network", networkID),
-			sql.Named("target", name),
-			sql.Named("raw", msg.String()),
-			sql.Named("msgid", toNullString(msg.Tags["msgid"])),
-			sql.Named("time", sqliteTime{t}),
-			sql.Named("sender", msg.Name),
-			sql.Named("text", text),
-		)
+		res, err := txInsert.ExecContext(ctx, targetID, raw, sqliteTime{t}, msg.Name, text, msgid)
 		if err != nil {
 			return nil, err
 		}

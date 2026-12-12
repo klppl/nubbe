@@ -200,27 +200,30 @@ func main() {
 
 	// process logs
 	storeCache := make(map[int64]msgstore.Store)
-	getStore := func(user *database.User) msgstore.Store {
-		switch storeCfg.Driver {
-		case "db":
-			if storeCache[0] == nil {
-				storeCache[0] = msgstore.NewDBStore(db)
-			}
-			return storeCache[0]
-		case "fs":
-			store := storeCache[user.ID]
-			if store == nil {
-				store = msgstore.NewFSStore(
-					storeCfg.Source,
-					user,
-				)
-				storeCache[user.ID] = store
-			}
-			return store
-		default:
-			log.Fatalf("couldn't resolve driver %v", storeCfg.Driver)
+	defer func() {
+		for _, store := range storeCache {
+			store.Close()
 		}
-		panic("unreachable")
+	}()
+	getFSStore := func(user *database.User) msgstore.Store {
+		store := storeCache[user.ID]
+		if store == nil {
+			store = msgstore.NewFSStore(
+				storeCfg.Source,
+				user,
+			)
+			storeCache[user.ID] = store
+		}
+		return store
+	}
+
+	var batcher *messageBatcher
+	switch storeCfg.Driver {
+	case "db":
+		batcher = newMessageBatcher(db, importBatchSize, importMaxBuffered)
+	case "fs":
+	default:
+		log.Fatalf("couldn't resolve driver %v", storeCfg.Driver)
 	}
 
 	err = loadMessages(qdb, func(quasM *QuasselBacklogRow) {
@@ -229,8 +232,16 @@ func main() {
 			return
 		}
 
-		store := getStore(userMap[quasM.UserID])
-		_, err := store.Append(ctx, networkMap[quasM.NetworkID], quasM.BufferName, m)
+		net := networkMap[quasM.NetworkID]
+		if batcher != nil {
+			if err := batcher.Add(ctx, net.ID, quasM.BufferName, m); err != nil {
+				log.Fatalf("failed to store message: %v", err)
+			}
+			return
+		}
+
+		store := getFSStore(userMap[quasM.UserID])
+		_, err := store.Append(ctx, net, quasM.BufferName, m)
 		if err != nil {
 			log.Fatalf("failed to store message: %v", err)
 		}
@@ -238,6 +249,89 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to load messages: %v", err)
 	}
+	if batcher != nil {
+		if err := batcher.Flush(ctx); err != nil {
+			log.Fatalf("failed to flush messages: %v", err)
+		}
+	}
+}
+
+const (
+	importBatchSize   = 1000
+	importMaxBuffered = 10000
+)
+
+type messageBatchKey struct {
+	networkID int64
+	target    string
+}
+
+type messageBatcher struct {
+	store interface {
+		StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error)
+	}
+	batchSize   int
+	maxBuffered int
+	buffered    int
+	order       []messageBatchKey
+	batches     map[messageBatchKey][]*irc.Message
+}
+
+func newMessageBatcher(store interface {
+	StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error)
+}, batchSize, maxBuffered int) *messageBatcher {
+	if batchSize <= 0 {
+		batchSize = importBatchSize
+	}
+	if maxBuffered <= 0 {
+		maxBuffered = importMaxBuffered
+	}
+	return &messageBatcher{
+		store:       store,
+		batchSize:   batchSize,
+		maxBuffered: maxBuffered,
+		batches:     make(map[messageBatchKey][]*irc.Message),
+	}
+}
+
+func (b *messageBatcher) Add(ctx context.Context, networkID int64, target string, msg *irc.Message) error {
+	key := messageBatchKey{networkID: networkID, target: target}
+	if _, exists := b.batches[key]; !exists {
+		b.order = append(b.order, key)
+	}
+	b.batches[key] = append(b.batches[key], msg)
+	b.buffered++
+
+	if len(b.batches[key]) >= b.batchSize {
+		return b.flushKey(ctx, key)
+	}
+	if b.buffered >= b.maxBuffered {
+		return b.Flush(ctx)
+	}
+	return nil
+}
+
+func (b *messageBatcher) flushKey(ctx context.Context, key messageBatchKey) error {
+	msgs := b.batches[key]
+	if len(msgs) == 0 {
+		return nil
+	}
+	if _, err := b.store.StoreMessages(ctx, key.networkID, key.target, msgs); err != nil {
+		return err
+	}
+	b.buffered -= len(msgs)
+	delete(b.batches, key)
+	return nil
+}
+
+func (b *messageBatcher) Flush(ctx context.Context) error {
+	for _, key := range b.order {
+		if err := b.flushKey(ctx, key); err != nil {
+			return err
+		}
+	}
+	b.order = b.order[:0]
+	return nil
 }
 
 func loadUsers(qdb *sql.DB, f func(id int64, username string)) error {

@@ -109,7 +109,12 @@ var postgresRenameTarget = renameTargetQueries{
 func (db *SqliteDB) RenameMessageTarget(ctx context.Context, networkID int64, oldName, newName string) error {
 	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
 	defer cancel()
-	return renameMessageTarget(ctx, db.db, &sqliteRenameTarget, networkID, oldName, newName)
+	if err := renameMessageTarget(ctx, db.db, &sqliteRenameTarget, networkID, oldName, newName); err != nil {
+		return err
+	}
+	db.invalidateTarget(networkID, oldName)
+	db.invalidateTarget(networkID, newName)
+	return nil
 }
 
 func (db *PostgresDB) RenameMessageTarget(ctx context.Context, networkID int64, oldName, newName string) error {
