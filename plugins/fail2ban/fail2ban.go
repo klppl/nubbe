@@ -2,6 +2,7 @@
 package fail2ban
 
 import (
+	"container/heap"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -43,6 +44,9 @@ type guard struct {
 	ctx             context.Context
 	host            plugin.Host
 	tracked         map[netip.Addr]attempt
+	ages            map[netip.Addr]*attemptAge
+	failures        attemptQueue
+	bans            attemptQueue
 	nextPrune       time.Time
 	bansCounter     plugin.Counter
 	blocksCounter   plugin.Counter
@@ -65,6 +69,7 @@ func New() plugin.Plugin {
 	return &guard{
 		timeout: 15 * time.Minute, window: 15 * time.Minute, count: 5,
 		now: time.Now, tracked: make(map[netip.Addr]attempt),
+		ages:            make(map[netip.Addr]*attemptAge),
 		bansCounter:     plugin.NoopCounter(),
 		blocksCounter:   plugin.NoopCounter(),
 		failuresCounter: plugin.NoopCounter(),
@@ -111,7 +116,7 @@ func (g *guard) loadPersistedBans(ctx context.Context, host plugin.Host) {
 			continue
 		}
 		if g.makeRoom(ip, now) {
-			g.tracked[ip] = attempt{bannedUntil: rec.Until, banFailures: rec.Failures}
+			g.track(ip, attempt{bannedUntil: rec.Until, banFailures: rec.Failures})
 		}
 	}
 	g.mu.Unlock()
@@ -267,28 +272,81 @@ func trackingKey(ip netip.Addr) netip.Addr {
 	return ip
 }
 
+type attemptAge struct {
+	ip     netip.Addr
+	at     time.Time
+	banned bool
+	index  int
+}
+
+type attemptQueue []*attemptAge
+
+func (q attemptQueue) Len() int           { return len(q) }
+func (q attemptQueue) Less(i, j int) bool { return q[i].at.Before(q[j].at) }
+func (q attemptQueue) Swap(i, j int) {
+	q[i], q[j] = q[j], q[i]
+	q[i].index, q[j].index = i, j
+}
+func (q *attemptQueue) Push(x any) {
+	a := x.(*attemptAge)
+	a.index = len(*q)
+	*q = append(*q, a)
+}
+func (q *attemptQueue) Pop() any {
+	last := len(*q) - 1
+	a := (*q)[last]
+	(*q)[last] = nil
+	*q = (*q)[:last]
+	return a
+}
+
+func (g *guard) removeAge(ip netip.Addr) {
+	if a := g.ages[ip]; a != nil {
+		if a.banned {
+			heap.Remove(&g.bans, a.index)
+		} else {
+			heap.Remove(&g.failures, a.index)
+		}
+		delete(g.ages, ip)
+	}
+}
+
+func (g *guard) track(ip netip.Addr, a attempt) {
+	g.removeAge(ip)
+	g.tracked[ip] = a
+	age := &attemptAge{ip: ip, at: a.bannedUntil, banned: !a.bannedUntil.IsZero()}
+	if age.banned {
+		heap.Push(&g.bans, age)
+	} else {
+		age.at = a.failures[len(a.failures)-1]
+		heap.Push(&g.failures, age)
+	}
+	g.ages[ip] = age
+}
+
+func (g *guard) untrack(ip netip.Addr) {
+	g.removeAge(ip)
+	delete(g.tracked, ip)
+}
+
 func (g *guard) makeRoom(ip netip.Addr, now time.Time) bool {
 	if _, exists := g.tracked[ip]; exists || len(g.tracked) < maxTracked {
 		return true
 	}
-	var oldest netip.Addr
-	var oldestTime time.Time
-	for key, a := range g.tracked {
-		if now.Before(a.bannedUntil) {
-			continue
-		}
-		last := a.bannedUntil
-		if len(a.failures) > 0 {
-			last = a.failures[len(a.failures)-1]
-		}
-		if !oldest.IsValid() || last.Before(oldestTime) {
-			oldest, oldestTime = key, last
+	var oldest *attemptAge
+	if len(g.failures) > 0 {
+		oldest = g.failures[0]
+	}
+	if len(g.bans) > 0 {
+		expired := g.bans[0]
+		if !now.Before(expired.at) && (oldest == nil || expired.at.Before(oldest.at)) {
+			oldest = expired
 		}
 	}
-	if !oldest.IsValid() {
+	if oldest == nil {
 		return false
 	}
-	delete(g.tracked, oldest)
+	g.untrack(oldest.ip)
 	return true
 }
 
@@ -304,7 +362,7 @@ func (g *guard) prune(now time.Time) []netip.Addr {
 			if !a.bannedUntil.IsZero() {
 				expiredBans = append(expiredBans, ip)
 			}
-			delete(g.tracked, ip)
+			g.untrack(ip)
 		}
 	}
 	return expiredBans
@@ -345,7 +403,7 @@ func (g *guard) OnAuthResult(ctx context.Context, ev *plugin.AuthEvent) {
 		return
 	}
 	if ev.Err == nil {
-		delete(g.tracked, ip)
+		g.untrack(ip)
 		g.mu.Unlock()
 		g.deleteExpiredBansAsync(expired)
 		return
@@ -368,7 +426,7 @@ func (g *guard) OnAuthResult(ctx context.Context, ev *plugin.AuthEvent) {
 		a = attempt{bannedUntil: now.Add(g.timeout), banFailures: len(a.failures)}
 		bannedNow = true
 	}
-	g.tracked[ip] = a
+	g.track(ip, a)
 	g.mu.Unlock()
 
 	failuresCounter.Inc()
@@ -461,7 +519,7 @@ func (g *guard) banIP(ctx context.Context, rawIP, rawMinutes string) (string, er
 		}
 	}
 	until := now.Add(dur)
-	g.tracked[ip] = attempt{bannedUntil: until, banFailures: activeFailures}
+	g.track(ip, attempt{bannedUntil: until, banFailures: activeFailures})
 	bansCounter := g.bansCounter
 	g.mu.Unlock()
 
@@ -478,7 +536,7 @@ func (g *guard) unbanIP(ctx context.Context, rawIP string) (string, error) {
 	}
 	ip = trackingKey(ip)
 	g.mu.Lock()
-	delete(g.tracked, ip)
+	g.untrack(ip)
 	g.mu.Unlock()
 	g.persistBanState(ctx, ip)
 	return "Cleared login failures and any ban for " + ip.String(), nil

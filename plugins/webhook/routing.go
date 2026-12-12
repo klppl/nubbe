@@ -15,6 +15,7 @@ import (
 	_ "time/tzdata" // Embed IANA timezone database for static/container builds.
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
 const (
@@ -307,13 +308,18 @@ func parseClockMinutes(s string) (int, error) {
 	return h*60 + m, nil
 }
 
+var timezones lru.Cache[string, *time.Location]
+
 func loadTimezone(tz string) (*time.Location, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
 		return time.UTC, nil
 	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
+	loc := timezones.Get(tz, 64, func(tz string) *time.Location {
+		loc, _ := time.LoadLocation(tz)
+		return loc
+	})
+	if loc == nil {
 		return nil, fmt.Errorf("unknown time zone %q (use an IANA name like UTC or Europe/Stockholm)", tz)
 	}
 	return loc, nil

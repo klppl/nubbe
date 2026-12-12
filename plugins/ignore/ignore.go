@@ -28,6 +28,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
 const (
@@ -61,7 +62,8 @@ type Plugin struct {
 	// that the user's own messages (echo-message) are never dropped.
 	nicks map[nickKey]string
 	// compiled caches parsed mask lists by their raw setting value.
-	compiled map[string][]mask
+	compiled   lru.Cache[string, []mask]
+	timedRules lru.Cache[string, []compiledRule]
 	// silence tracks RPL_ISUPPORT SILENCE capability and synced masks per connection.
 	silence map[nickKey]*silenceState
 	// expiring tracks (user, network) scopes that currently have timed rules.
@@ -86,7 +88,6 @@ func New() plugin.Plugin {
 		nowFn:          time.Now,
 		expiryInterval: defaultExpiryInterval,
 		nicks:          make(map[nickKey]string),
-		compiled:       make(map[string][]mask),
 		silence:        make(map[nickKey]*silenceState),
 		expiring:       make(map[nickKey]struct{}),
 	}
@@ -217,8 +218,8 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	netMasks := p.masks(ev.Host.Setting(ev.User, ev.Network, KeyMasks))
 	globalMasks := p.masks(ev.Host.Setting(ev.User, "", KeyGlobalMasks))
 	now := p.now()
-	netRules := activeRules(ev.Host, ev.User, ev.Network, now)
-	globalRules := activeRules(ev.Host, ev.User, "", now)
+	netRules := p.compiledTimedRules(ev.Host, ev.User, ev.Network)
+	globalRules := p.compiledTimedRules(ev.Host, ev.User, "")
 	if len(netMasks) == 0 && len(globalMasks) == 0 && len(netRules) == 0 && len(globalRules) == 0 {
 		return plugin.Continue
 	}
@@ -228,7 +229,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 	if len(netRules) > 0 || len(globalRules) > 0 {
 		ch := messageChannel(ev)
-		if matchTimedRules(netRules, s, ch) || matchTimedRules(globalRules, s, ch) {
+		if matchTimedRules(netRules, s, ch, now) || matchTimedRules(globalRules, s, ch, now) {
 			return plugin.Drop
 		}
 	}
@@ -252,17 +253,7 @@ func (p *Plugin) masks(raw string) []mask {
 	if raw == "" {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if m, ok := p.compiled[raw]; ok {
-		return m
-	}
-	m := compileMasks(raw)
-	if len(p.compiled) >= maxCompiled {
-		clear(p.compiled)
-	}
-	p.compiled[raw] = m
-	return m
+	return p.compiled.Get(raw, maxCompiled, compileMasks)
 }
 
 // Commands implements plugin.CommandProvider.

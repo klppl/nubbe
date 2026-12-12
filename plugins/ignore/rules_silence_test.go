@@ -68,6 +68,26 @@ func TestTimedIgnoresAndExpiry(t *testing.T) {
 	t.Fatal("timed out waiting for expired ignore rule to be pruned from store")
 }
 
+func TestTimedRuleCacheUsesCurrentStoredRules(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+	message := func() *irc.Message {
+		return env.Upstream("alice", "libera", ":troll!t@h PRIVMSG #chat :spam")
+	}
+	if _, err := env.Command("alice", "libera", false, "ignore", "add", "troll", "24h"); err != nil {
+		t.Fatal(err)
+	}
+	if message() != nil {
+		t.Fatal("expected current rule to match")
+	}
+	if err := env.Host.Store().Delete(ctx, "alice", "libera", rulesStoreKey); err != nil {
+		t.Fatal(err)
+	}
+	if message() == nil {
+		t.Fatal("deleted rule still matched")
+	}
+}
+
 func TestChannelScopedIgnores(t *testing.T) {
 	env := plugintest.New(t, New, nil)
 	env.Backend.NetworkNames["alice"] = []string{"libera"}

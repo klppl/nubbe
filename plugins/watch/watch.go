@@ -282,8 +282,7 @@ func splitNicks(raw string) []string {
 }
 
 // watched returns the casemapped set of watched nicks. Called with p.mu held.
-func (p *Plugin) watchedLocked(h plugin.Host, user, network string) map[string]bool {
-	raw := h.Setting(user, network, keyNicks)
+func (p *Plugin) watchedLocked(raw, user, network string) map[string]bool {
 	key := user + "\x00" + network
 	if lc, ok := p.lists[key]; ok && lc.raw == raw {
 		return lc.set
@@ -334,9 +333,15 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return ""
 	}
 
+	raw := ev.Host.Setting(ev.User, ev.Network, keyNicks)
+	if raw == "" {
+		return plugin.Continue
+	}
+	notify := msg.Command != "PRIVMSG" && msg.Command != "NOTICE" &&
+		ev.Host.Setting(ev.User, ev.Network, keyNotify) == "true"
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	set := p.watchedLocked(ev.Host, ev.User, ev.Network)
+	set := p.watchedLocked(raw, ev.User, ev.Network)
 	if len(set) == 0 {
 		return plugin.Continue
 	}
@@ -399,7 +404,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		notice = nick + " is now known as " + newNick
 	}
 
-	if notice != "" && ev.Host.Setting(ev.User, ev.Network, keyNotify) == "true" {
+	if notice != "" && notify {
 		msg := &irc.Message{
 			Prefix:  bouncerPrefix.Copy(),
 			Command: "NOTICE",

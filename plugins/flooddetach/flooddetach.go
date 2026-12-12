@@ -75,6 +75,7 @@ type Plugin struct {
 	ctx      context.Context
 	host     plugin.Host
 	channels map[chanKey]*chanState
+	paused   sync.Map // chanKey -> struct{}; mutation requires mu
 }
 
 var (
@@ -159,7 +160,7 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 				st.timer.Stop()
 				st.timer = nil
 			}
-			delete(p.channels, k)
+			p.deleteChannelLocked(k)
 		}
 		p.mu.Unlock()
 	}()
@@ -202,7 +203,7 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 				st.timer.Stop()
 				st.timer = nil
 			}
-			delete(p.channels, k)
+			p.deleteChannelLocked(k)
 		}
 	}
 	p.mu.Unlock()
@@ -262,6 +263,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	if !st.paused && len(st.timestamps) >= lines {
 		st.paused = true
+		p.paused.Store(ck, struct{}{})
 		st.until = now.Add(pauseDur)
 		st.suppressed = 0
 		p.armResumeTimerLocked(ck, st, ev.Host, pauseDur)
@@ -313,6 +315,9 @@ func (p *Plugin) OnDownstreamSend(_ context.Context, ev *plugin.MessageEvent) pl
 	}
 
 	ck := chanKey{ev.User, ev.Network, fold(ch)}
+	if _, paused := p.paused.Load(ck); !paused {
+		return plugin.Continue
+	}
 	p.mu.Lock()
 	st := p.channels[ck]
 	if st == nil || !st.paused {
@@ -366,10 +371,9 @@ func (p *Plugin) checkResume(ck chanKey, gen uint64, host plugin.Host) {
 
 	ch := st.channel
 	suppressed := st.suppressed
-	st.paused = false
 	st.timer = nil
 	st.suppressed = 0
-	delete(p.channels, ck)
+	p.deleteChannelLocked(ck)
 	p.mu.Unlock()
 
 	if host.Enabled(ck.user, ck.network) {
@@ -382,6 +386,13 @@ func (p *Plugin) checkResume(ck chanKey, gen uint64, host plugin.Host) {
 	}
 }
 
+func (p *Plugin) deleteChannelLocked(key chanKey) {
+	if st := p.channels[key]; st != nil && st.paused {
+		p.paused.Delete(key)
+	}
+	delete(p.channels, key)
+}
+
 func (p *Plugin) pruneNonPausedLocked(cutoff time.Time) {
 	for k, st := range p.channels {
 		if st.paused {
@@ -389,7 +400,7 @@ func (p *Plugin) pruneNonPausedLocked(cutoff time.Time) {
 		}
 		st.timestamps = pruneTimestamps(st.timestamps, cutoff)
 		if len(st.timestamps) == 0 {
-			delete(p.channels, k)
+			p.deleteChannelLocked(k)
 		}
 	}
 }
@@ -426,7 +437,7 @@ func (p *Plugin) reattach(host plugin.Host, user, network, target string) (strin
 					st.timer = nil
 				}
 				done = append(done, resumed{channel: st.channel, suppressed: st.suppressed})
-				delete(p.channels, ck)
+				p.deleteChannelLocked(ck)
 			}
 		}
 	} else {
@@ -437,7 +448,7 @@ func (p *Plugin) reattach(host plugin.Host, user, network, target string) (strin
 				st.timer = nil
 			}
 			done = append(done, resumed{channel: st.channel, suppressed: st.suppressed})
-			delete(p.channels, ck)
+			p.deleteChannelLocked(ck)
 		}
 	}
 	p.mu.Unlock()

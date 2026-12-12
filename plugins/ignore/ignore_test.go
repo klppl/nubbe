@@ -281,16 +281,6 @@ func TestCaseFolding(t *testing.T) {
 	}
 }
 
-func TestMaskCacheBounded(t *testing.T) {
-	p := New().(*Plugin)
-	for i := 0; i < maxCompiled*2; i++ {
-		p.masks(strings.Repeat("x", i+1))
-	}
-	if len(p.compiled) > maxCompiled {
-		t.Fatalf("cache size = %d", len(p.compiled))
-	}
-}
-
 func TestPanelsAndActions(t *testing.T) {
 	env := newEnv(t)
 	ctx := context.Background()

@@ -20,6 +20,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
 const (
@@ -79,7 +80,8 @@ type Plugin struct {
 	mu           sync.Mutex
 	host         plugin.Host
 	inboxes      map[string]*userInbox
-	regexCache   map[string][]compiledRegex
+	regexCache   lru.Cache[string, []compiledRegex]
+	listCache    lru.Cache[string, []string]
 	writeNotify  chan struct{}
 	flushDone    chan struct{}
 	entryCounter atomic.Uint64
@@ -103,7 +105,6 @@ func New() plugin.Plugin {
 	return &Plugin{
 		nowFn:       time.Now,
 		inboxes:     make(map[string]*userInbox),
-		regexCache:  make(map[string][]compiledRegex),
 		writeNotify: make(chan struct{}, 1),
 	}
 }
@@ -218,9 +219,6 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	if p.inboxes == nil {
 		p.inboxes = make(map[string]*userInbox)
 	}
-	if p.regexCache == nil {
-		p.regexCache = make(map[string][]compiledRegex)
-	}
 	if p.writeNotify == nil {
 		p.writeNotify = make(chan struct{}, 1)
 	}
@@ -279,7 +277,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	// Apply per-channel include/exclude filters when configured for this network.
 	if h != nil && ev.User != "" && ev.Network != "" {
 		if ch, isChan := extractChannel(target, ev.ChannelTypes, ev.StatusMsg); isChan {
-			if !channelAllowed(ch, h.Setting(ev.User, ev.Network, KeyIncludeChannels), h.Setting(ev.User, ev.Network, KeyExcludeChannels)) {
+			if !channelAllowed(ch, p.settingList(h.Setting(ev.User, ev.Network, KeyIncludeChannels)), p.settingList(h.Setting(ev.User, ev.Network, KeyExcludeChannels))) {
 				return plugin.Continue
 			}
 		}
@@ -381,7 +379,7 @@ func (p *Plugin) matchMessage(h plugin.Host, user, curNick, text string) string 
 	}
 
 	if rawKWs := h.Setting(user, "", KeyKeywords); rawKWs != "" {
-		for _, kw := range splitList(rawKWs) {
+		for _, kw := range p.settingList(rawKWs) {
 			if containsWordFold(clean, kw) {
 				return kw
 			}
@@ -399,30 +397,24 @@ func (p *Plugin) matchMessage(h plugin.Host, user, curNick, text string) string 
 	return ""
 }
 
+func (p *Plugin) settingList(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return p.listCache.Get(raw, maxCompiledCache, splitList)
+}
+
 func (p *Plugin) compileRegexList(raw string) []compiledRegex {
-	p.mu.Lock()
-	if cached, ok := p.regexCache[raw]; ok {
-		p.mu.Unlock()
-		return cached
-	}
-	p.mu.Unlock()
-
-	var compiled []compiledRegex
-	for _, pat := range splitList(raw) {
-		re, err := compileUserRegex(pat)
-		if err != nil {
-			continue
+	return p.regexCache.Get(raw, maxCompiledCache, func(raw string) []compiledRegex {
+		var compiled []compiledRegex
+		for _, pat := range p.settingList(raw) {
+			re, err := compileUserRegex(pat)
+			if err == nil {
+				compiled = append(compiled, compiledRegex{raw: pat, re: re})
+			}
 		}
-		compiled = append(compiled, compiledRegex{raw: pat, re: re})
-	}
-
-	p.mu.Lock()
-	if len(p.regexCache) >= maxCompiledCache {
-		clear(p.regexCache)
-	}
-	p.regexCache[raw] = compiled
-	p.mu.Unlock()
-	return compiled
+		return compiled
+	})
 }
 
 func compileUserRegex(pattern string) (*regexp.Regexp, error) {
@@ -458,14 +450,13 @@ func extractChannel(target, chanTypes, statusMsg string) (string, bool) {
 	return "", false
 }
 
-func channelAllowed(ch, includeRaw, excludeRaw string) bool {
+func channelAllowed(ch string, includes, excludes []string) bool {
 	folded := strings.ToLower(ch)
-	for _, pat := range splitList(excludeRaw) {
+	for _, pat := range excludes {
 		if globMatch(strings.ToLower(pat), folded) {
 			return false
 		}
 	}
-	includes := splitList(includeRaw)
 	if len(includes) == 0 {
 		return true
 	}

@@ -93,6 +93,18 @@ func TestPerUserKeywordsRegexAndChannels(t *testing.T) {
 	if !strings.Contains(sent[2].Msg.Trailing(), "(/(?-i)CRITICAL/)") {
 		t.Errorf("notice[2] = %q, want (/(?-i)CRITICAL/)", sent[2].Msg.Trailing())
 	}
+	if err := env.Host.SetSetting(ctx, "alice", "libera", highlight.KeyIncludeChannels, "#other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Host.SetSetting(ctx, "alice", "", highlight.KeyRegex, "SEV: [0-9]+"); err != nil {
+		t.Fatal(err)
+	}
+	dispatch(":bob!b@h PRIVMSG #ops :deploy now")
+	dispatch(":bob!b@h PRIVMSG #other :sev-2 ticket")
+	dispatch(":bob!b@h PRIVMSG #other :sev: 2 ticket")
+	if got := env.Backend.Sent(); len(got) != 1 || !strings.Contains(got[0].Msg.Trailing(), "(/SEV: [0-9]+/)") {
+		t.Fatalf("expected only the updated regex and channel to match, got %+v", got)
+	}
 }
 
 func TestNickAndNickOnlyOptions(t *testing.T) {

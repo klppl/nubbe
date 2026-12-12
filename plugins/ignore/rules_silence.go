@@ -388,19 +388,43 @@ func messageChannel(ev *plugin.MessageEvent) string {
 	return ""
 }
 
-func matchTimedRules(rules []timedRule, s subject, msgChan string) bool {
-	for _, r := range rules {
-		if r.Channel != "" {
-			if msgChan == "" || !foldEqual(r.Channel, msgChan) {
-				continue
-			}
+type compiledRule struct {
+	rule timedRule
+	mask mask
+}
+
+// Cache by stored value so a successful write is visible on the next read.
+func (p *Plugin) compiledTimedRules(host plugin.Host, user, network string) []compiledRule {
+	if user == "" {
+		return nil
+	}
+	raw, ok := host.Store().Get(user, network, rulesStoreKey)
+	if !ok || raw == "" {
+		return nil
+	}
+	return p.timedRules.Get(raw, maxCompiled, func(raw string) []compiledRule {
+		var rules []timedRule
+		if json.Unmarshal([]byte(raw), &rules) != nil {
+			return nil
 		}
-		m := compileMask(r.Mask)
+		compiled := make([]compiledRule, 0, len(rules))
+		for _, r := range rules {
+			compiled = append(compiled, compiledRule{rule: r, mask: compileMask(r.Mask)})
+		}
+		return compiled
+	})
+}
+
+func matchTimedRules(rules []compiledRule, s subject, msgChan string, now time.Time) bool {
+	for _, r := range rules {
+		if r.rule.expired(now) || (r.rule.Channel != "" && !foldEqual(r.rule.Channel, msgChan)) {
+			continue
+		}
 		target := s.nick
-		if m.full {
+		if r.mask.full {
 			target = s.full
 		}
-		if globMatch(m.pattern, target) {
+		if globMatch(r.mask.pattern, target) {
 			return true
 		}
 	}

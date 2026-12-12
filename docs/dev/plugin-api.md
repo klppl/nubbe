@@ -84,7 +84,9 @@ event-loop goroutine (see [Architecture](architecture.md)).
    `Host.SendToDownstreams`, `Host.SendToDownstream`, and
    `Host.SendToOtherDownstreams` are asynchronous — the core queues messages
    onto the target user's event loop. Safe to call from hooks or background
-   goroutines.
+   goroutines. Copy the scoped host and any other event fields you need before
+   starting asynchronous work. During dispatch, the manager reuses the event
+   and assigns the host for each plugin.
 3. **Synchronize shared plugin state**: a single `Plugin` instance serves all
    users, so its hooks may run concurrently on different user goroutines. Guard
    any mutable plugin state with a mutex or atomics (immutable config parsed in

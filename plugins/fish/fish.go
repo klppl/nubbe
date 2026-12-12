@@ -11,12 +11,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugins/internal/lru"
 	"github.com/klppl/nubbe/xirc"
 	"golang.org/x/crypto/blowfish"
 	"gopkg.in/irc.v4"
 )
 
 type fish struct {
+	ciphers   lru.Cache[string, *blowfish.Cipher]
 	mu        sync.RWMutex
 	host      plugin.Host
 	exchanges chan exchange
@@ -130,6 +132,16 @@ func action(text string) (inner, left, right string) {
 	return text, "", ""
 }
 
+func (f *fish) cipher(key string) *blowfish.Cipher {
+	if key == "" || len(key) > 56 {
+		return nil
+	}
+	return f.ciphers.Get(key, 64, func(key string) *blowfish.Cipher {
+		block, _ := blowfish.NewCipher([]byte(key))
+		return block
+	})
+}
+
 func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	switch msg.Command {
@@ -164,8 +176,8 @@ func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plu
 		return plugin.Continue
 	}
 	_, key := lookup(ev.Host, ev.User, ev.Network, target)
-	block, err := blowfish.NewCipher([]byte(key))
-	if err != nil {
+	block := f.cipher(key)
+	if block == nil {
 		return plugin.Continue
 	}
 	if plain, ok := decrypt(block, inner); ok {
@@ -181,7 +193,7 @@ func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plu
 	return plugin.Continue
 }
 
-func (*fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+func (f *fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	switch msg.Command {
 	case "NOTICE", "PRIVMSG", "TOPIC":
@@ -203,8 +215,8 @@ func (*fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.V
 	if key == "" {
 		return plugin.Continue
 	}
-	block, err := blowfish.NewCipher([]byte(key))
-	if err != nil {
+	block := f.cipher(key)
+	if block == nil {
 		return plugin.Drop
 	}
 

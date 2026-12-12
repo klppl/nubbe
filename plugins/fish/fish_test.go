@@ -15,6 +15,23 @@ import (
 	"gopkg.in/irc.v4"
 )
 
+func TestCipherCacheReusesKey(t *testing.T) {
+	p := New().(*fish)
+	first := p.cipher("first")
+	if first == nil || p.cipher("first") != first {
+		t.Fatal("expected a cached cipher for the same key")
+	}
+	if p.cipher("second") == first || p.cipher("") != nil {
+		t.Fatal("the cipher cache reused a cipher for the wrong key")
+	}
+	for i := range 64 {
+		p.cipher(fmt.Sprintf("test-key-%d", i))
+	}
+	if p.cipher("first") == first {
+		t.Fatal("the oldest cipher was not evicted")
+	}
+}
+
 const testKey = "0123456789abcdef"
 
 func TestKnownAnswers(t *testing.T) {
