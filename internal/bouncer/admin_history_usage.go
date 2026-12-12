@@ -136,9 +136,9 @@ func (s *adminService) memoryHistoryUsage(ctx context.Context, users []database.
 				return nil, nil
 			}
 			result := make([]database.HistoryUsage, 0, len(u.networks))
-			for _, net := range u.networks {
-				messages, bytes := store.HistoryUsage(&net.Network)
-				result = append(result, database.HistoryUsage{User: record.Username, Network: net.GetName(), Messages: messages, Bytes: bytes})
+			for _, network := range u.networks {
+				messages, bytes := store.HistoryUsage(&network.Network)
+				result = append(result, database.HistoryUsage{User: record.Username, Network: network.GetName(), Messages: messages, Bytes: bytes})
 			}
 			return result, nil
 		})

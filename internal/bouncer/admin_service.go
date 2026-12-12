@@ -233,8 +233,8 @@ func (s *adminService) connectedUpstreams(ctx context.Context) (int, error) {
 // on u's goroutine.
 func countUpstreams(u *user) int {
 	n := 0
-	for _, net := range u.networks {
-		if net.conn != nil {
+	for _, network := range u.networks {
+		if network.conn != nil {
 			n++
 		}
 	}
@@ -681,9 +681,9 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 		return nil, adminapi.InvalidError("network address is required")
 	}
 
-	return withNetwork(ctx, s, username, id, func(ctx context.Context, net *network) (*database.Network, error) {
-		u := net.user
-		record := net.Network // copy
+	return withNetwork(ctx, s, username, id, func(ctx context.Context, n *network) (*database.Network, error) {
+		u := n.user
+		record := n.Network // copy
 		wasEnabled := record.Enabled
 		if err := applyNetworkParams(&record, p); err != nil {
 			return nil, err
@@ -697,7 +697,7 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 		if err := u.checkNetwork(&record); err != nil {
 			return nil, adminapi.InvalidError(err.Error())
 		}
-		if err := checkUpstreamInsecurePolicyChange(u.srv.Config().UpstreamInsecure, u.Admin, &net.Network, &record); err != nil {
+		if err := checkUpstreamInsecurePolicyChange(u.srv.Config().UpstreamInsecure, u.Admin, &n.Network, &record); err != nil {
 			return nil, &adminForbiddenError{err.Error()}
 		}
 		network, err := u.updateNetwork(ctx, &record, false)
@@ -711,25 +711,25 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 
 func (s *adminService) EditConnectCommands(ctx context.Context, username string, networkID int64, edit adminapi.ConnectCommandEdit) (_ []string, auditErr error) {
 	defer func() { s.recordAudit(ctx, "network.connect-commands", auditNetwork(username, networkID), auditErr) }()
-	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) ([]string, error) {
-		updated, err := adminapi.ApplyConnectCommandEdit(net.ConnectCommands, edit)
+	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) ([]string, error) {
+		updated, err := adminapi.ApplyConnectCommandEdit(n.ConnectCommands, edit)
 		if err != nil {
 			return nil, err
 		}
-		record := net.Network
+		record := n.Network
 		record.ConnectCommands = updated
-		if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &record); err != nil {
+		if err := n.user.srv.db.StoreNetwork(ctx, n.user.ID, &record); err != nil {
 			return nil, err
 		}
-		net.ConnectCommands = updated
+		n.ConnectCommands = updated
 		return xirc.RedactLines(updated), nil
 	})
 }
 
 func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) (auditErr error) {
 	defer func() { s.recordAudit(ctx, "network.delete", auditNetwork(username, id), auditErr) }()
-	_, err := withNetwork(ctx, s, username, id, func(ctx context.Context, net *network) (struct{}, error) {
-		return struct{}{}, net.user.deleteNetwork(ctx, id)
+	_, err := withNetwork(ctx, s, username, id, func(ctx context.Context, n *network) (struct{}, error) {
+		return struct{}{}, n.user.deleteNetwork(ctx, id)
 	})
 	return err
 }
@@ -778,25 +778,25 @@ func liveUserStatus(u *user) *adminapi.UserStatus {
 		DownstreamCount: len(u.downstreamConns),
 		Networks:        make([]adminapi.NetworkStatus, 0, len(u.networks)),
 	}
-	for _, net := range u.networks {
-		ns := adminapi.NetworkStatus{Network: networkFromRecord(&net.Network)}
+	for _, network := range u.networks {
+		ns := adminapi.NetworkStatus{Network: networkFromRecord(&network.Network)}
 		switch {
-		case !u.Enabled || !net.Enabled:
+		case !u.Enabled || !network.Enabled:
 			ns.State = adminapi.Disabled
-		case net.conn != nil:
+		case network.conn != nil:
 			ns.State = adminapi.Connected
-			ns.Channels = net.conn.channels.Len()
-			ns.ConnectedSince = net.connectedAt
-		case net.lastError != nil:
+			ns.Channels = network.conn.channels.Len()
+			ns.ConnectedSince = network.connectedAt
+		case network.lastError != nil:
 			ns.State = adminapi.Disconnected
 		default:
 			ns.State = adminapi.Connecting
 		}
-		if net.lastError != nil {
-			ns.LastError = net.lastError.Error()
+		if network.lastError != nil {
+			ns.LastError = network.lastError.Error()
 		}
-		if net.lastConnect != nil {
-			info := *net.lastConnect
+		if network.lastConnect != nil {
+			info := *network.lastConnect
 			ns.LastConnect = &info
 		}
 		st.Networks = append(st.Networks, ns)

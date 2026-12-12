@@ -232,26 +232,26 @@ func newNetwork(user *user, record *database.Network, channels []database.Channe
 	}
 }
 
-func (net *network) forEachDownstream(f func(*downstreamConn)) {
-	for _, dc := range net.user.downstreamConns {
-		if dc.network != net {
+func (n *network) forEachDownstream(f func(*downstreamConn)) {
+	for _, dc := range n.user.downstreamConns {
+		if dc.network != n {
 			continue
 		}
 		f(dc)
 	}
 }
 
-func (net *network) isStopped() bool {
+func (n *network) isStopped() bool {
 	select {
-	case <-net.stopped:
+	case <-n.stopped:
 		return true
 	default:
 		return false
 	}
 }
 
-func (net *network) equalCasemap(a, b string) bool {
-	return net.casemap(a) == net.casemap(b)
+func (n *network) equalCasemap(a, b string) bool {
+	return n.casemap(a) == n.casemap(b)
 }
 
 func userIdent(u *database.User) string {
@@ -265,9 +265,9 @@ func userIdent(u *database.User) string {
 	return hex.EncodeToString(h[:16])
 }
 
-func (net *network) runConn(ctx context.Context) error {
-	net.user.srv.metrics.upstreams.Add(1)
-	defer net.user.srv.metrics.upstreams.Add(-1)
+func (n *network) runConn(ctx context.Context) error {
+	n.user.srv.metrics.upstreams.Add(1)
+	defer n.user.srv.metrics.upstreams.Add(-1)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -275,16 +275,16 @@ func (net *network) runConn(ctx context.Context) error {
 	ctx, cancelTimeout := context.WithTimeout(ctx, time.Minute)
 	defer cancelTimeout()
 
-	record, err := callUser(ctx, net.user, func(ctx context.Context, u *user) (database.Network, error) {
-		if net.isStopped() {
+	record, err := callUser(ctx, n.user, func(ctx context.Context, u *user) (database.Network, error) {
+		if n.isStopped() {
 			return database.Network{}, context.Canceled
 		}
-		return net.Network, nil
+		return n.Network, nil
 	})
 	if err != nil {
 		return err
 	}
-	uc, err := connectToUpstreamRecord(ctx, net, &record)
+	uc, err := connectToUpstreamRecord(ctx, n, &record)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
@@ -296,14 +296,14 @@ func (net *network) runConn(ctx context.Context) error {
 		uc.Close()
 	}()
 
-	if net.user.srv.Identd != nil {
+	if n.user.srv.Identd != nil {
 		remoteAddr, localAddr := uc.RemoteAddr().String(), uc.LocalAddr().String()
 		if uc.engineSession != "" {
 			remoteAddr, localAddr = uc.engineRemoteAddr, uc.engineLocalAddr
 		}
 		if remoteAddr != "" && localAddr != "" {
-			net.user.srv.Identd.Store(remoteAddr, localAddr, userIdent(&net.user.User))
-			defer net.user.srv.Identd.Delete(remoteAddr, localAddr)
+			n.user.srv.Identd.Store(remoteAddr, localAddr, userIdent(&n.user.User))
+			defer n.user.srv.Identd.Delete(remoteAddr, localAddr)
 		}
 	}
 
@@ -311,12 +311,12 @@ func (net *network) runConn(ctx context.Context) error {
 		// The session is already registered: the user goroutine applies
 		// its state, then handles the buffered lines and live traffic.
 		uc.logger.Info("resumed nubbe-engine session", "nick", uc.resumeState.Nick, "channels", len(uc.resumeState.Channels), "buffered", uc.resumeState.Buffered, "gap", uc.resumeState.Gap)
-		net.user.sendEvent(eventUpstreamConnected{uc: uc, resumed: true})
+		n.user.sendEvent(eventUpstreamConnected{uc: uc, resumed: true})
 		defer func() {
-			net.user.sendEvent(eventUpstreamDisconnected{uc})
+			n.user.sendEvent(eventUpstreamDisconnected{uc})
 		}()
-		if err := uc.readMessages(net.user); err != nil {
-			net.closeDeadEngineSession(uc, err)
+		if err := uc.readMessages(n.user); err != nil {
+			n.closeDeadEngineSession(uc, err)
 			return fmt.Errorf("failed to handle messages: %w", err)
 		}
 		return nil
@@ -326,7 +326,7 @@ func (net *network) runConn(ctx context.Context) error {
 	// uc.register accesses user/network DB records
 	uc.register(ctx)
 	if err := uc.runUntilRegistered(ctx); err != nil {
-		net.closeDeadEngineSession(uc, err)
+		n.closeDeadEngineSession(uc, err)
 		return fmt.Errorf("failed to register: %w", err)
 	}
 
@@ -340,21 +340,21 @@ func (net *network) runConn(ctx context.Context) error {
 		delay = true
 	}
 
-	net.user.sendEvent(eventUpstreamConnected{uc: uc, delayJoin: delay})
+	n.user.sendEvent(eventUpstreamConnected{uc: uc, delayJoin: delay})
 	defer func() {
-		net.user.sendEvent(eventUpstreamDisconnected{uc})
+		n.user.sendEvent(eventUpstreamDisconnected{uc})
 	}()
 
-	if err := uc.readMessages(net.user); err != nil {
-		net.closeDeadEngineSession(uc, err)
+	if err := uc.readMessages(n.user); err != nil {
+		n.closeDeadEngineSession(uc, err)
 		return fmt.Errorf("failed to handle messages: %w", err)
 	}
 
 	return nil
 }
 
-func (net *network) run() {
-	if !net.user.isEnabled.Load() || !net.Enabled {
+func (n *network) run() {
+	if !n.user.isEnabled.Load() || !n.Enabled {
 		return
 	}
 
@@ -363,28 +363,28 @@ func (net *network) run() {
 	// connection and reported the disconnection.
 	defer func() {
 		if err := recover(); err != nil {
-			net.logger.Error("panic running network", "addr", net.Addr, "err", err, "stack", string(debug.Stack()))
-			net.user.srv.metrics.workerPanicsTotal.Inc()
-			net.user.sendEvent(eventUpstreamConnectionError{net, fmt.Errorf("internal error: %v", err)})
+			n.logger.Error("panic running network", "addr", n.Addr, "err", err, "stack", string(debug.Stack()))
+			n.user.srv.metrics.workerPanicsTotal.Inc()
+			n.user.sendEvent(eventUpstreamConnectionError{n, fmt.Errorf("internal error: %v", err)})
 		}
 	}()
 
 	ctx, cancel := context.WithCancel(context.TODO())
 	go func() {
-		<-net.stopped
+		<-n.stopped
 		cancel()
 	}()
 
 	var lastTry time.Time
 	backoff := newBackoffer(retryConnectMinDelay, retryConnectMaxDelay, retryConnectJitter)
 	for {
-		if net.isStopped() {
+		if n.isStopped() {
 			return
 		}
 
 		delay := backoff.Next() - time.Now().Sub(lastTry)
 		if delay > 0 {
-			net.logger.Info("waiting before trying to reconnect", "delay", delay.Truncate(time.Second), "addr", net.Addr)
+			n.logger.Info("waiting before trying to reconnect", "delay", delay.Truncate(time.Second), "addr", n.Addr)
 			select {
 			case <-ctx.Done():
 				return
@@ -393,8 +393,8 @@ func (net *network) run() {
 		}
 		lastTry = time.Now()
 
-		if err := net.runConn(ctx); err != nil {
-			if net.isStopped() {
+		if err := n.runConn(ctx); err != nil {
+			if n.isStopped() {
 				return
 			}
 			var stsErr stsUpgradeError
@@ -412,9 +412,9 @@ func (net *network) run() {
 				temp = regErr.Temporary()
 			}
 
-			net.logger.Warn("connection error", "addr", net.Addr, "err", text)
-			net.user.sendEvent(eventUpstreamConnectionError{net, fmt.Errorf("connection error: %v", err)})
-			net.user.srv.metrics.upstreamConnectErrorsTotal.Inc()
+			n.logger.Warn("connection error", "addr", n.Addr, "err", text)
+			n.user.sendEvent(eventUpstreamConnectionError{n, fmt.Errorf("connection error: %v", err)})
+			n.user.srv.metrics.upstreamConnectErrorsTotal.Inc()
 
 			if !temp {
 				return
@@ -427,32 +427,32 @@ func (net *network) run() {
 
 // stop stops the network. With nubbe-engine, its session is closed too (the
 // engine sends QUIT), so that the next connection is a fresh one.
-func (net *network) stop() {
-	net.stopWith(false)
+func (n *network) stop() {
+	n.stopWith(false)
 }
 
 // stopWith stops the network. If detach is set, the nubbe-engine session (if
 // any) is left running so that the next nubbed process can resume it.
-func (net *network) stopWith(detach bool) {
-	if net.isStopped() {
+func (n *network) stopWith(detach bool) {
+	if n.isStopped() {
 		return
 	}
-	close(net.stopped)
+	close(n.stopped)
 
 	// Not dialed yet in this process: a session left by the previous
 	// process may still be on the configured engine.
-	path := net.user.srv.Config().UpstreamEngine
-	if p := net.enginePath.Load(); p != nil {
+	path := n.user.srv.Config().UpstreamEngine
+	if p := n.enginePath.Load(); p != nil {
 		path = *p
 	}
 	if path == "" || detach {
-		close(net.engineClosed)
+		close(n.engineClosed)
 		return
 	}
-	session := engineproto.SessionID(net.user.ID, net.ID)
-	logger := net.logger
+	session := engineproto.SessionID(n.user.ID, n.ID)
+	logger := n.logger
 	go func() {
-		defer close(net.engineClosed)
+		defer close(n.engineClosed)
 		ctx, cancel := context.WithTimeout(context.Background(), engineCloseTimeout)
 		defer cancel()
 		client := &engineproto.Client{Path: path, Timeout: engineCloseTimeout}
@@ -466,11 +466,11 @@ func (net *network) stopWith(detach bool) {
 // closeDeadEngineSession closes the nubbe-engine session of a connection
 // that failed the liveness check, so that the next connection dials the
 // server again instead of resuming the dead session.
-func (net *network) closeDeadEngineSession(uc *upstreamConn, err error) {
+func (n *network) closeDeadEngineSession(uc *upstreamConn, err error) {
 	if uc.engineSession == "" || !errors.Is(err, errPingTimeout) {
 		return
 	}
-	p := net.enginePath.Load()
+	p := n.enginePath.Load()
 	if p == nil {
 		return
 	}
@@ -478,50 +478,50 @@ func (net *network) closeDeadEngineSession(uc *upstreamConn, err error) {
 	defer cancel()
 	client := &engineproto.Client{Path: *p, Timeout: engineCloseTimeout}
 	if err := client.Close(ctx, uc.engineSession, "Ping timeout"); err != nil && !engineproto.IsCode(err, engineproto.CodeNotFound) {
-		net.logger.Warn("failed to close unresponsive nubbe-engine session", "session", uc.engineSession, "err", engineError(*p, err))
+		n.logger.Warn("failed to close unresponsive nubbe-engine session", "session", uc.engineSession, "err", engineError(*p, err))
 	}
 }
 
 // waitEngineSessionClosed waits until the session of the network this one
 // replaced has been closed by nubbe-engine.
-func (net *network) waitEngineSessionClosed(ctx context.Context) error {
-	if net.prevEngineClosed == nil {
+func (n *network) waitEngineSessionClosed(ctx context.Context) error {
+	if n.prevEngineClosed == nil {
 		return nil
 	}
 	select {
-	case <-net.prevEngineClosed:
+	case <-n.prevEngineClosed:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (net *network) detach(ctx context.Context, ch *database.Channel) {
+func (n *network) detach(ctx context.Context, ch *database.Channel) {
 	if ch.Detached {
 		return
 	}
 
-	net.logger.Info("detaching channel", "channel", ch.Name)
+	n.logger.Info("detaching channel", "channel", ch.Name)
 
 	ch.Detached = true
 
-	if net.user.msgStore != nil {
-		nameCM := net.casemap(ch.Name)
-		lastID, err := net.user.msgStore.LastMsgID(ctx, &net.Network, nameCM, time.Now())
+	if n.user.msgStore != nil {
+		nameCM := n.casemap(ch.Name)
+		lastID, err := n.user.msgStore.LastMsgID(ctx, &n.Network, nameCM, time.Now())
 		if err != nil {
-			net.logger.Error("failed to get last message ID", "channel", ch.Name, "err", err)
+			n.logger.Error("failed to get last message ID", "channel", ch.Name, "err", err)
 		}
 		ch.DetachedInternalMsgID = lastID
 	}
 
-	if net.conn != nil {
-		uch := net.conn.channels.Get(ch.Name)
+	if n.conn != nil {
+		uch := n.conn.channels.Get(ch.Name)
 		if uch != nil {
 			uch.updateAutoDetach(0)
 		}
 	}
 
-	net.forEachDownstream(func(dc *downstreamConn) {
+	n.forEachDownstream(func(dc *downstreamConn) {
 		dc.SendMessage(ctx, &irc.Message{
 			Prefix:  dc.prefix(),
 			Command: "PART",
@@ -530,25 +530,25 @@ func (net *network) detach(ctx context.Context, ch *database.Channel) {
 	})
 }
 
-func (net *network) attach(ctx context.Context, ch *database.Channel) {
+func (n *network) attach(ctx context.Context, ch *database.Channel) {
 	if !ch.Detached {
 		return
 	}
 
-	net.logger.Info("attaching channel", "channel", ch.Name)
+	n.logger.Info("attaching channel", "channel", ch.Name)
 
 	detachedMsgID := ch.DetachedInternalMsgID
 	ch.Detached = false
 	ch.DetachedInternalMsgID = ""
 
 	var uch *upstreamChannel
-	if net.conn != nil {
-		uch = net.conn.channels.Get(ch.Name)
+	if n.conn != nil {
+		uch = n.conn.channels.Get(ch.Name)
 
-		net.conn.updateChannelAutoDetach(ch.Name)
+		n.conn.updateChannelAutoDetach(ch.Name)
 	}
 
-	net.forEachDownstream(func(dc *downstreamConn) {
+	n.forEachDownstream(func(dc *downstreamConn) {
 		dc.SendMessage(ctx, &irc.Message{
 			Prefix:  dc.prefix(),
 			Command: "JOIN",
@@ -560,38 +560,38 @@ func (net *network) attach(ctx context.Context, ch *database.Channel) {
 		}
 
 		if detachedMsgID != "" {
-			dc.sendTargetBacklog(ctx, net, ch.Name, detachedMsgID)
+			dc.sendTargetBacklog(ctx, n, ch.Name, detachedMsgID)
 		}
 	})
 }
 
-func (net *network) deleteChannel(ctx context.Context, name string) error {
-	ch := net.channels.Get(name)
+func (n *network) deleteChannel(ctx context.Context, name string) error {
+	ch := n.channels.Get(name)
 	if ch == nil {
 		return fmt.Errorf("unknown channel %q", name)
 	}
-	if net.conn != nil {
-		uch := net.conn.channels.Get(ch.Name)
+	if n.conn != nil {
+		uch := n.conn.channels.Get(ch.Name)
 		if uch != nil {
 			uch.updateAutoDetach(0)
 		}
 	}
 
-	if err := net.user.srv.db.DeleteChannel(ctx, ch.ID); err != nil {
+	if err := n.user.srv.db.DeleteChannel(ctx, ch.ID); err != nil {
 		return err
 	}
-	net.channels.Del(name)
+	n.channels.Del(name)
 	return nil
 }
 
-func (net *network) updateCasemapping(newCasemap xirc.CaseMapping) {
-	net.casemap = newCasemap
-	net.channels.SetCaseMapping(newCasemap)
-	net.delivered.m.SetCaseMapping(newCasemap)
-	net.pushTargetsMutex.Lock()
-	net.pushTargets.SetCaseMapping(newCasemap)
-	net.pushTargetsMutex.Unlock()
-	if uc := net.conn; uc != nil {
+func (n *network) updateCasemapping(newCasemap xirc.CaseMapping) {
+	n.casemap = newCasemap
+	n.channels.SetCaseMapping(newCasemap)
+	n.delivered.m.SetCaseMapping(newCasemap)
+	n.pushTargetsMutex.Lock()
+	n.pushTargets.SetCaseMapping(newCasemap)
+	n.pushTargetsMutex.Unlock()
+	if uc := n.conn; uc != nil {
 		uc.channels.SetCaseMapping(newCasemap)
 		uc.channels.ForEach(func(_ string, uch *upstreamChannel) {
 			uch.Members.SetCaseMapping(newCasemap)
@@ -599,19 +599,19 @@ func (net *network) updateCasemapping(newCasemap xirc.CaseMapping) {
 		uc.users.SetCaseMapping(newCasemap)
 		uc.monitored.SetCaseMapping(newCasemap)
 	}
-	net.forEachDownstream(func(dc *downstreamConn) {
+	n.forEachDownstream(func(dc *downstreamConn) {
 		dc.updateCasemapping()
 	})
 }
 
-func (net *network) storeClientDeliveryReceipts(ctx context.Context, clientName string) {
-	if !net.user.hasPersistentMsgStore() {
+func (n *network) storeClientDeliveryReceipts(ctx context.Context, clientName string) {
+	if !n.user.hasPersistentMsgStore() {
 		return
 	}
 
 	var receipts []database.DeliveryReceipt
-	net.delivered.ForEachTarget(func(target string) {
-		msgID := net.delivered.LoadID(target, clientName)
+	n.delivered.ForEachTarget(func(target string) {
+		msgID := n.delivered.LoadID(target, clientName)
 		if msgID == "" {
 			return
 		}
@@ -621,48 +621,48 @@ func (net *network) storeClientDeliveryReceipts(ctx context.Context, clientName 
 		})
 	})
 
-	if err := net.user.srv.db.StoreClientDeliveryReceipts(ctx, net.ID, clientName, receipts); err != nil {
-		net.logger.Error("failed to store delivery receipts", "client", clientName, "err", err)
+	if err := n.user.srv.db.StoreClientDeliveryReceipts(ctx, n.ID, clientName, receipts); err != nil {
+		n.logger.Error("failed to store delivery receipts", "client", clientName, "err", err)
 	}
 }
 
-func (net *network) isHighlight(msg *irc.Message) bool {
+func (n *network) isHighlight(msg *irc.Message) bool {
 	if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
 		return false
 	}
 
 	text := msg.Params[1]
 
-	nick := database.GetNick(&net.user.User, &net.Network)
-	if net.conn != nil {
-		nick = net.conn.nick
+	nick := database.GetNick(&n.user.User, &n.Network)
+	if n.conn != nil {
+		nick = n.conn.nick
 	}
 
 	// TODO: use case-mapping aware comparison here
 	return msg.Prefix.Name != nick && isHighlight(text, nick)
 }
 
-func (net *network) detachedMessageNeedsRelay(ch *database.Channel, msg *irc.Message) bool {
-	highlight := net.isHighlight(msg)
+func (n *network) detachedMessageNeedsRelay(ch *database.Channel, msg *irc.Message) bool {
+	highlight := n.isHighlight(msg)
 	return ch.RelayDetached == database.FilterMessage || ((ch.RelayDetached == database.FilterHighlight || ch.RelayDetached == database.FilterDefault) && highlight)
 }
 
-func (net *network) autoSaveSASLPlain(ctx context.Context, username, password string) {
+func (n *network) autoSaveSASLPlain(ctx context.Context, username, password string) {
 	// User may have e.g. EXTERNAL mechanism configured. We do not want to
 	// automatically erase the key pair or any other credentials.
-	if net.SASL.Mechanism != "" && net.SASL.Mechanism != "PLAIN" && !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
+	if n.SASL.Mechanism != "" && n.SASL.Mechanism != "PLAIN" && !xirc.IsSCRAMMechanism(n.SASL.Mechanism) {
 		return
 	}
 
 	// A SCRAM mechanism takes the same credentials: keep it.
-	if !xirc.IsSCRAMMechanism(net.SASL.Mechanism) {
-		net.SASL.Mechanism = "PLAIN"
+	if !xirc.IsSCRAMMechanism(n.SASL.Mechanism) {
+		n.SASL.Mechanism = "PLAIN"
 	}
-	net.logger.Info("auto-saving SASL credentials", "mechanism", net.SASL.Mechanism, "username", username)
-	net.SASL.Plain.Username = username
-	net.SASL.Plain.Password = password
-	if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &net.Network); err != nil {
-		net.logger.Error("failed to save SASL PLAIN credentials", "err", err)
+	n.logger.Info("auto-saving SASL credentials", "mechanism", n.SASL.Mechanism, "username", username)
+	n.SASL.Plain.Username = username
+	n.SASL.Plain.Password = password
+	if err := n.user.srv.db.StoreNetwork(ctx, n.user.ID, &n.Network); err != nil {
+		n.logger.Error("failed to save SASL PLAIN credentials", "err", err)
 	}
 }
 
@@ -670,18 +670,18 @@ func (net *network) autoSaveSASLPlain(ctx context.Context, username, password st
 //
 // Broadcasting the message to all Web Push endpoints might take a while, so
 // callers should call this function in a new goroutine.
-func (net *network) broadcastWebPush(msg *irc.Message) {
+func (n *network) broadcastWebPush(msg *irc.Message) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	subs, err := net.user.srv.db.ListWebPushSubscriptions(ctx, net.user.ID, net.ID)
+	subs, err := n.user.srv.db.ListWebPushSubscriptions(ctx, n.user.ID, n.ID)
 	if err != nil {
-		net.logger.Error("failed to list Web push subscriptions", "err", err)
+		n.logger.Error("failed to list Web push subscriptions", "err", err)
 		return
 	}
 
 	for _, sub := range subs {
-		err := net.user.srv.sendWebPush(ctx, &webpush.Subscription{
+		err := n.user.srv.sendWebPush(ctx, &webpush.Subscription{
 			Endpoint: sub.Endpoint,
 			Keys: webpush.Keys{
 				Auth:   sub.Keys.Auth,
@@ -689,19 +689,19 @@ func (net *network) broadcastWebPush(msg *irc.Message) {
 			},
 		}, sub.Keys.VAPID, msg)
 		if err == errWebPushSubscriptionExpired {
-			if err := net.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
-				net.logger.Error("failed to delete expired Web Push subscription", "endpoint", sub.Endpoint, "err", err)
+			if err := n.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
+				n.logger.Error("failed to delete expired Web Push subscription", "endpoint", sub.Endpoint, "err", err)
 			} else {
-				net.logger.Debug("deleted expired Web Push subscription", "endpoint", sub.Endpoint)
+				n.logger.Debug("deleted expired Web Push subscription", "endpoint", sub.Endpoint)
 			}
 		} else if err != nil {
-			net.logger.Warn("failed to send Web push notification", "endpoint", sub.Endpoint, "err", err)
+			n.logger.Warn("failed to send Web push notification", "endpoint", sub.Endpoint, "err", err)
 			// If it failed for any reason and is old, delete it
 			if time.Since(sub.UpdatedAt) > webpushPruneSubscriptionDelay {
-				if err := net.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
-					net.logger.Error("failed to delete pruned Web Push subscription", "endpoint", sub.Endpoint, "err", err)
+				if err := n.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
+					n.logger.Error("failed to delete pruned Web Push subscription", "endpoint", sub.Endpoint, "err", err)
 				} else {
-					net.logger.Info("deleted pruned Web Push subscription", "endpoint", sub.Endpoint)
+					n.logger.Info("deleted pruned Web Push subscription", "endpoint", sub.Endpoint)
 				}
 			}
 		}
@@ -786,9 +786,9 @@ func (u *user) getNetwork(name string) *network {
 }
 
 func (u *user) getNetworkByID(id int64) *network {
-	for _, net := range u.networks {
-		if net.ID == id {
-			return net
+	for _, network := range u.networks {
+		if network.ID == id {
+			return network
 		}
 	}
 	return nil
@@ -906,19 +906,19 @@ func (u *user) run() {
 				u.handleUpstreamDisconnected(ctx, e.uc)
 			}
 		case eventUpstreamConnectionError:
-			net := e.net
-			if net.isStopped() {
+			network := e.net
+			if network.isStopped() {
 				break
 			}
 
-			if net.lastError == nil || net.lastError.Error() != e.err.Error() {
-				net.forEachDownstream(func(dc *downstreamConn) {
-					sendServiceNOTICE(ctx, dc, fmt.Sprintf("failed connecting/registering to %s: %v", net.GetName(), e.err))
+			if network.lastError == nil || network.lastError.Error() != e.err.Error() {
+				network.forEachDownstream(func(dc *downstreamConn) {
+					sendServiceNOTICE(ctx, dc, fmt.Sprintf("failed connecting/registering to %s: %v", network.GetName(), e.err))
 				})
 			}
-			net.lastError = e.err
-			u.notifyBouncerNetworkState(ctx, net.ID, irc.Tags{
-				"error": net.lastError.Error(),
+			network.lastError = e.err
+			u.notifyBouncerNetworkState(ctx, network.ID, irc.Tags{
+				"error": network.lastError.Error(),
 			})
 		case eventUpstreamError:
 			uc := e.uc
@@ -1151,8 +1151,8 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 
 	// If the network has been removed, don't send a state change notification
 	found := false
-	for _, net := range u.networks {
-		if net == uc.network {
+	for _, n := range u.networks {
+		if n == uc.network {
 			found = true
 			break
 		}
@@ -1175,8 +1175,8 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 func (u *user) notifyBouncerNetworkState(ctx context.Context, netID int64, attrs irc.Tags) {
 	// Don't send state updates for removed networks
 	found := false
-	for _, net := range u.networks {
-		if net.ID == netID {
+	for _, network := range u.networks {
+		if network.ID == netID {
 			found = true
 			break
 		}
@@ -1217,8 +1217,8 @@ func (u *user) removeNetwork(network *network) {
 		}
 	}
 
-	for i, net := range u.networks {
-		if net == network {
+	for i, n := range u.networks {
+		if n == network {
 			u.networks = append(u.networks[:i], u.networks[i+1:]...)
 			u.updatePluginUpstreamNicks()
 			return
@@ -1292,8 +1292,8 @@ func (u *user) checkNetwork(record *database.Network) error {
 		return fmt.Errorf("network name cannot start with a dash character")
 	}
 
-	for _, net := range u.networks {
-		if net.GetName() == record.GetName() && net.ID != record.ID {
+	for _, network := range u.networks {
+		if network.GetName() == record.GetName() && network.ID != record.ID {
 			return fmt.Errorf("a network with the name %q already exists", record.GetName())
 		}
 	}
@@ -1466,15 +1466,15 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	u.isEnabled.Store(record.Enabled)
 
 	if nickUpdated {
-		for _, net := range u.networks {
-			if net.Nick != "" {
+		for _, network := range u.networks {
+			if network.Nick != "" {
 				continue
 			}
 
-			if uc := net.conn; uc != nil {
+			if uc := network.conn; uc != nil {
 				uc.SendMessage(ctx, &irc.Message{
 					Command: "NICK",
-					Params:  []string{database.GetNick(&u.User, &net.Network)},
+					Params:  []string{database.GetNick(&u.User, &network.Network)},
 				})
 			}
 		}
@@ -1483,28 +1483,28 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 	if realnameUpdated || enabledUpdated {
 		// Re-connect to networks which use the default realname
 		var needUpdate []database.Network
-		for _, net := range u.networks {
+		for _, network := range u.networks {
 			// If only the realname was updated, maybe we can skip the
 			// re-connect
 			if realnameUpdated && !enabledUpdated {
 				// If this network has a custom realname set, no need to
 				// re-connect: the user-wide realname remains unused
-				if net.Realname != "" {
+				if network.Realname != "" {
 					continue
 				}
 
 				// We only need to call updateNetwork for upstreams that don't
 				// support setname
-				if uc := net.conn; uc != nil && uc.caps.IsEnabled(capSetname) {
+				if uc := network.conn; uc != nil && uc.caps.IsEnabled(capSetname) {
 					uc.SendMessage(ctx, &irc.Message{
 						Command: "SETNAME",
-						Params:  []string{database.GetRealname(&u.User, &net.Network)},
+						Params:  []string{database.GetRealname(&u.User, &network.Network)},
 					})
 					continue
 				}
 			}
 
-			needUpdate = append(needUpdate, net.Network)
+			needUpdate = append(needUpdate, network.Network)
 		}
 
 		var netErr error

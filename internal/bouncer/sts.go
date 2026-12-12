@@ -76,14 +76,14 @@ func (e stsUpgradeError) Error() string {
 
 // stsUpgradePort returns the TLS port that a plain-text connection to host
 // must use instead, or 0.
-func (net *network) stsUpgradePort(ctx context.Context, host string) int {
+func (n *network) stsUpgradePort(ctx context.Context, host string) int {
 	host = strings.ToLower(host)
-	if p := net.stsUpgrade.Load(); p != nil && p.Host == host {
+	if p := n.stsUpgrade.Load(); p != nil && p.Host == host {
 		return p.Port
 	}
-	p, err := net.user.srv.db.GetNetworkSTS(ctx, net.ID)
+	p, err := n.user.srv.db.GetNetworkSTS(ctx, n.ID)
 	if err != nil {
-		net.logger.Warn("failed to load the STS policy", "err", err)
+		n.logger.Warn("failed to load the STS policy", "err", err)
 		return 0
 	}
 	if p.Active(host, time.Now()) {
@@ -104,13 +104,13 @@ func (uc *upstreamConn) handleSTS(ctx context.Context) error {
 		uc.logger.Warn("ignoring invalid STS policy", "value", v, "err", err)
 		return nil
 	}
-	net := uc.network
+	n := uc.network
 	if !uc.sts.secure {
 		if val.port == 0 {
 			uc.logger.Warn("ignoring STS policy without a port on a plain-text connection", "value", v)
 			return nil
 		}
-		net.stsUpgrade.Store(&database.STSPolicy{Host: uc.sts.host, Port: val.port})
+		n.stsUpgrade.Store(&database.STSPolicy{Host: uc.sts.host, Port: val.port})
 		uc.logger.Info("server requires TLS (STS), upgrading", "port", val.port)
 		return stsUpgradeError{port: val.port}
 	}
@@ -126,10 +126,10 @@ func (uc *upstreamConn) handleSTS(ctx context.Context) error {
 		}
 		uc.logger.Debug("storing STS policy", "port", uc.sts.port, "duration", val.duration)
 	} else {
-		net.stsUpgrade.Store(nil)
+		n.stsUpgrade.Store(nil)
 		uc.logger.Info("server cleared its STS policy")
 	}
-	if err := uc.srv.db.StoreNetworkSTS(ctx, net.ID, policy); err != nil {
+	if err := uc.srv.db.StoreNetworkSTS(ctx, n.ID, policy); err != nil {
 		uc.logger.Warn("failed to store the STS policy", "err", err)
 	}
 	return nil

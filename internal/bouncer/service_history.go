@@ -21,11 +21,11 @@ const (
 )
 
 func handleServiceHistoryTargets(ctx *serviceContext, params []string) error {
-	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
+	network, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
-	targets, err := ctx.adminService().ListHistoryTargets(ctx, ctx.user.Username, net.ID)
+	targets, err := ctx.adminService().ListHistoryTargets(ctx, ctx.user.Username, network.ID)
 	if err != nil {
 		return err
 	}
@@ -54,11 +54,11 @@ func handleServiceHistorySearch(ctx *serviceContext, params []string) error {
 	if text == "" && *from == "" {
 		return fmt.Errorf("search text or -from is required")
 	}
-	net, err := fs.network(ctx)
+	network, err := fs.selectedNetwork(ctx)
 	if err != nil {
 		return err
 	}
-	msgs, err := ctx.adminService().QueryHistory(ctx, ctx.user.Username, net.ID, adminapi.HistoryQuery{
+	msgs, err := ctx.adminService().QueryHistory(ctx, ctx.user.Username, network.ID, adminapi.HistoryQuery{
 		Target: *in,
 		Text:   text,
 		From:   *from,
@@ -92,13 +92,13 @@ func handleServiceHistoryExport(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("-limit must be between 1 and %d", adminapi.MaxHistoryExport)
 	}
 	target := fs.Arg(0)
-	net, err := fs.network(ctx)
+	network, err := fs.selectedNetwork(ctx)
 	if err != nil {
 		return err
 	}
 	svc := ctx.adminService()
 	var buf bytes.Buffer
-	n, err := adminapi.ExportHistory(ctx, svc, ctx.user.Username, net.ID, adminapi.HistoryQuery{Target: target}, *format, *limit, &buf)
+	n, err := adminapi.ExportHistory(ctx, svc, ctx.user.Username, network.ID, adminapi.HistoryQuery{Target: target}, *format, *limit, &buf)
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func handleServiceHistoryExport(ctx *serviceContext, params []string) error {
 		if *format == "json" {
 			mimeType, ext = "application/json", "json"
 		}
-		name := historyExportName(net.GetName(), target, ext)
+		name := historyExportName(network.GetName(), target, ext)
 		link, err := fileupload.Store(ctx, cfg.FileUploader, cfg.HTTPIngress, &ctx.user.User, mimeType, name, &buf, int64(buf.Len()))
 		if err != nil {
 			return fmt.Errorf("failed to store export: %v", err)
@@ -124,7 +124,7 @@ func handleServiceHistoryExport(ctx *serviceContext, params []string) error {
 	}
 
 	// No uploads: summarize, with the newest few lines.
-	msgs, err := svc.QueryHistory(ctx, ctx.user.Username, net.ID, adminapi.HistoryQuery{Target: target, Limit: serviceHistorySummaryLines})
+	msgs, err := svc.QueryHistory(ctx, ctx.user.Username, network.ID, adminapi.HistoryQuery{Target: target, Limit: serviceHistorySummaryLines})
 	if err != nil {
 		return err
 	}

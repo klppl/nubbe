@@ -92,14 +92,14 @@ func TestTargetFlagsCache(t *testing.T) {
 	netRecord, ln := createTestUpstream(t, db, record)
 	ln.Close()
 
-	net := &network{
+	network := &network{
 		Network: *netRecord,
 		user:    &user{srv: &Server{db: db}},
 	}
 
 	get := func(target string) targetFlags {
 		t.Helper()
-		f, err := net.targetFlags(ctx, target)
+		f, err := network.targetFlags(ctx, target)
 		if err != nil {
 			t.Fatalf("targetFlags(%q): %v", target, err)
 		}
@@ -107,7 +107,7 @@ func TestTargetFlagsCache(t *testing.T) {
 	}
 
 	// Stored before the cache saw it.
-	if err := db.StoreMessageTarget(ctx, net.ID, &database.MessageTarget{Target: "a", Muted: true}); err != nil {
+	if err := db.StoreMessageTarget(ctx, network.ID, &database.MessageTarget{Target: "a", Muted: true}); err != nil {
 		t.Fatal(err)
 	}
 	if f := get("a"); f != (targetFlags{muted: true}) {
@@ -118,26 +118,26 @@ func TestTargetFlagsCache(t *testing.T) {
 	}
 
 	// Updates through the network are cached and saved.
-	mt, err := db.GetMessageTarget(ctx, net.ID, "b")
+	mt, err := db.GetMessageTarget(ctx, network.ID, "b")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mt.Blocked = true
-	if err := net.storeMessageTarget(ctx, "b", mt); err != nil {
+	if err := network.storeMessageTarget(ctx, "b", mt); err != nil {
 		t.Fatal(err)
 	}
 	if f := get("b"); f != (targetFlags{blocked: true}) {
 		t.Fatalf("b = %+v, want blocked", f)
 	}
-	if mt, err := db.GetMessageTarget(ctx, net.ID, "b"); err != nil || !mt.Blocked {
+	if mt, err := db.GetMessageTarget(ctx, network.ID, "b"); err != nil || !mt.Blocked {
 		t.Fatalf("stored b = %+v, %v", mt, err)
 	}
 
 	// A rename in the database is picked up once forgotten.
-	if err := db.RenameMessageTarget(ctx, net.ID, "a", "c"); err != nil {
+	if err := db.RenameMessageTarget(ctx, network.ID, "a", "c"); err != nil {
 		t.Fatal(err)
 	}
-	net.forgetTargetFlags("a", "c")
+	network.forgetTargetFlags("a", "c")
 	if f := get("a"); f != (targetFlags{}) {
 		t.Fatalf("a after rename = %+v, want zero", f)
 	}
@@ -147,9 +147,9 @@ func TestTargetFlagsCache(t *testing.T) {
 
 	// The cache is bounded.
 	for i := 0; i < maxTargetFlagsCache+10; i++ {
-		net.setTargetFlags(string(rune('A'+i%26))+string(rune(i)), targetFlags{})
+		network.setTargetFlags(string(rune('A'+i%26))+string(rune(i)), targetFlags{})
 	}
-	if n := len(net.targetFlagsCache.m); n > maxTargetFlagsCache {
+	if n := len(network.targetFlagsCache.m); n > maxTargetFlagsCache {
 		t.Fatalf("cache holds %d entries, want at most %d", n, maxTargetFlagsCache)
 	}
 }

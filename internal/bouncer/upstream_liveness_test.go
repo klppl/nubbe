@@ -117,8 +117,8 @@ func TestUpstreamLiveness_hungServer(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		lastErr, _ = callUser(context.Background(), u, func(ctx context.Context, u *user) (error, error) {
-			if net := u.getNetworkByID(network.ID); net != nil {
-				return net.lastError, nil
+			if n := u.getNetworkByID(network.ID); n != nil {
+				return n.lastError, nil
 			}
 			return nil, nil
 		})

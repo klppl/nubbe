@@ -27,11 +27,11 @@ func networkAuthCall[T any](ctx context.Context, s *adminService, username strin
 		return result, nil
 	}
 	if u := s.lookupUser(username); u != nil {
-		result, err := callNetwork(ctx, s, u, id, func(ctx context.Context, net *network) (T, error) {
-			record := net.Network
-			result, err := run(ctx, net.user.ID, &record)
+		result, err := callNetwork(ctx, s, u, id, func(ctx context.Context, n *network) (T, error) {
+			record := n.Network
+			result, err := run(ctx, n.user.ID, &record)
 			if write && err == nil {
-				net.SASL = record.SASL
+				n.SASL = record.SASL
 			}
 			return result, err
 		})
@@ -124,13 +124,13 @@ func (s *adminService) NetworkCertFingerprints(ctx context.Context, username str
 }
 
 func (s *adminService) ReconnectNetwork(ctx context.Context, username string, networkID int64) error {
-	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
-		u := net.user
-		if !u.Enabled || !net.Enabled {
+	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) (struct{}, error) {
+		u := n.user
+		if !u.Enabled || !n.Enabled {
 			return struct{}{}, adminapi.InvalidError("network is disabled")
 		}
-		record := net.Network
-		u.replaceNetwork(ctx, net, &record)
+		record := n.Network
+		u.replaceNetwork(ctx, n, &record)
 		return struct{}{}, nil
 	})
 	return err

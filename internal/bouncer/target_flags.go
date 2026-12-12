@@ -29,11 +29,11 @@ const maxTargetFlagsCache = 4096
 // targetFlags returns the muted/blocked state of a target, loading it from
 // the database on first use. On a database error nothing is cached and the
 // zero value is returned with the error.
-func (net *network) targetFlags(ctx context.Context, targetCM string) (targetFlags, error) {
-	if f, ok := net.targetFlagsCache.m[targetCM]; ok {
+func (n *network) targetFlags(ctx context.Context, targetCM string) (targetFlags, error) {
+	if f, ok := n.targetFlagsCache.m[targetCM]; ok {
 		return f, nil
 	}
-	mt, err := net.user.srv.db.GetMessageTarget(ctx, net.ID, targetCM)
+	mt, err := n.user.srv.db.GetMessageTarget(ctx, n.ID, targetCM)
 	if err != nil {
 		return targetFlags{}, err
 	}
@@ -41,12 +41,12 @@ func (net *network) targetFlags(ctx context.Context, targetCM string) (targetFla
 	if mt != nil {
 		f = targetFlags{muted: mt.Muted, blocked: mt.Blocked}
 	}
-	net.setTargetFlags(targetCM, f)
+	n.setTargetFlags(targetCM, f)
 	return f, nil
 }
 
-func (net *network) setTargetFlags(targetCM string, f targetFlags) {
-	c := &net.targetFlagsCache
+func (n *network) setTargetFlags(targetCM string, f targetFlags) {
+	c := &n.targetFlagsCache
 	if c.m == nil || len(c.m) >= maxTargetFlagsCache {
 		c.m = make(map[string]targetFlags)
 	}
@@ -54,20 +54,20 @@ func (net *network) setTargetFlags(targetCM string, f targetFlags) {
 }
 
 // storeMessageTarget saves mt and updates the cache.
-func (net *network) storeMessageTarget(ctx context.Context, targetCM string, mt *database.MessageTarget) error {
-	if err := net.user.srv.db.StoreMessageTarget(ctx, net.ID, mt); err != nil {
+func (n *network) storeMessageTarget(ctx context.Context, targetCM string, mt *database.MessageTarget) error {
+	if err := n.user.srv.db.StoreMessageTarget(ctx, n.ID, mt); err != nil {
 		// The database may or may not hold the new state.
-		net.forgetTargetFlags(targetCM)
+		n.forgetTargetFlags(targetCM)
 		return err
 	}
-	net.setTargetFlags(targetCM, targetFlags{muted: mt.Muted, blocked: mt.Blocked})
+	n.setTargetFlags(targetCM, targetFlags{muted: mt.Muted, blocked: mt.Blocked})
 	return nil
 }
 
 // forgetTargetFlags drops cached state, for targets that were renamed or
 // deleted.
-func (net *network) forgetTargetFlags(targetsCM ...string) {
+func (n *network) forgetTargetFlags(targetsCM ...string) {
 	for _, t := range targetsCM {
-		delete(net.targetFlagsCache.m, t)
+		delete(n.targetFlagsCache.m, t)
 	}
 }

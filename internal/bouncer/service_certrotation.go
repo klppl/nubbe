@@ -32,11 +32,11 @@ func printCertInfo(ctx *serviceContext, label string, info *adminapi.CertInfo) {
 }
 
 func handleServiceCertFPStatus(ctx *serviceContext, params []string) error {
-	net, err := certFPNetwork(ctx, params, nil)
+	network, err := certFPNetwork(ctx, params, nil)
 	if err != nil {
 		return err
 	}
-	certs, err := ctx.adminService().NetworkCerts(ctx, ctx.user.Username, net.ID)
+	certs, err := ctx.adminService().NetworkCerts(ctx, ctx.user.Username, network.ID)
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func handleServiceCertFPStatus(ctx *serviceContext, params []string) error {
 func handleServiceCertFPStage(ctx *serviceContext, params []string) error {
 	var keyType *string
 	var bits *int
-	net, err := certFPNetwork(ctx, params, func(fs flagSet) {
+	network, err := certFPNetwork(ctx, params, func(fs flagSet) {
 		keyType = fs.String("key-type", "rsa", "")
 		bits = fs.Int("bits", 3072, "")
 	})
@@ -58,7 +58,7 @@ func handleServiceCertFPStage(ctx *serviceContext, params []string) error {
 	if *bits <= 0 || *bits > certfp.MaxRSABits {
 		return fmt.Errorf("invalid value for -bits")
 	}
-	info, err := ctx.adminService().StageNetworkCert(ctx, ctx.user.Username, net.ID, *keyType, *bits)
+	info, err := ctx.adminService().StageNetworkCert(ctx, ctx.user.Username, network.ID, *keyType, *bits)
 	if err != nil {
 		return err
 	}
@@ -68,11 +68,11 @@ func handleServiceCertFPStage(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceCertFPActivate(ctx *serviceContext, params []string) error {
-	net, err := certFPNetwork(ctx, params, nil)
+	network, err := certFPNetwork(ctx, params, nil)
 	if err != nil {
 		return err
 	}
-	certs, err := ctx.adminService().ActivateNetworkCert(ctx, ctx.user.Username, net.ID)
+	certs, err := ctx.adminService().ActivateNetworkCert(ctx, ctx.user.Username, network.ID)
 	if err != nil {
 		return err
 	}
@@ -85,11 +85,11 @@ func handleServiceCertFPActivate(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceCertFPDiscard(ctx *serviceContext, params []string) error {
-	net, err := certFPNetwork(ctx, params, nil)
+	network, err := certFPNetwork(ctx, params, nil)
 	if err != nil {
 		return err
 	}
-	if err := ctx.adminService().DiscardPendingNetworkCert(ctx, ctx.user.Username, net.ID); err != nil {
+	if err := ctx.adminService().DiscardPendingNetworkCert(ctx, ctx.user.Username, network.ID); err != nil {
 		return err
 	}
 	ctx.print("Pending certificate deleted.")

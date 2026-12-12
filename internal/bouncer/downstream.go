@@ -472,16 +472,16 @@ func (dc *downstreamConn) upstreamForCommand(cmd string) (*upstreamConn, error) 
 	return dc.network.conn, nil
 }
 
-func isOurNick(net *network, nick string) bool {
+func isOurNick(n *network, nick string) bool {
 	// TODO: this doesn't account for nick changes
-	if net.conn != nil {
-		return net.conn.isOurNick(nick)
+	if n.conn != nil {
+		return n.conn.isOurNick(nick)
 	}
 	// We're not currently connected to the upstream connection, so we don't
 	// know whether this name is our nickname. Best-effort: use the network's
 	// configured nickname and hope it was the one being used when we were
 	// connected.
-	return net.casemap(nick) == net.casemap(database.GetNick(&net.user.User, &net.Network))
+	return n.casemap(nick) == n.casemap(database.GetNick(&n.user.User, &n.Network))
 }
 
 func (dc *downstreamConn) ReadMessage() (*irc.Message, error) {
@@ -1850,7 +1850,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	}
 
 	// znc.in/playback clients ask for their backlog with *playback PLAY.
-	if net := dc.network; net != nil && !dc.caps.IsEnabled(capDraftChathistory) && !dc.caps.IsEnabled(capZNCPlayback) && dc.user.msgStore != nil {
+	if n := dc.network; n != nil && !dc.caps.IsEnabled(capDraftChathistory) && !dc.caps.IsEnabled(capZNCPlayback) && dc.user.msgStore != nil {
 		// Only send history if we're the first connected client with that name
 		// for the network
 		firstClient := true
@@ -1860,22 +1860,22 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 			}
 		}
 		if firstClient {
-			net.delivered.ForEachTarget(func(target string) {
-				lastDelivered := net.delivered.LoadID(target, dc.clientName)
+			n.delivered.ForEachTarget(func(target string) {
+				lastDelivered := n.delivered.LoadID(target, dc.clientName)
 				if lastDelivered == "" {
 					return
 				}
 
-				dc.sendTargetBacklog(ctx, net, target, lastDelivered)
+				dc.sendTargetBacklog(ctx, n, target, lastDelivered)
 
 				// Fast-forward history to last message
-				targetCM := net.casemap(target)
-				lastID, err := dc.user.msgStore.LastMsgID(ctx, &net.Network, targetCM, time.Now())
+				targetCM := n.casemap(target)
+				lastID, err := dc.user.msgStore.LastMsgID(ctx, &n.Network, targetCM, time.Now())
 				if err != nil {
 					dc.logger.Error("failed to get last message ID", "err", err)
 					return
 				}
-				net.delivered.StoreID(target, dc.clientName, lastID)
+				n.delivered.StoreID(target, dc.clientName, lastID)
 			})
 		}
 	}
@@ -1908,20 +1908,20 @@ func (dc *downstreamConn) messageSupportsBacklog(msg *irc.Message) bool {
 	return dc.buffextrasEnabled() && isBuffextrasEvent(msg.Command)
 }
 
-func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, target, msgID string) {
+func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, n *network, target, msgID string) {
 	if dc.caps.IsEnabled(capDraftChathistory) || dc.user.msgStore == nil {
 		return
 	}
 
-	ch := net.channels.Get(target)
+	ch := n.channels.Get(target)
 	buffextras := dc.buffextrasEnabled()
 
 	ctx, cancel := context.WithTimeout(ctx, backlogTimeout)
 	defer cancel()
 
-	targetCM := net.casemap(target)
+	targetCM := n.casemap(target)
 	loadOptions := msgstore.LoadMessageOptions{
-		Network: &net.Network,
+		Network: &n.Network,
 		Entity:  targetCM,
 		Limit:   backlogLimit,
 		Events:  buffextras && (ch == nil || !ch.Detached),
@@ -1938,21 +1938,21 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 			return
 		}
 		for _, msg := range stripMultilineTags(history) {
-			if net.detachedMessageNeedsRelay(ch, msg) {
-				dc.relayDetachedMessage(ctx, net, msg)
+			if n.detachedMessageNeedsRelay(ch, msg) {
+				dc.relayDetachedMessage(ctx, n, msg)
 			}
 		}
 	})
 }
 
-func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, net *network, msg *irc.Message) {
+func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, n *network, msg *irc.Message) {
 	if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
 		return
 	}
 
 	sender := msg.Prefix.Name
 	target, text := msg.Params[0], msg.Params[1]
-	if net.isHighlight(msg) {
+	if n.isHighlight(msg) {
 		sendServiceNOTICE(ctx, dc, fmt.Sprintf("highlight in %v: <%v> %v", target, sender, text))
 	} else {
 		sendServiceNOTICE(ctx, dc, fmt.Sprintf("message in %v: <%v> %v", target, sender, text))
@@ -3582,12 +3582,12 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 			attrs := irc.ParseTags(attrsStr)
 
-			net := dc.user.getNetworkByID(id)
-			if net == nil {
+			network := dc.user.getNetworkByID(id)
+			if network == nil {
 				return ircError{failReply("BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID")}
 			}
 
-			record := net.Network // copy network record because we'll mutate it
+			record := network.Network // copy network record because we'll mutate it
 			wasEnabled := record.Enabled
 			if err := updateNetworkAttrs(&record, attrs, subcommand); err != nil {
 				return err
@@ -3619,12 +3619,12 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				return err
 			}
 
-			net := dc.user.getNetworkByID(id)
-			if net == nil {
+			network := dc.user.getNetworkByID(id)
+			if network == nil {
 				return ircError{failReply("BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID")}
 			}
 
-			if err := dc.user.deleteNetwork(ctx, net.ID); err != nil {
+			if err := dc.user.deleteNetwork(ctx, network.ID); err != nil {
 				return err
 			}
 
@@ -3803,7 +3803,7 @@ func (dc *downstreamConn) handleMetadataSub(ctx context.Context, msg *irc.Messag
 				// Technically we are only required to send the METADATA of channels we are joined to, and users
 				// we are sharing a channel with or are MONITOR-ing, but it is easier to send all METADATA we are
 				// aware of, and the spec guarantees that servers MAY send these messages at any time.
-				if net := dc.network; net != nil {
+				if n := dc.network; n != nil {
 					messageTargets, err := dc.srv.db.ListMessageTargets(ctx, dc.network.ID)
 					if err != nil {
 						dc.logger.Error("failed to list message targets for METADATA SUB", "err", err)

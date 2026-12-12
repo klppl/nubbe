@@ -148,8 +148,8 @@ func (u *user) startResumed(ctx context.Context, uc *upstreamConn) {
 	}
 }
 
-func gapNotice(net *network) string {
-	return fmt.Sprintf("messages on %s may have been missed while the bouncer restarted", net.GetName())
+func gapNotice(n *network) string {
+	return fmt.Sprintf("messages on %s may have been missed while the bouncer restarted", n.GetName())
 }
 
 // handledResumeLine is called after each message handled on the user

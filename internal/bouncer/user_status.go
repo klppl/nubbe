@@ -27,10 +27,10 @@ func (u *user) publishStatus(upstreamMessage bool) {
 	}
 	u.channelCounts = u.channelCounts[:0]
 	upstreams := 0
-	for _, net := range u.networks {
+	for _, network := range u.networks {
 		n := -1
-		if net.conn != nil {
-			n = net.conn.channels.Len()
+		if network.conn != nil {
+			n = network.conn.channels.Len()
 			upstreams++
 		}
 		u.channelCounts = append(u.channelCounts, n)
@@ -47,10 +47,10 @@ func (u *user) channelCountsChanged() bool {
 	if len(u.channelCounts) != len(u.networks) {
 		return true
 	}
-	for i, net := range u.networks {
+	for i, network := range u.networks {
 		n := -1
-		if net.conn != nil {
-			n = net.conn.channels.Len()
+		if network.conn != nil {
+			n = network.conn.channels.Len()
 		}
 		if u.channelCounts[i] != n {
 			return true

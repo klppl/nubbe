@@ -269,14 +269,14 @@ func (s *adminService) userTraffic(ctx context.Context, record *database.User) (
 	if u := s.lookupUser(record.Username); u != nil {
 		stats, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]adminapi.TrafficStats, error) {
 			out := make([]adminapi.TrafficStats, 0, len(u.networks))
-			for _, net := range u.networks {
+			for _, network := range u.networks {
 				ts := adminapi.TrafficStats{
 					Username:    u.Username,
-					NetworkID:   net.ID,
-					NetworkName: net.GetName(),
+					NetworkID:   network.ID,
+					NetworkName: network.GetName(),
 				}
-				if net.conn != nil && net.conn.traffic != nil {
-					tc := net.conn.traffic
+				if network.conn != nil && network.conn.traffic != nil {
+					tc := network.conn.traffic
 					ts.BytesIn = tc.bytesIn.Load()
 					ts.BytesOut = tc.bytesOut.Load()
 					ts.MessagesIn = tc.messagesIn.Load()

@@ -123,7 +123,7 @@ func formatPlaybackTime(t time.Time) string {
 // before to (both excluded; zero means no bound) for the buffers matching
 // one of the masks, the latest backlogLimit messages per buffer.
 func (dc *downstreamConn) playback(ctx context.Context, masks []string, from, to time.Time) error {
-	net := dc.network
+	n := dc.network
 	store := dc.user.msgStore.(msgstore.ChatHistoryStore)
 
 	ctx, cancel := context.WithTimeout(ctx, backlogTimeout)
@@ -137,13 +137,13 @@ func (dc *downstreamConn) playback(ctx context.Context, masks []string, from, to
 	}
 
 	for i, mask := range masks {
-		masks[i] = net.casemap(mask)
+		masks[i] = n.casemap(mask)
 	}
 
 	// A buffer has messages in range only if its latest message is after
 	// from.
 	buffextras := dc.buffextrasEnabled()
-	targets, err := store.ListTargets(ctx, &net.Network, from, time.Now().Add(time.Second), playbackTargetLimit, buffextras)
+	targets, err := store.ListTargets(ctx, &n.Network, from, time.Now().Add(time.Second), playbackTargetLimit, buffextras)
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func (dc *downstreamConn) playback(ctx context.Context, masks []string, from, to
 		name := target.Name
 		matched := false
 		for _, mask := range masks {
-			if playbackMaskMatch(mask, net.casemap(name)) {
+			if playbackMaskMatch(mask, n.casemap(name)) {
 				matched = true
 				break
 			}
@@ -159,13 +159,13 @@ func (dc *downstreamConn) playback(ctx context.Context, masks []string, from, to
 		if !matched {
 			continue
 		}
-		if ch := net.channels.Get(name); ch != nil && ch.Detached {
+		if ch := n.channels.Get(name); ch != nil && ch.Detached {
 			continue
 		}
 
 		history, err := store.LoadBeforeTime(ctx, to, from, &msgstore.LoadMessageOptions{
-			Network: &net.Network,
-			Entity:  net.casemap(name),
+			Network: &n.Network,
+			Entity:  n.casemap(name),
 			Limit:   backlogLimit,
 			Events:  buffextras,
 		})
