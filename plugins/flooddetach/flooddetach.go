@@ -19,6 +19,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const (
@@ -40,7 +41,6 @@ const (
 	maxDuration     = 3600
 
 	maxTrackedChannels = 1024
-	stdChannelTypes    = "#&!+"
 )
 
 var bouncerPrefix = &irc.Prefix{
@@ -228,7 +228,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if ev.Nick != "" && msg.Prefix != nil && foldEqual(ev.Nick, msg.Prefix.Name) {
 		return plugin.Continue
 	}
-	ch, ok := extractChannel(msg.Params[0], ev.ChannelTypes, ev.StatusMsg)
+	ch, ok := ircutil.ChannelTarget(msg.Params[0], ev.ChannelTypes, ev.StatusMsg)
 	if !ok {
 		return plugin.Continue
 	}
@@ -245,7 +245,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	now := p.now()
 	cutoff := now.Add(-window)
 
-	ck := chanKey{ev.User, ev.Network, fold(ch)}
+	ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(ch)}
 	var notifyText string
 
 	p.mu.Lock()
@@ -309,12 +309,12 @@ func (p *Plugin) OnDownstreamSend(_ context.Context, ev *plugin.MessageEvent) pl
 	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, "BouncerServ") {
 		return plugin.Continue
 	}
-	ch, ok := extractChannel(msg.Params[0], ev.ChannelTypes, ev.StatusMsg)
+	ch, ok := ircutil.ChannelTarget(msg.Params[0], ev.ChannelTypes, ev.StatusMsg)
 	if !ok {
 		return plugin.Continue
 	}
 
-	ck := chanKey{ev.User, ev.Network, fold(ch)}
+	ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(ch)}
 	if _, paused := p.paused.Load(ck); !paused {
 		return plugin.Continue
 	}
@@ -441,7 +441,7 @@ func (p *Plugin) reattach(host plugin.Host, user, network, target string) (strin
 			}
 		}
 	} else {
-		ck := chanKey{user, network, fold(target)}
+		ck := chanKey{user, network, ircutil.FoldUTF8(target)}
 		if st := p.channels[ck]; st != nil && st.paused {
 			if st.timer != nil {
 				st.timer.Stop()
@@ -460,7 +460,7 @@ func (p *Plugin) reattach(host plugin.Host, user, network, target string) (strin
 		return "", fmt.Errorf("%s is not currently flood-paused on %s", target, network)
 	}
 	slices.SortFunc(done, func(a, b resumed) int {
-		return strings.Compare(fold(a.channel), fold(b.channel))
+		return strings.Compare(ircutil.FoldUTF8(a.channel), ircutil.FoldUTF8(b.channel))
 	})
 	var parts []string
 	for _, d := range done {
@@ -586,7 +586,7 @@ func (p *Plugin) snapshotPaused(user, network string) []pausedSnapshot {
 	}
 	p.mu.Unlock()
 	slices.SortFunc(out, func(a, b pausedSnapshot) int {
-		return strings.Compare(fold(a.channel), fold(b.channel))
+		return strings.Compare(ircutil.FoldUTF8(a.channel), ircutil.FoldUTF8(b.channel))
 	})
 	return out
 }
@@ -649,33 +649,13 @@ func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest)
 	return &plugin.ActionResult{Message: msg}, nil
 }
 
-func extractChannel(target, chanTypes, statusMsg string) (string, bool) {
-	if target == "" {
-		return "", false
-	}
-	s := target
-	if statusMsg != "" {
-		s = strings.TrimLeft(s, statusMsg)
-	}
-	if s == "" {
-		return "", false
-	}
-	if chanTypes == "" {
-		chanTypes = stdChannelTypes
-	}
-	if strings.ContainsRune(chanTypes, rune(s[0])) {
-		return s, true
-	}
-	return "", false
-}
-
 func channelExcluded(ch, excludeRaw string) bool {
 	if excludeRaw == "" {
 		return false
 	}
-	folded := fold(ch)
+	folded := ircutil.FoldUTF8(ch)
 	for _, l := range strings.Split(strings.ReplaceAll(excludeRaw, "\r\n", "\n"), "\n") {
-		if l = strings.TrimSpace(l); l != "" && globMatch(fold(l), folded) {
+		if l = strings.TrimSpace(l); l != "" && ircutil.GlobMatch(ircutil.FoldUTF8(l), folded) {
 			return true
 		}
 	}
@@ -696,48 +676,6 @@ func parseIntClamped(raw string, def, minVal, maxVal int) int {
 	return n
 }
 
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
-}
-
-func fold(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		case r == '[':
-			return '{'
-		case r == ']':
-			return '}'
-		case r == '\\':
-			return '|'
-		case r == '~':
-			return '^'
-		}
-		return r
-	}, s)
-}
-
 func foldEqual(a, b string) bool {
-	return fold(a) == fold(b)
+	return ircutil.FoldUTF8(a) == ircutil.FoldUTF8(b)
 }
