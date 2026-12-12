@@ -1,0 +1,50 @@
+# Example Compose stack running nubbe with nubbe-engine so nubbe updates do
+# not drop IRC connections.
+#
+# Routine nubbe update (leaves nubbe-engine running):
+#   docker compose pull nubbe
+#   docker compose up -d --no-deps nubbe
+#
+# If you pass a config file (-config <file>, "flag value" lines) to
+# nubbe-engine, reload it without dropping IRC connections:
+#   docker kill -s HUP nubbe-engine
+
+services:
+  nubbe-engine:
+    # Pinned: restarting the engine drops every IRC connection, so upgrade it deliberately.
+    image: ghcr.io/klppl/nubbe-engine:0.7
+    restart: unless-stopped
+    command: ["-buffer-dir", "/var/lib/nubbe-engine"]
+    # Size roughly to -buffer-bytes * networks, capped by -buffer-total-bytes
+    # (default 64 MiB), plus at least 32 MiB headroom (>= 96 MiB with defaults).
+    mem_limit: 128m
+    volumes:
+      - engine_sock:/run/nubbe-engine
+      - engine_buffers:/var/lib/nubbe-engine
+    networks:
+      - outbound
+
+  nubbe:
+    # Unpinned: recreating nubbe alone resumes every session without dropping IRC.
+    image: ghcr.io/klppl/nubbe:latest
+    restart: unless-stopped
+    depends_on:
+      nubbe-engine:
+        condition: service_healthy
+    volumes:
+      - ./config:/etc/nubbe/config:ro
+      - ./data:/var/lib/nubbe
+      - engine_sock:/run/nubbe-engine
+    ports:
+      - "6697:6697"
+      - "8443:8443"
+    networks:
+      - clients
+
+volumes:
+  engine_sock:
+  engine_buffers:
+
+networks:
+  outbound:
+  clients:

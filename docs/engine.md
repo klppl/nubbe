@@ -24,24 +24,31 @@ Use `nubbe-engine` when you want zero-downtime `nubbed` upgrades or restarts.
 ## Docker Compose
 
 Run `nubbe-engine` alongside `nubbe` and share a named volume at
-`/run/nubbe-engine`. Pin `nubbe-engine` to a version tag so routine `nubbe`
-updates don't restart it.
+`/run/nubbe-engine`. Pin `nubbe-engine` to a version tag while leaving `nubbe`
+on `:latest`: recreating `nubbe` resumes existing sessions, whereas restarting
+`nubbe-engine` drops every IRC connection.
 
 ```yaml
 services:
   nubbe-engine:
-    image: ghcr.io/klppl/nubbe-engine:0.5
+    # Pinned: restarting the engine drops every IRC connection, so upgrade it deliberately.
+    image: ghcr.io/klppl/nubbe-engine:0.7
     restart: unless-stopped
+    command: ["-buffer-dir", "/var/lib/nubbe-engine"]
+    mem_limit: 128m
     volumes:
       - engine_sock:/run/nubbe-engine
+      - engine_buffers:/var/lib/nubbe-engine
     networks:
       - outbound
 
   nubbe:
+    # Unpinned: recreating nubbe alone resumes every session without dropping IRC.
     image: ghcr.io/klppl/nubbe:latest
     restart: unless-stopped
     depends_on:
-      - nubbe-engine
+      nubbe-engine:
+        condition: service_healthy
     volumes:
       - ./config:/etc/nubbe/config:ro
       - ./data:/var/lib/nubbe
@@ -54,11 +61,15 @@ services:
 
 volumes:
   engine_sock:
+  engine_buffers:
 
 networks:
   outbound:
   clients:
 ```
+
+An equivalent ready-to-use file is in
+[`contrib/docker/compose.yaml`](https://github.com/klppl/nubbe/blob/main/contrib/docker/compose.yaml).
 
 Only `nubbe-engine` makes outbound connections to IRC servers. If `nubbe`
 serves clients behind a reverse proxy or Cloudflare Tunnel (no published
@@ -70,6 +81,16 @@ The `nubbe-engine` image includes a Docker `HEALTHCHECK` that runs
 (`/run/nubbe-engine/engine.sock`) every 30 seconds (10s timeout, 10s start
 period, 3 retries). If you override `-listen`, override the container's
 `healthcheck:` to pass the same `-listen` path too.
+
+Size `mem_limit` for `nubbe-engine` from your detached buffer budget: roughly
+`-buffer-bytes` (default 8 MiB) × networks, capped engine-wide by
+`-buffer-total-bytes` (default 64 MiB), plus at least 32 MiB headroom for the
+Go runtime and TLS connections. With the default 64 MiB cap, give
+`nubbe-engine` at least 96 MiB (`128m` in the example).
+
+You can also keep engine flags in a config file (`flag value`, one per line)
+passed with `-config <file>`, and reload it without dropping IRC connections
+via `docker kill -s HUP nubbe-engine`.
 
 Point `nubbed` at the shared socket in your `config` file:
 
@@ -100,7 +121,8 @@ Libera (ircs://irc.libera.chat) [connected]: 12 channels; resumed through nubbe-
 
 ## Updating
 
-Pull and recreate only `nubbe` — leave `nubbe-engine` running:
+Pull and recreate only `nubbe` — `--no-deps` leaves `nubbe-engine` running so
+IRC connections stay open:
 
 ```sh
 docker compose pull nubbe
@@ -108,7 +130,9 @@ docker compose up -d --no-deps nubbe
 ```
 
 The new `nubbe` container attaches to every existing session and replays any
-lines buffered during the restart.
+lines buffered during the restart. When you intentionally upgrade
+`nubbe-engine`, bump its pinned tag and run `docker compose up -d nubbe-engine`
+(with `-buffer-dir` enabled, detached buffers are recovered on reconnect).
 
 ## Engine flags
 
@@ -144,11 +168,11 @@ session in that directory (created with mode `0700`, files `0600`):
 
 ```yaml
   nubbe-engine:
-    image: ghcr.io/klppl/nubbe-engine:0.5
+    image: ghcr.io/klppl/nubbe-engine:0.7
     command: ["-buffer-dir", "/var/lib/nubbe-engine"]
     volumes:
       - engine_sock:/run/nubbe-engine
-      - ./engine-buffers:/var/lib/nubbe-engine
+      - engine_buffers:/var/lib/nubbe-engine
 ```
 
 When `nubbed` reconnects a network whose IRC connection the engine lost (the
