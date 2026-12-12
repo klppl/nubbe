@@ -10,7 +10,6 @@ package autoop
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -50,8 +49,6 @@ type rule struct {
 
 // Plugin automatically ops or voices users matching trusted nick!user@host masks.
 type Plugin struct {
-	editMu sync.Mutex
-
 	mu          sync.Mutex
 	ctx         context.Context
 	host        plugin.Host
@@ -482,30 +479,17 @@ func modeLabel(mode string) string {
 	return "op (+o)"
 }
 
+const storedRules = plugin.JSONValue[[]rule](rulesKey)
+
 func loadRules(host plugin.Host, user, network string) []rule {
 	if host == nil || user == "" || network == "" {
 		return nil
 	}
-	raw, ok := host.Store().Get(user, network, rulesKey)
-	if !ok || raw == "" {
-		return nil
-	}
-	var rules []rule
-	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
+	rules, _, err := storedRules.Load(host.Store(), user, network)
+	if err != nil {
 		return nil
 	}
 	return rules
-}
-
-func saveRules(ctx context.Context, host plugin.Host, user, network string, rules []rule) error {
-	if len(rules) == 0 {
-		return host.Store().Delete(ctx, user, network, rulesKey)
-	}
-	raw, err := json.Marshal(rules)
-	if err != nil {
-		return err
-	}
-	return host.Store().Set(ctx, user, network, rulesKey, string(raw))
 }
 
 func (p *Plugin) addRule(ctx context.Context, host plugin.Host, user, network, rawMask, rawChannels, rawMode string) (string, error) {
@@ -522,22 +506,22 @@ func (p *Plugin) addRule(ctx context.Context, host plugin.Host, user, network, r
 		return "", err
 	}
 
-	p.editMu.Lock()
-	defer p.editMu.Unlock()
-
-	rules := loadRules(host, user, network)
-	idx := slices.IndexFunc(rules, func(r rule) bool { return foldEqual(r.Mask, mask) })
-	entry := rule{Mask: mask, Channels: channels, Mode: mode}
 	actionWord := "Added"
-	if idx >= 0 {
-		rules[idx] = entry
-		actionWord = "Updated"
-	} else {
-		rules = append(rules, entry)
-	}
-	if err := saveRules(ctx, host, user, network, rules); err != nil {
+	entry := rule{Mask: mask, Channels: channels, Mode: mode}
+	err = storedRules.Update(ctx, host.Store(), user, network, func(rules *[]rule) error {
+		idx := slices.IndexFunc(*rules, func(r rule) bool { return foldEqual(r.Mask, mask) })
+		if idx >= 0 {
+			(*rules)[idx] = entry
+			actionWord = "Updated"
+		} else {
+			*rules = append(*rules, entry)
+		}
+		return nil
+	})
+	if err != nil {
 		return "", fmt.Errorf("failed to save autoop rules: %w", err)
 	}
+
 	return fmt.Sprintf("%s %s rule for %s in %s on %s", actionWord, modeLabel(mode), mask, strings.Join(channels, ", "), network), nil
 }
 
@@ -546,19 +530,26 @@ func (p *Plugin) removeRule(ctx context.Context, host plugin.Host, user, network
 	if mask == "" {
 		return "", fmt.Errorf("mask is required")
 	}
-	p.editMu.Lock()
-	defer p.editMu.Unlock()
-
-	rules := loadRules(host, user, network)
-	idx := slices.IndexFunc(rules, func(r rule) bool { return foldEqual(r.Mask, mask) })
-	if idx < 0 {
-		return "", fmt.Errorf("no autoop rule found for %s on %s", mask, network)
-	}
-	removed := rules[idx].Mask
-	rules = slices.Delete(rules, idx, idx+1)
-	if err := saveRules(ctx, host, user, network, rules); err != nil {
+	var removed string
+	err := storedRules.Update(ctx, host.Store(), user, network, func(rules *[]rule) error {
+		idx := slices.IndexFunc(*rules, func(r rule) bool { return foldEqual(r.Mask, mask) })
+		if idx < 0 {
+			return fmt.Errorf("no autoop rule found for %s on %s", mask, network)
+		}
+		removed = (*rules)[idx].Mask
+		*rules = slices.Delete(*rules, idx, idx+1)
+		if len(*rules) == 0 {
+			return plugin.ErrDeleteJSONValue
+		}
+		return nil
+	})
+	if err != nil {
+		if removed == "" {
+			return "", err
+		}
 		return "", fmt.Errorf("failed to update autoop rules: %w", err)
 	}
+
 	return fmt.Sprintf("Removed autoop rule for %s on %s", removed, network), nil
 }
 

@@ -4,7 +4,6 @@ package fail2ban
 import (
 	"container/heap"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -110,8 +109,8 @@ func (g *guard) loadPersistedBans(ctx context.Context, host plugin.Host) {
 			staleKeys = append(staleKeys, k)
 			continue
 		}
-		var rec persistedBan
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil || !now.Before(rec.Until) {
+		rec, err := plugin.JSONValue[persistedBan](k).Decode(raw)
+		if err != nil || !now.Before(rec.Until) {
 			staleKeys = append(staleKeys, k)
 			continue
 		}
@@ -161,11 +160,8 @@ func (g *guard) persistBanState(ctx context.Context, ip netip.Addr) {
 		}
 		return
 	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return
-	}
-	if err := h.Store().Set(ctx, "", "", key, string(raw)); err != nil && h.Logger() != nil {
+	value := plugin.JSONValue[persistedBan](key)
+	if err := value.Set(ctx, h.Store(), "", "", rec); err != nil && h.Logger() != nil {
 		h.Logger().Warn("fail2ban: failed to persist ban", "ip", ip.String(), "err", err)
 	}
 }

@@ -83,6 +83,11 @@ type Store interface {
 	Get(user, network, key string) (value string, ok bool)
 	Set(ctx context.Context, user, network, key, value string) error
 	Delete(ctx context.Context, user, network, key string) error
+	// Update atomically changes a key with respect to other store writes.
+	// The callback receives the current value and existence flag. Return keep
+	// false to delete the key, or an error to leave it untouched. The callback
+	// must not write or update the same key.
+	Update(ctx context.Context, user, network, key string, edit func(value string, exists bool) (next string, keep bool, err error)) error
 	// List returns all keys with the given prefix for user and network.
 	List(user, network, prefix string) map[string]string
 }

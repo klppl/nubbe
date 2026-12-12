@@ -2,7 +2,6 @@ package ignore
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -129,30 +128,17 @@ func validateChannel(ch string) (string, error) {
 	return ch, nil
 }
 
+const storedRules = plugin.JSONValue[[]timedRule](rulesStoreKey)
+
 func loadRules(host plugin.Host, user, network string) []timedRule {
 	if host == nil || user == "" {
 		return nil
 	}
-	raw, ok := host.Store().Get(user, network, rulesStoreKey)
-	if !ok || raw == "" {
-		return nil
-	}
-	var rules []timedRule
-	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
+	rules, _, err := storedRules.Load(host.Store(), user, network)
+	if err != nil {
 		return nil
 	}
 	return rules
-}
-
-func saveRules(ctx context.Context, host plugin.Host, user, network string, rules []timedRule) error {
-	if len(rules) == 0 {
-		return host.Store().Delete(ctx, user, network, rulesStoreKey)
-	}
-	raw, err := json.Marshal(rules)
-	if err != nil {
-		return err
-	}
-	return host.Store().Set(ctx, user, network, rulesStoreKey, string(raw))
 }
 
 func activeRules(host plugin.Host, user, network string, now time.Time) []timedRule {
@@ -191,28 +177,29 @@ func (p *Plugin) addTimedRules(ctx context.Context, host plugin.Host, user strin
 		expiresAt = now.Add(dur).UTC()
 	}
 
-	p.editMu.Lock()
-	defer p.editMu.Unlock()
+	err = storedRules.Update(ctx, host.Store(), user, t.network, func(rules *[]timedRule) error {
+		*rules = slices.DeleteFunc(*rules, func(r timedRule) bool { return r.expired(now) })
 
-	rules := activeRules(host, user, t.network, now)
-	for _, m := range masks {
-		idx := slices.IndexFunc(rules, func(r timedRule) bool {
-			return foldEqual(r.Mask, m) && foldEqual(r.Channel, channel)
-		})
-		if idx >= 0 {
-			rules[idx].ExpiresAt = expiresAt
-			updated = append(updated, m)
-			continue
+		for _, m := range masks {
+			idx := slices.IndexFunc(*rules, func(r timedRule) bool {
+				return foldEqual(r.Mask, m) && foldEqual(r.Channel, channel)
+			})
+			if idx >= 0 {
+				(*rules)[idx].ExpiresAt = expiresAt
+				updated = append(updated, m)
+				continue
+			}
+			*rules = append(*rules, timedRule{
+				Mask:      m,
+				Channel:   channel,
+				ExpiresAt: expiresAt,
+			})
+			added = append(added, m)
 		}
-		rules = append(rules, timedRule{
-			Mask:      m,
-			Channel:   channel,
-			ExpiresAt: expiresAt,
-		})
-		added = append(added, m)
-	}
 
-	if err := saveRules(ctx, host, user, t.network, rules); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, nil, fmt.Errorf("failed to save ignore rules: %w", err)
 	}
 	if dur > 0 {
@@ -222,39 +209,30 @@ func (p *Plugin) addTimedRules(ctx context.Context, host plugin.Host, user strin
 }
 
 func (p *Plugin) removeTimedRules(ctx context.Context, host plugin.Host, user string, t target, masks []string, channel string) (removed []string, err error) {
-	p.editMu.Lock()
-	defer p.editMu.Unlock()
-
 	now := p.now()
-	rules := loadRules(host, user, t.network)
-	if len(rules) == 0 {
-		return nil, nil
-	}
-	kept := make([]timedRule, 0, len(rules))
-	changed := false
-	for _, r := range rules {
-		if r.expired(now) {
-			changed = true
-			continue
-		}
-		matched := false
-		for _, m := range masks {
-			if foldEqual(r.Mask, m) && (channel == "" || foldEqual(r.Channel, channel)) {
-				matched = true
-				break
+	err = storedRules.Update(ctx, host.Store(), user, t.network, func(rules *[]timedRule) error {
+		before := len(*rules)
+		*rules = slices.DeleteFunc(*rules, func(r timedRule) bool {
+			if r.expired(now) {
+				return true
 			}
+			for _, m := range masks {
+				if foldEqual(r.Mask, m) && (channel == "" || foldEqual(r.Channel, channel)) {
+					removed = append(removed, r.Mask)
+					return true
+				}
+			}
+			return false
+		})
+		if len(*rules) == before {
+			return plugin.ErrKeepJSONValue
 		}
-		if matched {
-			removed = append(removed, r.Mask)
-			changed = true
-			continue
+		if len(*rules) == 0 {
+			return plugin.ErrDeleteJSONValue
 		}
-		kept = append(kept, r)
-	}
-	if !changed {
-		return nil, nil
-	}
-	if err := saveRules(ctx, host, user, t.network, kept); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("failed to save ignore rules: %w", err)
 	}
 	return removed, nil
@@ -308,37 +286,26 @@ func (p *Plugin) pruneExpiredRules(ctx context.Context) {
 	var syncTargets []nickKey
 
 	for sc := range scopes {
-		p.editMu.Lock()
-		rules := loadRules(h, sc.user, sc.network)
-		if len(rules) == 0 {
-			p.editMu.Unlock()
-			p.mu.Lock()
-			delete(p.expiring, sc)
-			p.mu.Unlock()
-			continue
-		}
-		var kept []timedRule
-		hasFutureExpiry := false
 		expiredAny := false
-		for _, r := range rules {
-			if r.expired(now) {
-				expiredAny = true
-				continue
+		err := storedRules.Update(ctx, h.Store(), sc.user, sc.network, func(rules *[]timedRule) error {
+			before := len(*rules)
+			*rules = slices.DeleteFunc(*rules, func(r timedRule) bool { return r.expired(now) })
+			expiredAny = before != len(*rules)
+			if !expiredAny {
+				if !slices.ContainsFunc(*rules, func(r timedRule) bool { return !r.ExpiresAt.IsZero() }) {
+					p.mu.Lock()
+					delete(p.expiring, sc)
+					p.mu.Unlock()
+				}
+				return plugin.ErrKeepJSONValue
 			}
-			if !r.ExpiresAt.IsZero() {
-				hasFutureExpiry = true
+			if len(*rules) == 0 {
+				return plugin.ErrDeleteJSONValue
 			}
-			kept = append(kept, r)
-		}
-		if expiredAny {
-			_ = saveRules(ctx, h, sc.user, sc.network, kept)
-		}
-		p.editMu.Unlock()
-
-		if !hasFutureExpiry {
-			p.mu.Lock()
-			delete(p.expiring, sc)
-			p.mu.Unlock()
+			return nil
+		})
+		if err != nil {
+			continue
 		}
 		if expiredAny {
 			if sc.network != "" {
@@ -391,8 +358,8 @@ func (p *Plugin) compiledTimedRules(host plugin.Host, user, network string) []co
 		return nil
 	}
 	return p.timedRules.Get(raw, maxCompiled, func(raw string) []compiledRule {
-		var rules []timedRule
-		if json.Unmarshal([]byte(raw), &rules) != nil {
+		rules, err := storedRules.Decode(raw)
+		if err != nil {
 			return nil
 		}
 		compiled := make([]compiledRule, 0, len(rules))

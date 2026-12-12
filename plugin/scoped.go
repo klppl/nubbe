@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/irc.v4"
 
@@ -286,15 +287,77 @@ type pluginStore struct {
 	h *scopedHost
 }
 
+type storeKey struct{ plugin, user, network, key string }
+
+type storeWriteLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// Writes to the same key serialize, including across plugin reloads.
+var storeWriteLocks = struct {
+	sync.Mutex
+	keys map[storeKey]*storeWriteLock
+}{keys: make(map[storeKey]*storeWriteLock)}
+
+func (s pluginStore) lockWrite(user, network, key string) func() {
+	addr := storeKey{s.h.entry.name, user, network, key}
+	storeWriteLocks.Lock()
+	lock := storeWriteLocks.keys[addr]
+	if lock == nil {
+		lock = &storeWriteLock{}
+		storeWriteLocks.keys[addr] = lock
+	}
+	lock.refs++
+	storeWriteLocks.Unlock()
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		storeWriteLocks.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(storeWriteLocks.keys, addr)
+		}
+		storeWriteLocks.Unlock()
+	}
+}
+
 func (s pluginStore) Get(user, network, key string) (string, bool) {
 	return s.h.backend.PluginValue(s.h.entry.name, KindData, user, network, key)
 }
 
 func (s pluginStore) Set(ctx context.Context, user, network, key, value string) error {
+	unlock := s.lockWrite(user, network, key)
+	defer unlock()
 	return s.h.backend.SetPluginValue(ctx, s.h.entry.name, KindData, user, network, key, value)
 }
 
 func (s pluginStore) Delete(ctx context.Context, user, network, key string) error {
+	unlock := s.lockWrite(user, network, key)
+	defer unlock()
+	return s.h.backend.DeletePluginValue(ctx, s.h.entry.name, KindData, user, network, key)
+}
+
+func (s pluginStore) Update(ctx context.Context, user, network, key string, edit func(string, bool) (string, bool, error)) error {
+	unlock := s.lockWrite(user, network, key)
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, exists := s.Get(user, network, key)
+	next, keep, err := edit(current, exists)
+	if err != nil {
+		return err
+	}
+	if keep {
+		if exists && next == current {
+			return nil
+		}
+		return s.h.backend.SetPluginValue(ctx, s.h.entry.name, KindData, user, network, key, next)
+	}
+	if !exists {
+		return nil
+	}
 	return s.h.backend.DeletePluginValue(ctx, s.h.entry.name, KindData, user, network, key)
 }
 

@@ -181,7 +181,11 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   `user == ""` and `network == ""` stores server-wide plugin data in
   `server_plugin_data` (used by `fail2ban` to persist active bans across
   restarts and config changes). Reads come from memory; writes hit the
-  database synchronously.
+  database synchronously. A `plugin.JSONValue[T]` wraps a key with typed
+  `Load`, `Set`, and atomic `Update` methods. Use `Update` when editing
+  a stored value concurrently. Its callback may return
+  `plugin.ErrDeleteJSONValue` to remove the key or `plugin.ErrKeepJSONValue`
+  to leave it untouched.
 - **Prometheus metrics.** `Host.Counter(name, help)` returns a monotonically
   increasing `plugin.Counter` exported as `nubbe_plugin_<plugin>_<name>` when
   a Prometheus listener is configured. Repeated calls (including after plugin

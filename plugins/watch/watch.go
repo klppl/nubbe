@@ -13,7 +13,6 @@ package watch
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -203,12 +202,7 @@ func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListK
 			p.persistMu.Unlock()
 			continue
 		}
-		b, err := json.Marshal(e.rec)
-		if err != nil {
-			p.mu.Unlock()
-			p.persistMu.Unlock()
-			continue
-		}
+		rec := e.rec
 		gen := e.gen
 		prevLastWrite := e.lastWrite
 		e.dirty = false
@@ -216,7 +210,8 @@ func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListK
 		p.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-		err = host.Store().Set(ctx, k.user, k.network, seenPrefix+k.nick, string(b))
+		value := plugin.JSONValue[record](seenPrefix + k.nick)
+		err := value.Set(ctx, host.Store(), k.user, k.network, rec)
 		cancel()
 		p.persistMu.Unlock()
 
@@ -421,11 +416,9 @@ func (p *Plugin) lookup(h plugin.Host, user, network, nick string) (record, bool
 	if e != nil {
 		return rec, true
 	}
-	raw, ok := h.Store().Get(user, network, seenPrefix+k.nick)
-	if !ok {
-		return record{}, false
-	}
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+	value := plugin.JSONValue[record](seenPrefix + k.nick)
+	rec, ok, err := value.Load(h.Store(), user, network)
+	if err != nil || !ok {
 		return record{}, false
 	}
 	return rec, true

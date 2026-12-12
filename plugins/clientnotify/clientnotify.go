@@ -6,7 +6,6 @@ package clientnotify
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -160,15 +159,13 @@ func (p *Plugin) flushDirty(ctx context.Context, host plugin.Host) {
 	}
 }
 
+const knownIPValue = plugin.JSONValue[[]knownIP](storeKeyIPs)
+
 func persistKnownIPs(ctx context.Context, store plugin.Store, user string, ips []knownIP) error {
 	if len(ips) == 0 {
 		return store.Delete(ctx, user, "", storeKeyIPs)
 	}
-	raw, err := json.Marshal(ips)
-	if err != nil {
-		return err
-	}
-	return store.Set(ctx, user, "", storeKeyIPs, string(raw))
+	return knownIPValue.Set(ctx, store, user, "", ips)
 }
 
 func (p *Plugin) ensureLoaded(store plugin.Store, user string) {
@@ -506,12 +503,8 @@ func (p *Plugin) recordIP(store plugin.Store, user, ip string) bool {
 }
 
 func loadKnownIPs(store plugin.Store, user string) []knownIP {
-	raw, ok := store.Get(user, "", storeKeyIPs)
-	if !ok || raw == "" {
-		return nil
-	}
-	var ips []knownIP
-	if err := json.Unmarshal([]byte(raw), &ips); err != nil {
+	ips, _, err := knownIPValue.Load(store, user, "")
+	if err != nil {
 		return nil
 	}
 	return ips

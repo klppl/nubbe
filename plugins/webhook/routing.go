@@ -2,7 +2,6 @@ package webhook
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -174,9 +173,9 @@ func loadChannelRoutes(host plugin.Host, user, network string) []channelRoute {
 		return nil
 	}
 	routes := make([]channelRoute, 0, len(entries))
-	for _, raw := range entries {
-		var r channelRoute
-		if err := json.Unmarshal([]byte(raw), &r); err != nil || r.Channel == "" || r.URL == "" {
+	for key, raw := range entries {
+		r, err := plugin.JSONValue[channelRoute](key).Decode(raw)
+		if err != nil || r.Channel == "" || r.URL == "" {
 			continue
 		}
 		routes = append(routes, r)
@@ -512,12 +511,8 @@ func (p *Plugin) setChannelRoute(ctx context.Context, host plugin.Host, user, ne
 		Format:  f,
 		Headers: cleanHeaders,
 	}
-	raw, err := json.Marshal(route)
-	if err != nil {
-		return "", err
-	}
-	key := routeStorePrefix + strings.ToLower(ch)
-	if err := host.Store().Set(ctx, user, network, key, string(raw)); err != nil {
+	value := plugin.JSONValue[channelRoute](routeStorePrefix + strings.ToLower(ch))
+	if err := value.Set(ctx, host.Store(), user, network, route); err != nil {
 		return "", fmt.Errorf("failed to save route: %w", err)
 	}
 	return fmt.Sprintf("Saved webhook route for %s on %s (%s)", ch, network, redactURLForUI(rawURL)), nil

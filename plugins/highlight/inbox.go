@@ -2,7 +2,6 @@ package highlight
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -35,6 +34,8 @@ func (p *Plugin) nextEntryID() string {
 	return fmt.Sprintf("%d-%d", p.now().UnixNano(), seq)
 }
 
+const inboxValue = plugin.JSONValue[[]inboxEntry](inboxStoreKey)
+
 func (p *Plugin) ensureInboxLoadedLocked(h plugin.Host, user string) *userInbox {
 	ib := p.inboxes[user]
 	if ib != nil && ib.loaded {
@@ -45,11 +46,8 @@ func (p *Plugin) ensureInboxLoadedLocked(h plugin.Host, user string) *userInbox 
 		p.inboxes[user] = ib
 	}
 	if h != nil {
-		if raw, ok := h.Store().Get(user, "", inboxStoreKey); ok && raw != "" {
-			var loaded []inboxEntry
-			if err := json.Unmarshal([]byte(raw), &loaded); err == nil {
-				ib.entries = loaded
-			}
+		if loaded, _, err := inboxValue.Load(h.Store(), user, ""); err == nil {
+			ib.entries = loaded
 		}
 	}
 	ib.loaded = true
@@ -135,11 +133,7 @@ func (p *Plugin) writeInboxStore(ctx context.Context, h plugin.Host, user string
 	if len(entries) == 0 {
 		return h.Store().Delete(ctx, user, "", inboxStoreKey)
 	}
-	raw, err := json.Marshal(entries)
-	if err != nil {
-		return err
-	}
-	return h.Store().Set(ctx, user, "", inboxStoreKey, string(raw))
+	return inboxValue.Set(ctx, h.Store(), user, "", entries)
 }
 
 func (p *Plugin) snapshotInbox(h plugin.Host, user string) []inboxEntry {
