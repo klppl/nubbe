@@ -205,11 +205,11 @@ func (c *pluginDataCache) get(pluginName, kind, user, network, key string) (stri
 	if err != nil {
 		return "", false
 	}
-	netID, ok := d.networkID(network)
+	networkID, ok := d.networkID(network)
 	if !ok {
 		return "", false
 	}
-	v, ok := d.values[pluginDataKey{pluginName, kind, netID, key}]
+	v, ok := d.values[pluginDataKey{pluginName, kind, networkID, key}]
 	return v, ok
 }
 
@@ -239,12 +239,12 @@ func (c *pluginDataCache) list(pluginName, kind, user, network, prefix string) m
 	if err != nil {
 		return out
 	}
-	netID, ok := d.networkID(network)
+	networkID, ok := d.networkID(network)
 	if !ok {
 		return out
 	}
 	for k, v := range d.values {
-		if k.plugin == pluginName && k.kind == kind && k.networkID == netID && strings.HasPrefix(k.key, prefix) {
+		if k.plugin == pluginName && k.kind == kind && k.networkID == networkID && strings.HasPrefix(k.key, prefix) {
 			out[k.key] = v
 		}
 	}
@@ -259,19 +259,19 @@ func (c *pluginDataCache) resolve(user, network string) (*pluginUserData, int64,
 	if err != nil {
 		return nil, 0, fmt.Errorf("unknown user %q: %w", user, err)
 	}
-	netID, ok := d.networkID(network)
+	networkID, ok := d.networkID(network)
 	if !ok {
 		// The network may have been created after we loaded the user.
 		u.data = nil
 		if d, err = c.loadUser(u, user); err != nil {
 			return nil, 0, err
 		}
-		netID, ok = d.networkID(network)
+		networkID, ok = d.networkID(network)
 		if !ok {
 			return nil, 0, fmt.Errorf("%w %q", errPluginUnknownNetwork, network)
 		}
 	}
-	return d, netID, nil
+	return d, networkID, nil
 }
 
 func (c *pluginDataCache) set(ctx context.Context, pluginName, kind, user, network, key, value string) error {
@@ -336,11 +336,11 @@ func (c *pluginDataCache) write(ctx context.Context, pluginName, kind, user, net
 		return err
 	}
 
-	data, netID, err := c.resolve(user, network)
+	data, networkID, err := c.resolve(user, network)
 	if err != nil {
 		return err
 	}
-	cacheKey := pluginDataKey{pluginName, kind, netID, key}
+	cacheKey := pluginDataKey{pluginName, kind, networkID, key}
 	if edit != nil {
 		// The write lock also excludes account imports for this user.
 		current, exists := data.values[cacheKey]
@@ -351,7 +351,7 @@ func (c *pluginDataCache) write(ctx context.Context, pluginName, kind, user, net
 	}
 	ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
 	defer cancel()
-	row := database.PluginData{Plugin: pluginName, NetworkID: netID, Kind: kind, Key: key, Value: value}
+	row := database.PluginData{Plugin: pluginName, NetworkID: networkID, Kind: kind, Key: key, Value: value}
 	if keep {
 		err = c.db.StorePluginData(ctx, data.userID, &row)
 	} else {
