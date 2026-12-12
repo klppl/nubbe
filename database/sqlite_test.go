@@ -797,3 +797,84 @@ func TestSqliteListMessageLastPerTargetMatchesLegacy(t *testing.T) {
 		})
 	}
 }
+
+func TestWithTimeoutHelpers(t *testing.T) {
+	err := withTimeout(context.Background(), 50*time.Millisecond, func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= 0 {
+			t.Fatalf("expected active deadline, got ok=%v deadline=%v", ok, deadline)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("withTimeout: %v", err)
+	}
+
+	got, err := withTimeoutValue(context.Background(), 50*time.Millisecond, func(ctx context.Context) (int, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("expected deadline on context")
+		}
+		return 42, nil
+	})
+	if err != nil || got != 42 {
+		t.Fatalf("withTimeoutValue = %d, %v; want 42, nil", got, err)
+	}
+}
+
+func TestSqliteConnectionCapAndUserNetworkScanners(t *testing.T) {
+	path := t.TempDir() + "/cap.db"
+	db, err := OpenSqliteDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if maxConns := db.(*SqliteDB).db.Stats().MaxOpenConnections; maxConns != 1 {
+		t.Fatalf("MaxOpenConnections = %d, want 1", maxConns)
+	}
+
+	ctx := context.Background()
+	u := &User{
+		Username:    "alice",
+		Password:    "hash",
+		Admin:       true,
+		Nick:        "ali",
+		Realname:    "Alice",
+		Enabled:     true,
+		MaxNetworks: 5,
+		AwayMessage: "brb",
+		AwayDelay:   60,
+		AwayNick:    "ali_away",
+		Buffextras:  true,
+	}
+	if err := db.StoreUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	gotUser, err := db.GetUser(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := db.ListUsers(ctx)
+	if err != nil || len(users) != 1 {
+		t.Fatalf("ListUsers = %+v, %v", users, err)
+	}
+	if gotUser.Username != users[0].Username || gotUser.AwayNick != "ali_away" || gotUser.MaxNetworks != 5 || !gotUser.Buffextras {
+		t.Fatalf("GetUser/ListUsers mismatch: got=%+v list=%+v", gotUser, users[0])
+	}
+
+	buff := true
+	net := NewNetwork("ircs://irc.example.org")
+	net.Name = "example"
+	net.ConnectCommands = []string{"JOIN #a", "JOIN #b"}
+	net.Buffextras = &buff
+	if err := db.StoreNetwork(ctx, u.ID, net); err != nil {
+		t.Fatal(err)
+	}
+	nets, err := db.ListNetworks(ctx, u.ID)
+	if err != nil || len(nets) != 1 {
+		t.Fatalf("ListNetworks = %+v, %v", nets, err)
+	}
+	if nets[0].Name != "example" || len(nets[0].ConnectCommands) != 2 || nets[0].Buffextras == nil || !*nets[0].Buffextras {
+		t.Fatalf("scanned network mismatch: %+v", nets[0])
+	}
+}

@@ -165,255 +165,199 @@ func (db *PostgresDB) RegisterMetrics(r prometheus.Registerer) error {
 	return r.Register(promcollectors.NewDBStatsCollector(db.db, "main"))
 }
 
+func scanPostgresUser(s rowScanner) (User, error) {
+	return scanUser(s, new(sql.NullTime), new(time.Time),
+		func(t *sql.NullTime) time.Time { return t.Time },
+		func(t *time.Time) time.Time { return *t })
+}
+
 func (db *PostgresDB) Stats(ctx context.Context) (*DatabaseStats, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (*DatabaseStats, error) {
+		var stats DatabaseStats
+		row := db.db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM "User") AS users,
+			(SELECT COUNT(*) FROM "Network") AS networks,
+			(SELECT COUNT(*) FROM "Channel") AS channels`)
+		if err := row.Scan(&stats.Users, &stats.Networks, &stats.Channels); err != nil {
+			return nil, err
+		}
 
-	var stats DatabaseStats
-	row := db.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM "User") AS users,
-		(SELECT COUNT(*) FROM "Network") AS networks,
-		(SELECT COUNT(*) FROM "Channel") AS channels`)
-	if err := row.Scan(&stats.Users, &stats.Networks, &stats.Channels); err != nil {
-		return nil, err
-	}
-
-	return &stats, nil
+		return &stats, nil
+	})
 }
 
 func (db *PostgresDB) ListUsers(ctx context.Context) ([]User, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx,
-		`SELECT id, history_id, username, password, admin, nick, realname, enabled,
-			downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
-		FROM "User"`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var users []User
-	for rows.Next() {
-		var user User
-		var password, nick, realname, awayMessage, awayNick sql.NullString
-		var downstreamInteractedAt sql.NullTime
-		if err := rows.Scan(&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
-			return nil, err
-		}
-		user.Password = password.String
-		user.Nick = nick.String
-		user.Realname = realname.String
-		user.AwayMessage = awayMessage.String
-		user.AwayNick = awayNick.String
-		user.DownstreamInteractedAt = downstreamInteractedAt.Time
-		users = append(users, user)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return users, nil
-}
-
-func (db *PostgresDB) GetUser(ctx context.Context, username string) (*User, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	user := &User{Username: username}
-
-	var password, nick, realname, awayMessage, awayNick sql.NullString
-	var downstreamInteractedAt sql.NullTime
-	row := db.db.QueryRowContext(ctx,
-		`SELECT id, history_id, password, admin, nick, realname, enabled, downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at
-		FROM "User"
-		WHERE username = $1`,
-		username)
-	if err := row.Scan(&user.ID, &user.HistoryID, &password, &user.Admin, &nick, &realname, &user.Enabled, &downstreamInteractedAt, &user.MaxNetworks, &awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, &user.CreatedAt); err != nil {
-		return nil, err
-	}
-	user.Password = password.String
-	user.Nick = nick.String
-	user.Realname = realname.String
-	user.AwayMessage = awayMessage.String
-	user.AwayNick = awayNick.String
-	user.DownstreamInteractedAt = downstreamInteractedAt.Time
-	return user, nil
-}
-
-func (db *PostgresDB) GetUsernameByID(ctx context.Context, id int64) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var username string
-	row := db.db.QueryRowContext(ctx,
-		`SELECT username
-		FROM "User"
-		WHERE id = $1`,
-		id)
-	if err := row.Scan(&username); err != nil {
-		return "", err
-	}
-	return username, nil
-}
-
-func (db *PostgresDB) ListInactiveUsernames(ctx context.Context, limit time.Time) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx,
-		`SELECT username FROM "User" WHERE COALESCE(downstream_interacted_at, created_at) < $1`,
-		limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var usernames []string
-	for rows.Next() {
-		var username string
-		if err := rows.Scan(&username); err != nil {
-			return nil, err
-		}
-		usernames = append(usernames, username)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return usernames, nil
-}
-
-func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	password := toNullString(user.Password)
-	nick := toNullString(user.Nick)
-	realname := toNullString(user.Realname)
-	awayMessage := toNullString(user.AwayMessage)
-	awayNick := toNullString(user.AwayNick)
-	downstreamInteractedAt := toNullTime(user.DownstreamInteractedAt)
-
-	var err error
-	if user.ID == 0 {
-		historyID := newHistoryID()
-		err = db.db.QueryRowContext(ctx, `
-			INSERT INTO "User" (username, password, admin, nick, realname,
-				enabled, downstream_interacted_at, max_networks, away_message,
-				away_delay, away_nick, buffextras, history_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-			RETURNING id, created_at`,
-			user.Username, password, user.Admin, nick, realname, user.Enabled,
-			downstreamInteractedAt, user.MaxNetworks, awayMessage,
-			user.AwayDelay, awayNick, user.Buffextras, historyID).Scan(&user.ID, &user.CreatedAt)
-		if err == nil {
-			user.HistoryID = historyID
-		}
-	} else {
-		_, err = db.db.ExecContext(ctx, `
-			UPDATE "User"
-			SET password = $1, admin = $2, nick = $3, realname = $4,
-				enabled = $5, downstream_interacted_at = $6, max_networks = $7,
-				away_message = $8, away_delay = $9, away_nick = $10,
-				buffextras = $11
-			WHERE id = $12`,
-			password, user.Admin, nick, realname, user.Enabled,
-			downstreamInteractedAt, user.MaxNetworks, awayMessage,
-			user.AwayDelay, awayNick, user.Buffextras, user.ID)
-	}
-	return err
-}
-
-func (db *PostgresDB) UpdateUser(ctx context.Context, id int64, update UserUpdate) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	return updateUser(ctx, db.db, id, update)
-}
-
-func (db *PostgresDB) UpdateUserInteraction(ctx context.Context, id int64, at time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	_, err := db.db.ExecContext(ctx, `UPDATE "User" SET downstream_interacted_at = $1 WHERE id = $2`, toNullTime(at), id)
-	return err
-}
-
-func (db *PostgresDB) CompareAndSwapUserPassword(ctx context.Context, id int64, oldHash, newHash string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	return compareAndSwapUserPassword(ctx, db.db, id, oldHash, newHash)
-}
-
-func (db *PostgresDB) DeleteUser(ctx context.Context, id int64) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "User" WHERE id = $1`, id)
-	return err
-}
-
-func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, history_id, name, addr, nick, username, realname, certfp, pass, connect_commands, sasl_mechanism,
-			sasl_plain_username, sasl_plain_password, sasl_external_cert, sasl_external_key, auto_away, enabled,
-			tls_insecure_skip_verify, proxy, away_message, away_delay, away_nick, buffextras
-		FROM "Network"
-		WHERE "user" = $1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var networks []Network
-	for rows.Next() {
-		var net Network
-		var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
-		var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
-		var awayMessage, awayNick sql.NullString
-		var buffextras sql.NullBool
-		err := rows.Scan(&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
-			&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
-			&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
-			&net.TLSInsecureSkipVerify, &proxy, &awayMessage, &net.AwayDelay, &awayNick, &buffextras)
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]User, error) {
+		rows, err := db.db.QueryContext(ctx, `SELECT `+userSelectColumns+` FROM "User"`)
 		if err != nil {
 			return nil, err
 		}
-		net.Name = name.String
-		net.Nick = nick.String
-		net.Username = username.String
-		net.Realname = realname.String
-		net.CertFP = certfp.String
-		net.Pass = pass.String
-		net.Proxy = proxy.String
-		net.AwayMessage = awayMessage.String
-		net.AwayNick = awayNick.String
-		if buffextras.Valid {
-			v := buffextras.Bool
-			net.Buffextras = &v
-		}
-		if connectCommands.Valid {
-			net.ConnectCommands = strings.Split(connectCommands.String, "\r\n")
-		}
-		net.SASL.Mechanism = saslMechanism.String
-		net.SASL.Plain.Username = saslPlainUsername.String
-		net.SASL.Plain.Password = saslPlainPassword.String
-		networks = append(networks, net)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		defer rows.Close()
 
-	return networks, nil
+		var users []User
+		for rows.Next() {
+			user, err := scanPostgresUser(rows)
+			if err != nil {
+				return nil, err
+			}
+			users = append(users, user)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return users, nil
+	})
+}
+
+func (db *PostgresDB) GetUser(ctx context.Context, username string) (*User, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (*User, error) {
+		row := db.db.QueryRowContext(ctx,
+			`SELECT `+userSelectColumns+` FROM "User" WHERE username = $1`,
+			username)
+		user, err := scanPostgresUser(row)
+		if err != nil {
+			return nil, err
+		}
+		return &user, nil
+	})
+}
+
+func (db *PostgresDB) GetUsernameByID(ctx context.Context, id int64) (string, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (string, error) {
+		var username string
+		row := db.db.QueryRowContext(ctx,
+			`SELECT username
+			FROM "User"
+			WHERE id = $1`,
+			id)
+		if err := row.Scan(&username); err != nil {
+			return "", err
+		}
+		return username, nil
+	})
+}
+
+func (db *PostgresDB) ListInactiveUsernames(ctx context.Context, limit time.Time) ([]string, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]string, error) {
+		rows, err := db.db.QueryContext(ctx,
+			`SELECT username FROM "User" WHERE COALESCE(downstream_interacted_at, created_at) < $1`,
+			limit)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var usernames []string
+		for rows.Next() {
+			var username string
+			if err := rows.Scan(&username); err != nil {
+				return nil, err
+			}
+			usernames = append(usernames, username)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return usernames, nil
+	})
+}
+
+func (db *PostgresDB) StoreUser(ctx context.Context, user *User) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		password := toNullString(user.Password)
+		nick := toNullString(user.Nick)
+		realname := toNullString(user.Realname)
+		awayMessage := toNullString(user.AwayMessage)
+		awayNick := toNullString(user.AwayNick)
+		downstreamInteractedAt := toNullTime(user.DownstreamInteractedAt)
+
+		var err error
+		if user.ID == 0 {
+			historyID := newHistoryID()
+			err = db.db.QueryRowContext(ctx, `
+				INSERT INTO "User" (username, password, admin, nick, realname,
+					enabled, downstream_interacted_at, max_networks, away_message,
+					away_delay, away_nick, buffextras, history_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+				RETURNING id, created_at`,
+				user.Username, password, user.Admin, nick, realname, user.Enabled,
+				downstreamInteractedAt, user.MaxNetworks, awayMessage,
+				user.AwayDelay, awayNick, user.Buffextras, historyID).Scan(&user.ID, &user.CreatedAt)
+			if err == nil {
+				user.HistoryID = historyID
+			}
+		} else {
+			_, err = db.db.ExecContext(ctx, `
+				UPDATE "User"
+				SET password = $1, admin = $2, nick = $3, realname = $4,
+					enabled = $5, downstream_interacted_at = $6, max_networks = $7,
+					away_message = $8, away_delay = $9, away_nick = $10,
+					buffextras = $11
+				WHERE id = $12`,
+				password, user.Admin, nick, realname, user.Enabled,
+				downstreamInteractedAt, user.MaxNetworks, awayMessage,
+				user.AwayDelay, awayNick, user.Buffextras, user.ID)
+		}
+		return err
+	})
+}
+
+func (db *PostgresDB) UpdateUser(ctx context.Context, id int64, update UserUpdate) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return updateUser(ctx, db.db, id, update)
+	})
+}
+
+func (db *PostgresDB) UpdateUserInteraction(ctx context.Context, id int64, at time.Time) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `UPDATE "User" SET downstream_interacted_at = $1 WHERE id = $2`, toNullTime(at), id)
+		return err
+	})
+}
+
+func (db *PostgresDB) CompareAndSwapUserPassword(ctx context.Context, id int64, oldHash, newHash string) (bool, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (bool, error) {
+		return compareAndSwapUserPassword(ctx, db.db, id, oldHash, newHash)
+	})
+}
+
+func (db *PostgresDB) DeleteUser(ctx context.Context, id int64) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `DELETE FROM "User" WHERE id = $1`, id)
+		return err
+	})
+}
+
+func (db *PostgresDB) ListNetworks(ctx context.Context, userID int64) ([]Network, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]Network, error) {
+		rows, err := db.db.QueryContext(ctx, `SELECT `+networkSelectColumns+` FROM "Network" WHERE "user" = $1`, userID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var networks []Network
+		for rows.Next() {
+			net, err := scanNetwork(rows)
+			if err != nil {
+				return nil, err
+			}
+			networks = append(networks, net)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return networks, nil
+	})
 }
 
 func (db *PostgresDB) StoreNetwork(ctx context.Context, userID int64, network *Network) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	return storeNetworkPostgres(ctx, db.db, userID, network)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return storeNetworkPostgres(ctx, db.db, userID, network)
+	})
 }
 
 func storeNetworkPostgres(ctx context.Context, db configExecutor, userID int64, network *Network) error {
@@ -483,67 +427,65 @@ func storeNetworkPostgres(ctx context.Context, db configExecutor, userID int64, 
 }
 
 func (db *PostgresDB) DeleteNetwork(ctx context.Context, id int64) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		tx, err := db.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
 
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE ("user", network) IN
+			(SELECT "user", coalesce(nullif(name, ''), addr) FROM "Network" WHERE id = $1)`, id); err != nil {
+			return err
+		}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE ("user", network) IN
-		(SELECT "user", coalesce(nullif(name, ''), addr) FROM "Network" WHERE id = $1)`, id); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM "PluginData" WHERE network = $1`, id); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM "Network" WHERE id = $1`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM "PluginData" WHERE network = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM "Network" WHERE id = $1`, id); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func (db *PostgresDB) ListChannels(ctx context.Context, networkID int64) ([]Channel, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, name, key, detached, detached_internal_msgid, relay_detached, reattach_on, detach_after,
-			detach_on
-		FROM "Channel"
-		WHERE network = $1`, networkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var channels []Channel
-	for rows.Next() {
-		var ch Channel
-		var key, detachedInternalMsgID sql.NullString
-		var detachAfter int64
-		if err := rows.Scan(&ch.ID, &ch.Name, &key, &ch.Detached, &detachedInternalMsgID, &ch.RelayDetached, &ch.ReattachOn, &detachAfter, &ch.DetachOn); err != nil {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]Channel, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, name, key, detached, detached_internal_msgid, relay_detached, reattach_on, detach_after,
+				detach_on
+			FROM "Channel"
+			WHERE network = $1`, networkID)
+		if err != nil {
 			return nil, err
 		}
-		ch.Key = key.String
-		ch.DetachedInternalMsgID = detachedInternalMsgID.String
-		ch.DetachAfter = time.Duration(detachAfter) * time.Second
-		channels = append(channels, ch)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		defer rows.Close()
 
-	return channels, nil
+		var channels []Channel
+		for rows.Next() {
+			var ch Channel
+			var key, detachedInternalMsgID sql.NullString
+			var detachAfter int64
+			if err := rows.Scan(&ch.ID, &ch.Name, &key, &ch.Detached, &detachedInternalMsgID, &ch.RelayDetached, &ch.ReattachOn, &detachAfter, &ch.DetachOn); err != nil {
+				return nil, err
+			}
+			ch.Key = key.String
+			ch.DetachedInternalMsgID = detachedInternalMsgID.String
+			ch.DetachAfter = time.Duration(detachAfter) * time.Second
+			channels = append(channels, ch)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return channels, nil
+	})
 }
 
 func (db *PostgresDB) StoreChannel(ctx context.Context, networkID int64, ch *Channel) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	return storeChannelPostgres(ctx, db.db, networkID, ch)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return storeChannelPostgres(ctx, db.db, networkID, ch)
+	})
 }
 
 func storeChannelPostgres(ctx context.Context, db configExecutor, networkID int64, ch *Channel) error {
@@ -573,28 +515,32 @@ func storeChannelPostgres(ctx context.Context, db configExecutor, networkID int6
 }
 
 func (db *PostgresDB) DeleteChannel(ctx context.Context, id int64) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "Channel" WHERE id = $1`, id)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `DELETE FROM "Channel" WHERE id = $1`, id)
+		return err
+	})
 }
 
 func (db *PostgresDB) GetDeviceCertificate(ctx context.Context, fingerprint []byte) (int64, *DeviceCertificate, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var user int64
-	cert := &DeviceCertificate{
-		Fingerprint: fingerprint,
-	}
-	err := db.db.QueryRowContext(ctx, `
-		SELECT "user", id, label, last_used, last_ip
-		FROM "DeviceCertificate"
-		WHERE fingerprint = $1`, fingerprint).Scan(&user, &cert.ID, &cert.Label, &cert.LastUsed, &cert.LastIP)
-	if err == sql.ErrNoRows {
-		return 0, nil, nil
-	}
+	var (
+		user int64
+		cert *DeviceCertificate
+	)
+	err := withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		c := &DeviceCertificate{Fingerprint: fingerprint}
+		err := db.db.QueryRowContext(ctx, `
+			SELECT "user", id, label, last_used, last_ip
+			FROM "DeviceCertificate"
+			WHERE fingerprint = $1`, fingerprint).Scan(&user, &c.ID, &c.Label, &c.LastUsed, &c.LastIP)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cert = c
+		return nil
+	})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -602,400 +548,382 @@ func (db *PostgresDB) GetDeviceCertificate(ctx context.Context, fingerprint []by
 }
 
 func (db *PostgresDB) ListDeviceCertificates(ctx context.Context, userID int64) ([]DeviceCertificate, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, label, fingerprint, last_used, last_ip
-		FROM "DeviceCertificate"
-		WHERE "user" = $1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var certs []DeviceCertificate
-	for rows.Next() {
-		var cert DeviceCertificate
-		if err := rows.Scan(&cert.ID, &cert.Label, &cert.Fingerprint, &cert.LastUsed, &cert.LastIP); err != nil {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]DeviceCertificate, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, label, fingerprint, last_used, last_ip
+			FROM "DeviceCertificate"
+			WHERE "user" = $1`, userID)
+		if err != nil {
 			return nil, err
 		}
-		certs = append(certs, cert)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		defer rows.Close()
 
-	return certs, nil
+		var certs []DeviceCertificate
+		for rows.Next() {
+			var cert DeviceCertificate
+			if err := rows.Scan(&cert.ID, &cert.Label, &cert.Fingerprint, &cert.LastUsed, &cert.LastIP); err != nil {
+				return nil, err
+			}
+			certs = append(certs, cert)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return certs, nil
+	})
 }
 
 func (db *PostgresDB) StoreDeviceCertificate(ctx context.Context, userID int64, cert *DeviceCertificate) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var err error
-	if cert.ID == 0 {
-		err = db.db.QueryRowContext(ctx, `
-			INSERT INTO "DeviceCertificate" ("user", label, fingerprint, last_used, last_ip)
-			VALUES ($1, $2, $3, $4, $5)
-			RETURNING id`,
-			userID, cert.Label, cert.Fingerprint, cert.LastUsed, cert.LastIP).Scan(&cert.ID)
-	} else {
-		_, err = db.db.ExecContext(ctx, `
-			UPDATE "DeviceCertificate"
-			SET label = $1, fingerprint = $2, last_used = $3, last_ip = $4
-			WHERE id = $5`,
-			cert.Label, cert.Fingerprint, cert.LastUsed, cert.LastIP, cert.ID)
-	}
-	if db.isErrUnique(err) {
-		return ErrDuplicateDeviceCertificate
-	}
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		var err error
+		if cert.ID == 0 {
+			err = db.db.QueryRowContext(ctx, `
+				INSERT INTO "DeviceCertificate" ("user", label, fingerprint, last_used, last_ip)
+				VALUES ($1, $2, $3, $4, $5)
+				RETURNING id`,
+				userID, cert.Label, cert.Fingerprint, cert.LastUsed, cert.LastIP).Scan(&cert.ID)
+		} else {
+			_, err = db.db.ExecContext(ctx, `
+				UPDATE "DeviceCertificate"
+				SET label = $1, fingerprint = $2, last_used = $3, last_ip = $4
+				WHERE id = $5`,
+				cert.Label, cert.Fingerprint, cert.LastUsed, cert.LastIP, cert.ID)
+		}
+		if db.isErrUnique(err) {
+			return ErrDuplicateDeviceCertificate
+		}
+		return err
+	})
 }
 
 func (db *PostgresDB) DeleteDeviceCertificate(ctx context.Context, userID int64, fingerprint []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "DeviceCertificate" WHERE "user" = $1 AND fingerprint = $2`, userID, fingerprint)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `DELETE FROM "DeviceCertificate" WHERE "user" = $1 AND fingerprint = $2`, userID, fingerprint)
+		return err
+	})
 }
 
 func (db *PostgresDB) ListDeliveryReceipts(ctx context.Context, networkID int64) ([]DeliveryReceipt, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, target, client, internal_msgid
-		FROM "DeliveryReceipt"
-		WHERE network = $1`, networkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var receipts []DeliveryReceipt
-	for rows.Next() {
-		var rcpt DeliveryReceipt
-		if err := rows.Scan(&rcpt.ID, &rcpt.Target, &rcpt.Client, &rcpt.InternalMsgID); err != nil {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]DeliveryReceipt, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, target, client, internal_msgid
+			FROM "DeliveryReceipt"
+			WHERE network = $1`, networkID)
+		if err != nil {
 			return nil, err
 		}
-		receipts = append(receipts, rcpt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		defer rows.Close()
 
-	return receipts, nil
+		var receipts []DeliveryReceipt
+		for rows.Next() {
+			var rcpt DeliveryReceipt
+			if err := rows.Scan(&rcpt.ID, &rcpt.Target, &rcpt.Client, &rcpt.InternalMsgID); err != nil {
+				return nil, err
+			}
+			receipts = append(receipts, rcpt)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return receipts, nil
+	})
 }
 
 func (db *PostgresDB) StoreClientDeliveryReceipts(ctx context.Context, networkID int64, client string, receipts []DeliveryReceipt) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	tx, err := db.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM "DeliveryReceipt" WHERE network = $1 AND client = $2`,
-		networkID, client)
-	if err != nil {
-		return err
-	}
-
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO "DeliveryReceipt" (network, target, client, internal_msgid)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for i := range receipts {
-		rcpt := &receipts[i]
-		err := stmt.
-			QueryRowContext(ctx, networkID, rcpt.Target, client, rcpt.InternalMsgID).
-			Scan(&rcpt.ID)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		tx, err := db.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-	}
+		defer tx.Rollback()
 
-	return tx.Commit()
+		_, err = tx.ExecContext(ctx,
+			`DELETE FROM "DeliveryReceipt" WHERE network = $1 AND client = $2`,
+			networkID, client)
+		if err != nil {
+			return err
+		}
+
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO "DeliveryReceipt" (network, target, client, internal_msgid)
+			VALUES ($1, $2, $3, $4)
+			RETURNING id`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		for i := range receipts {
+			rcpt := &receipts[i]
+			err := stmt.
+				QueryRowContext(ctx, networkID, rcpt.Target, client, rcpt.InternalMsgID).
+				Scan(&rcpt.ID)
+			if err != nil {
+				return err
+			}
+		}
+
+		return tx.Commit()
+	})
 }
 
 func (db *PostgresDB) GetReadReceipt(ctx context.Context, networkID int64, name string) (*ReadReceipt, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	receipt := &ReadReceipt{
-		Target: name,
-	}
-
-	row := db.db.QueryRowContext(ctx,
-		`SELECT id, timestamp FROM "ReadReceipt" WHERE network = $1 AND target = $2`,
-		networkID, name)
-	if err := row.Scan(&receipt.ID, &receipt.Timestamp); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (*ReadReceipt, error) {
+		receipt := &ReadReceipt{
+			Target: name,
 		}
-		return nil, err
-	}
-	return receipt, nil
+
+		row := db.db.QueryRowContext(ctx,
+			`SELECT id, timestamp FROM "ReadReceipt" WHERE network = $1 AND target = $2`,
+			networkID, name)
+		if err := row.Scan(&receipt.ID, &receipt.Timestamp); err != nil {
+			if err == sql.ErrNoRows {
+				return nil, nil
+			}
+			return nil, err
+		}
+		return receipt, nil
+	})
 }
 
 func (db *PostgresDB) StoreReadReceipt(ctx context.Context, networkID int64, receipt *ReadReceipt) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var err error
-	if receipt.ID != 0 {
-		_, err = db.db.ExecContext(ctx, `
-			UPDATE "ReadReceipt"
-			SET timestamp = $1
-			WHERE id = $2`,
-			receipt.Timestamp, receipt.ID)
-	} else {
-		err = db.db.QueryRowContext(ctx, `
-			INSERT INTO "ReadReceipt" (network, target, timestamp)
-			VALUES ($1, $2, $3)
-			RETURNING id`,
-			networkID, receipt.Target, receipt.Timestamp).Scan(&receipt.ID)
-	}
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		var err error
+		if receipt.ID != 0 {
+			_, err = db.db.ExecContext(ctx, `
+				UPDATE "ReadReceipt"
+				SET timestamp = $1
+				WHERE id = $2`,
+				receipt.Timestamp, receipt.ID)
+		} else {
+			err = db.db.QueryRowContext(ctx, `
+				INSERT INTO "ReadReceipt" (network, target, timestamp)
+				VALUES ($1, $2, $3)
+				RETURNING id`,
+				networkID, receipt.Target, receipt.Timestamp).Scan(&receipt.ID)
+		}
+		return err
+	})
 }
 
 func (db *PostgresDB) listTopNetworkAddrs(ctx context.Context) (map[string]int, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (map[string]int, error) {
+		addrs := make(map[string]int)
 
-	addrs := make(map[string]int)
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT addr, COUNT(addr) AS n
-		FROM "Network"
-		GROUP BY addr
-		ORDER BY n DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			addr string
-			n    int
-		)
-		if err := rows.Scan(&addr, &n); err != nil {
-			return nil, err
-		}
-		addrs[addr] = n
-	}
-
-	return addrs, rows.Err()
-}
-
-func (db *PostgresDB) ListWebPushConfigs(ctx context.Context) ([]WebPushConfig, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, vapid_key_public, vapid_key_private
-		FROM "WebPushConfig"`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var configs []WebPushConfig
-	for rows.Next() {
-		var config WebPushConfig
-		if err := rows.Scan(&config.ID, &config.VAPIDKeys.Public, &config.VAPIDKeys.Private); err != nil {
-			return nil, err
-		}
-		configs = append(configs, config)
-	}
-
-	return configs, rows.Err()
-}
-
-func (db *PostgresDB) StoreWebPushConfig(ctx context.Context, config *WebPushConfig) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	if config.ID != 0 {
-		return fmt.Errorf("cannot update a WebPushConfig")
-	}
-
-	err := db.db.QueryRowContext(ctx, `
-		INSERT INTO "WebPushConfig" (created_at, vapid_key_public, vapid_key_private)
-		VALUES (NOW(), $1, $2)
-		RETURNING id`,
-		config.VAPIDKeys.Public, config.VAPIDKeys.Private).Scan(&config.ID)
-	return err
-}
-
-func (db *PostgresDB) ListWebPushSubscriptions(ctx context.Context, userID, networkID int64) ([]WebPushSubscription, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	nullNetworkID := sql.NullInt64{
-		Int64: networkID,
-		Valid: networkID != 0,
-	}
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, endpoint, created_at, updated_at, key_auth, key_p256dh, key_vapid
-		FROM "WebPushSubscription"
-		WHERE "user" = $1 AND network IS NOT DISTINCT FROM $2`, userID, nullNetworkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var subs []WebPushSubscription
-	for rows.Next() {
-		var sub WebPushSubscription
-		if err := rows.Scan(&sub.ID, &sub.Endpoint, &sub.CreatedAt, &sub.UpdatedAt, &sub.Keys.Auth, &sub.Keys.P256DH, &sub.Keys.VAPID); err != nil {
-			return nil, err
-		}
-		subs = append(subs, sub)
-	}
-
-	return subs, rows.Err()
-}
-
-func (db *PostgresDB) StoreWebPushSubscription(ctx context.Context, userID, networkID int64, sub *WebPushSubscription) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	nullNetworkID := sql.NullInt64{
-		Int64: networkID,
-		Valid: networkID != 0,
-	}
-
-	var err error
-	if sub.ID != 0 {
-		_, err = db.db.ExecContext(ctx, `
-			UPDATE "WebPushSubscription"
-			SET updated_at = NOW(), key_auth = $1, key_p256dh = $2,
-				key_vapid = $3
-			WHERE id = $4`,
-			sub.Keys.Auth, sub.Keys.P256DH, sub.Keys.VAPID, sub.ID)
-	} else {
-		err = db.db.QueryRowContext(ctx, `
-			INSERT INTO "WebPushSubscription" (created_at, updated_at, "user",
-				network, endpoint, key_auth, key_p256dh, key_vapid)
-			VALUES (NOW(), NOW(), $1, $2, $3, $4, $5, $6)
-			RETURNING id`,
-			userID, nullNetworkID, sub.Endpoint, sub.Keys.Auth, sub.Keys.P256DH,
-			sub.Keys.VAPID).Scan(&sub.ID)
-	}
-
-	return err
-}
-
-func (db *PostgresDB) DeleteWebPushSubscription(ctx context.Context, id int64) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "WebPushSubscription" WHERE id = $1`, id)
-	return err
-}
-
-func (db *PostgresDB) GetMessageLastID(ctx context.Context, networkID int64, name string) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var msgID int64
-	row := db.db.QueryRowContext(ctx, `
-		SELECT id FROM "Message"
-		WHERE target = (
-			SELECT id FROM "MessageTarget"
-			WHERE network = $1 AND target = $2
-		)
-		ORDER BY time DESC LIMIT 1`,
-		networkID,
-		name,
-	)
-	if err := row.Scan(&msgID); err != nil {
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-		return 0, err
-	}
-	return msgID, nil
-}
-
-func (db *PostgresDB) GetMessageTarget(ctx context.Context, networkID int64, target string) (*MessageTarget, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	mt := &MessageTarget{
-		Target: target,
-	}
-
-	row := db.db.QueryRowContext(ctx,
-		`SELECT id, pinned, muted, blocked FROM "MessageTarget" WHERE network = $1 AND target = $2`,
-		networkID, target)
-	if err := row.Scan(&mt.ID, &mt.Pinned, &mt.Muted, &mt.Blocked); err != nil && err != sql.ErrNoRows {
-		return nil, err
-	}
-	return mt, nil
-}
-
-func (db *PostgresDB) ListMessageTargets(ctx context.Context, networkID int64) ([]MessageTarget, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT id, target, pinned, muted, blocked
-		FROM "MessageTarget"
-		WHERE network = $1 AND (pinned OR muted OR blocked)`, networkID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var mts []MessageTarget
-	for rows.Next() {
-		var mt MessageTarget
-		err := rows.Scan(&mt.ID, &mt.Target, &mt.Pinned, &mt.Muted, &mt.Blocked)
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT addr, COUNT(addr) AS n
+			FROM "Network"
+			GROUP BY addr
+			ORDER BY n DESC`)
 		if err != nil {
 			return nil, err
 		}
-		mts = append(mts, mt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		defer rows.Close()
 
-	return mts, nil
+		for rows.Next() {
+			var (
+				addr string
+				n    int
+			)
+			if err := rows.Scan(&addr, &n); err != nil {
+				return nil, err
+			}
+			addrs[addr] = n
+		}
+
+		return addrs, rows.Err()
+	})
+}
+
+func (db *PostgresDB) ListWebPushConfigs(ctx context.Context) ([]WebPushConfig, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]WebPushConfig, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, vapid_key_public, vapid_key_private
+			FROM "WebPushConfig"`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var configs []WebPushConfig
+		for rows.Next() {
+			var config WebPushConfig
+			if err := rows.Scan(&config.ID, &config.VAPIDKeys.Public, &config.VAPIDKeys.Private); err != nil {
+				return nil, err
+			}
+			configs = append(configs, config)
+		}
+
+		return configs, rows.Err()
+	})
+}
+
+func (db *PostgresDB) StoreWebPushConfig(ctx context.Context, config *WebPushConfig) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		if config.ID != 0 {
+			return fmt.Errorf("cannot update a WebPushConfig")
+		}
+
+		return db.db.QueryRowContext(ctx, `
+			INSERT INTO "WebPushConfig" (created_at, vapid_key_public, vapid_key_private)
+			VALUES (NOW(), $1, $2)
+			RETURNING id`,
+			config.VAPIDKeys.Public, config.VAPIDKeys.Private).Scan(&config.ID)
+	})
+}
+
+func (db *PostgresDB) ListWebPushSubscriptions(ctx context.Context, userID, networkID int64) ([]WebPushSubscription, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]WebPushSubscription, error) {
+		nullNetworkID := sql.NullInt64{
+			Int64: networkID,
+			Valid: networkID != 0,
+		}
+
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, endpoint, created_at, updated_at, key_auth, key_p256dh, key_vapid
+			FROM "WebPushSubscription"
+			WHERE "user" = $1 AND network IS NOT DISTINCT FROM $2`, userID, nullNetworkID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var subs []WebPushSubscription
+		for rows.Next() {
+			var sub WebPushSubscription
+			if err := rows.Scan(&sub.ID, &sub.Endpoint, &sub.CreatedAt, &sub.UpdatedAt, &sub.Keys.Auth, &sub.Keys.P256DH, &sub.Keys.VAPID); err != nil {
+				return nil, err
+			}
+			subs = append(subs, sub)
+		}
+
+		return subs, rows.Err()
+	})
+}
+
+func (db *PostgresDB) StoreWebPushSubscription(ctx context.Context, userID, networkID int64, sub *WebPushSubscription) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		nullNetworkID := sql.NullInt64{
+			Int64: networkID,
+			Valid: networkID != 0,
+		}
+
+		var err error
+		if sub.ID != 0 {
+			_, err = db.db.ExecContext(ctx, `
+				UPDATE "WebPushSubscription"
+				SET updated_at = NOW(), key_auth = $1, key_p256dh = $2,
+					key_vapid = $3
+				WHERE id = $4`,
+				sub.Keys.Auth, sub.Keys.P256DH, sub.Keys.VAPID, sub.ID)
+		} else {
+			err = db.db.QueryRowContext(ctx, `
+				INSERT INTO "WebPushSubscription" (created_at, updated_at, "user",
+					network, endpoint, key_auth, key_p256dh, key_vapid)
+				VALUES (NOW(), NOW(), $1, $2, $3, $4, $5, $6)
+				RETURNING id`,
+				userID, nullNetworkID, sub.Endpoint, sub.Keys.Auth, sub.Keys.P256DH,
+				sub.Keys.VAPID).Scan(&sub.ID)
+		}
+
+		return err
+	})
+}
+
+func (db *PostgresDB) DeleteWebPushSubscription(ctx context.Context, id int64) error {
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `DELETE FROM "WebPushSubscription" WHERE id = $1`, id)
+		return err
+	})
+}
+
+func (db *PostgresDB) GetMessageLastID(ctx context.Context, networkID int64, name string) (int64, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (int64, error) {
+		var msgID int64
+		row := db.db.QueryRowContext(ctx, `
+			SELECT id FROM "Message"
+			WHERE target = (
+				SELECT id FROM "MessageTarget"
+				WHERE network = $1 AND target = $2
+			)
+			ORDER BY time DESC LIMIT 1`,
+			networkID,
+			name,
+		)
+		if err := row.Scan(&msgID); err != nil {
+			if err == sql.ErrNoRows {
+				return 0, nil
+			}
+			return 0, err
+		}
+		return msgID, nil
+	})
+}
+
+func (db *PostgresDB) GetMessageTarget(ctx context.Context, networkID int64, target string) (*MessageTarget, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (*MessageTarget, error) {
+		mt := &MessageTarget{
+			Target: target,
+		}
+
+		row := db.db.QueryRowContext(ctx,
+			`SELECT id, pinned, muted, blocked FROM "MessageTarget" WHERE network = $1 AND target = $2`,
+			networkID, target)
+		if err := row.Scan(&mt.ID, &mt.Pinned, &mt.Muted, &mt.Blocked); err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		return mt, nil
+	})
+}
+
+func (db *PostgresDB) ListMessageTargets(ctx context.Context, networkID int64) ([]MessageTarget, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]MessageTarget, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT id, target, pinned, muted, blocked
+			FROM "MessageTarget"
+			WHERE network = $1 AND (pinned OR muted OR blocked)`, networkID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var mts []MessageTarget
+		for rows.Next() {
+			var mt MessageTarget
+			err := rows.Scan(&mt.ID, &mt.Target, &mt.Pinned, &mt.Muted, &mt.Blocked)
+			if err != nil {
+				return nil, err
+			}
+			mts = append(mts, mt)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		return mts, nil
+	})
 }
 
 func (db *PostgresDB) StoreMessageTarget(ctx context.Context, networkID int64, mt *MessageTarget) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	var err error
-	if mt.ID != 0 {
-		_, err = db.db.ExecContext(ctx, `
-			UPDATE "MessageTarget"
-			SET pinned = $1, muted = $2, blocked = $3
-			WHERE id = $4`,
-			mt.Pinned, mt.Muted, mt.Blocked, mt.ID)
-	} else {
-		err = db.db.QueryRowContext(ctx, `
-			INSERT INTO "MessageTarget" (network, target, pinned, muted, blocked)
-			VALUES ($1, $2, $3, $4, $5)
-			RETURNING id`,
-			networkID, mt.Target, mt.Pinned, mt.Muted, mt.Blocked).Scan(&mt.ID)
-	}
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		var err error
+		if mt.ID != 0 {
+			_, err = db.db.ExecContext(ctx, `
+				UPDATE "MessageTarget"
+				SET pinned = $1, muted = $2, blocked = $3
+				WHERE id = $4`,
+				mt.Pinned, mt.Muted, mt.Blocked, mt.ID)
+		} else {
+			err = db.db.QueryRowContext(ctx, `
+				INSERT INTO "MessageTarget" (network, target, pinned, muted, blocked)
+				VALUES ($1, $2, $3, $4, $5)
+				RETURNING id`,
+				networkID, mt.Target, mt.Pinned, mt.Muted, mt.Blocked).Scan(&mt.ID)
+		}
+		return err
+	})
 }
 
 func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name string, msgs []*irc.Message) ([]int64, error) {
@@ -1003,240 +931,237 @@ func (db *PostgresDB) StoreMessages(ctx context.Context, networkID int64, name s
 		return nil, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(len(msgs))*postgresQueryTimeout)
-	defer cancel()
-
-	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO "MessageTarget" (network, target)
-		VALUES ($1, $2)
-		ON CONFLICT DO NOTHING`,
-		networkID,
-		name,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	insertStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO "Message" (target, raw, time, sender, text, msgid)
-		SELECT id, $1, $2, $3, $4, $5
-		FROM "MessageTarget" as t
-		WHERE network = $6 AND target = $7
-		RETURNING id`)
-	if err != nil {
-		return nil, err
-	}
-
-	ids := make([]int64, len(msgs))
-	for i, msg := range msgs {
-		var t time.Time
-		if tag, ok := msg.Tags["time"]; ok {
-			var err error
-			t, err = time.Parse(xirc.ServerTimeLayout, tag)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse message time tag: %w", err)
-			}
-		} else {
-			t = time.Now()
-		}
-
-		var text sql.NullString
-		switch msg.Command {
-		case "PRIVMSG", "NOTICE":
-			if len(msg.Params) > 1 {
-				s := stripANSI(msg.Params[1])
-				s = strings.ToValidUTF8(s, string(unicode.ReplacementChar))
-				text.Valid = true
-				text.String = s
-			}
-		}
-
-		raw := msg.String()
-		raw = strings.ToValidUTF8(raw, string(unicode.ReplacementChar))
-
-		err = insertStmt.QueryRowContext(ctx,
-			raw,
-			t,
-			msg.Name,
-			text,
-			toNullString(strings.ToValidUTF8(msg.Tags["msgid"], string(unicode.ReplacementChar))),
-			networkID,
-			name,
-		).Scan(&ids[i])
+	return withTimeoutValue(ctx, time.Duration(len(msgs))*postgresQueryTimeout, func(ctx context.Context) ([]int64, error) {
+		tx, err := db.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-	}
+		defer tx.Rollback()
 
-	err = tx.Commit()
-	return ids, err
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO "MessageTarget" (network, target)
+			VALUES ($1, $2)
+			ON CONFLICT DO NOTHING`,
+			networkID,
+			name,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		insertStmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO "Message" (target, raw, time, sender, text, msgid)
+			SELECT id, $1, $2, $3, $4, $5
+			FROM "MessageTarget" as t
+			WHERE network = $6 AND target = $7
+			RETURNING id`)
+		if err != nil {
+			return nil, err
+		}
+
+		ids := make([]int64, len(msgs))
+		for i, msg := range msgs {
+			var t time.Time
+			if tag, ok := msg.Tags["time"]; ok {
+				var err error
+				t, err = time.Parse(xirc.ServerTimeLayout, tag)
+				if err != nil {
+					return nil, fmt.Errorf("failed to parse message time tag: %w", err)
+				}
+			} else {
+				t = time.Now()
+			}
+
+			var text sql.NullString
+			switch msg.Command {
+			case "PRIVMSG", "NOTICE":
+				if len(msg.Params) > 1 {
+					s := stripANSI(msg.Params[1])
+					s = strings.ToValidUTF8(s, string(unicode.ReplacementChar))
+					text.Valid = true
+					text.String = s
+				}
+			}
+
+			raw := msg.String()
+			raw = strings.ToValidUTF8(raw, string(unicode.ReplacementChar))
+
+			err = insertStmt.QueryRowContext(ctx,
+				raw,
+				t,
+				msg.Name,
+				text,
+				toNullString(strings.ToValidUTF8(msg.Tags["msgid"], string(unicode.ReplacementChar))),
+				networkID,
+				name,
+			).Scan(&ids[i])
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		err = tx.Commit()
+		return ids, err
+	})
 }
 
 func (db *PostgresDB) ListMessageLastPerTarget(ctx context.Context, networkID int64, options *MessageOptions) ([]MessageTargetLast, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]MessageTargetLast, error) {
+		parameters := []interface{}{
+			networkID,
+		}
+		query := `
+			SELECT t.target, l.latest
+			FROM "MessageTarget" t JOIN LATERAL (
+				SELECT m.target, m.time AS latest, m.text
+				FROM "Message" m
+				WHERE m.target = t.id
+		`
 
-	parameters := []interface{}{
-		networkID,
-	}
-	query := `
-		SELECT t.target, l.latest
-		FROM "MessageTarget" t JOIN LATERAL (
-			SELECT m.target, m.time AS latest, m.text
-			FROM "Message" m
-			WHERE m.target = t.id
-	`
-
-	if !options.Events {
-		query += `AND m.text IS NOT NULL `
-	}
-
-	query += `
-
-			ORDER BY m.time DESC LIMIT 1
-		) AS l ON t.id = l.target
-		WHERE t.network = $1
-	`
-
-	if !options.AfterTime.IsZero() {
-		// compares time strings by lexicographical order
-		parameters = append(parameters, options.AfterTime)
-		query += fmt.Sprintf(`AND l.latest > $%d `, len(parameters))
-	}
-	if !options.BeforeTime.IsZero() {
-		// compares time strings by lexicographical order
-		parameters = append(parameters, options.BeforeTime)
-		query += fmt.Sprintf(`AND l.latest < $%d `, len(parameters))
-	}
-	if options.TakeLast {
-		query += `ORDER BY l.latest DESC `
-	} else {
-		query += `ORDER BY l.latest ASC `
-	}
-	parameters = append(parameters, options.Limit)
-	query += fmt.Sprintf(`LIMIT $%d`, len(parameters))
-
-	rows, err := db.db.QueryContext(ctx, query, parameters...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var l []MessageTargetLast
-	for rows.Next() {
-		var mt MessageTargetLast
-		if err := rows.Scan(&mt.Name, &mt.LatestMessage); err != nil {
-			return nil, err
+		if !options.Events {
+			query += `AND m.text IS NOT NULL `
 		}
 
-		l = append(l, mt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		query += `
 
-	if options.TakeLast {
-		// We ordered by DESC to limit to the last lines.
-		// Reverse the list to order by ASC these last lines.
-		for i, j := 0, len(l)-1; i < j; i, j = i+1, j-1 {
-			l[i], l[j] = l[j], l[i]
+				ORDER BY m.time DESC LIMIT 1
+			) AS l ON t.id = l.target
+			WHERE t.network = $1
+		`
+
+		if !options.AfterTime.IsZero() {
+			// compares time strings by lexicographical order
+			parameters = append(parameters, options.AfterTime)
+			query += fmt.Sprintf(`AND l.latest > $%d `, len(parameters))
 		}
-	}
-
-	return l, nil
-}
-
-func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name string, options *MessageOptions) ([]*irc.Message, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	parameters := []interface{}{
-		networkID,
-		name,
-	}
-	query := `
-		SELECT raw FROM "Message"
-		WHERE target = (
-			SELECT id FROM "MessageTarget"
-			WHERE network = $1 AND target = $2
-		) `
-	if options.AfterID > 0 {
-		parameters = append(parameters, options.AfterID)
-		query += fmt.Sprintf(`AND id > $%d `, len(parameters))
-	}
-	if !options.AfterTime.IsZero() {
-		// compares time strings by lexicographical order
-		parameters = append(parameters, options.AfterTime)
-		query += fmt.Sprintf(`AND time > $%d `, len(parameters))
-	}
-	if !options.BeforeTime.IsZero() {
-		// compares time strings by lexicographical order
-		parameters = append(parameters, options.BeforeTime)
-		query += fmt.Sprintf(`AND time < $%d `, len(parameters))
-	}
-	if options.Sender != "" {
-		parameters = append(parameters, options.Sender)
-		query += fmt.Sprintf(`AND sender = $%d `, len(parameters))
-	}
-	if options.Text != "" {
-		parameters = append(parameters, options.Text)
-		query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
-	}
-	if options.MsgID != "" {
-		// Index a fixed-size key for long tags, then verify the exact value.
-		parameters = append(parameters, options.MsgID)
-		query += fmt.Sprintf(`AND msgid IS NOT NULL AND md5(msgid) = md5($%[1]d) AND msgid = $%[1]d `, len(parameters))
-	}
-	if !options.Events {
-		query += `AND text IS NOT NULL `
-	}
-	if options.TakeLast {
-		query += `ORDER BY time DESC `
-	} else {
-		query += `ORDER BY time ASC `
-	}
-	parameters = append(parameters, options.Limit)
-	query += fmt.Sprintf(`LIMIT $%d`, len(parameters))
-
-	rows, err := db.db.QueryContext(ctx, query, parameters...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var l []*irc.Message
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
+		if !options.BeforeTime.IsZero() {
+			// compares time strings by lexicographical order
+			parameters = append(parameters, options.BeforeTime)
+			query += fmt.Sprintf(`AND l.latest < $%d `, len(parameters))
 		}
+		if options.TakeLast {
+			query += `ORDER BY l.latest DESC `
+		} else {
+			query += `ORDER BY l.latest ASC `
+		}
+		parameters = append(parameters, options.Limit)
+		query += fmt.Sprintf(`LIMIT $%d`, len(parameters))
 
-		msg, err := xirc.ParseMessage(raw)
+		rows, err := db.db.QueryContext(ctx, query, parameters...)
 		if err != nil {
 			return nil, err
 		}
+		defer rows.Close()
 
-		l = append(l, msg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+		var l []MessageTargetLast
+		for rows.Next() {
+			var mt MessageTargetLast
+			if err := rows.Scan(&mt.Name, &mt.LatestMessage); err != nil {
+				return nil, err
+			}
 
-	if options.TakeLast {
-		// We ordered by DESC to limit to the last lines.
-		// Reverse the list to order by ASC these last lines.
-		for i, j := 0, len(l)-1; i < j; i, j = i+1, j-1 {
-			l[i], l[j] = l[j], l[i]
+			l = append(l, mt)
 		}
-	}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 
-	return l, nil
+		if options.TakeLast {
+			// We ordered by DESC to limit to the last lines.
+			// Reverse the list to order by ASC these last lines.
+			for i, j := 0, len(l)-1; i < j; i, j = i+1, j-1 {
+				l[i], l[j] = l[j], l[i]
+			}
+		}
+
+		return l, nil
+	})
+}
+
+func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name string, options *MessageOptions) ([]*irc.Message, error) {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]*irc.Message, error) {
+		parameters := []interface{}{
+			networkID,
+			name,
+		}
+		query := `
+			SELECT raw FROM "Message"
+			WHERE target = (
+				SELECT id FROM "MessageTarget"
+				WHERE network = $1 AND target = $2
+			) `
+		if options.AfterID > 0 {
+			parameters = append(parameters, options.AfterID)
+			query += fmt.Sprintf(`AND id > $%d `, len(parameters))
+		}
+		if !options.AfterTime.IsZero() {
+			// compares time strings by lexicographical order
+			parameters = append(parameters, options.AfterTime)
+			query += fmt.Sprintf(`AND time > $%d `, len(parameters))
+		}
+		if !options.BeforeTime.IsZero() {
+			// compares time strings by lexicographical order
+			parameters = append(parameters, options.BeforeTime)
+			query += fmt.Sprintf(`AND time < $%d `, len(parameters))
+		}
+		if options.Sender != "" {
+			parameters = append(parameters, options.Sender)
+			query += fmt.Sprintf(`AND sender = $%d `, len(parameters))
+		}
+		if options.Text != "" {
+			parameters = append(parameters, options.Text)
+			query += fmt.Sprintf(`AND text_search @@ plainto_tsquery('search_simple', $%d) `, len(parameters))
+		}
+		if options.MsgID != "" {
+			// Index a fixed-size key for long tags, then verify the exact value.
+			parameters = append(parameters, options.MsgID)
+			query += fmt.Sprintf(`AND msgid IS NOT NULL AND md5(msgid) = md5($%[1]d) AND msgid = $%[1]d `, len(parameters))
+		}
+		if !options.Events {
+			query += `AND text IS NOT NULL `
+		}
+		if options.TakeLast {
+			query += `ORDER BY time DESC `
+		} else {
+			query += `ORDER BY time ASC `
+		}
+		parameters = append(parameters, options.Limit)
+		query += fmt.Sprintf(`LIMIT $%d`, len(parameters))
+
+		rows, err := db.db.QueryContext(ctx, query, parameters...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var l []*irc.Message
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+
+			msg, err := xirc.ParseMessage(raw)
+			if err != nil {
+				return nil, err
+			}
+
+			l = append(l, msg)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+
+		if options.TakeLast {
+			// We ordered by DESC to limit to the last lines.
+			// Reverse the list to order by ASC these last lines.
+			for i, j := 0, len(l)-1; i < j; i, j = i+1, j-1 {
+				l[i], l[j] = l[j], l[i]
+			}
+		}
+
+		return l, nil
+	})
 }
 
 func (db *PostgresDB) DeleteMessagesBefore(ctx context.Context, before time.Time) error {
@@ -1294,123 +1219,135 @@ func (c *postgresMetricsCollector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (db *PostgresDB) ListDebugTargets(ctx context.Context) ([]DebugTarget, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT u.username, t.network
-		FROM "DebugTarget" t
-		JOIN "User" u ON t."user" = u.id
-		ORDER BY u.username, t.network`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var targets []DebugTarget
-	for rows.Next() {
-		var t DebugTarget
-		if err := rows.Scan(&t.Username, &t.Network); err != nil {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]DebugTarget, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT u.username, t.network
+			FROM "DebugTarget" t
+			JOIN "User" u ON t."user" = u.id
+			ORDER BY u.username, t.network`)
+		if err != nil {
 			return nil, err
 		}
-		targets = append(targets, t)
-	}
-	return targets, rows.Err()
+		defer rows.Close()
+
+		var targets []DebugTarget
+		for rows.Next() {
+			var t DebugTarget
+			if err := rows.Scan(&t.Username, &t.Network); err != nil {
+				return nil, err
+			}
+			targets = append(targets, t)
+		}
+		return targets, rows.Err()
+	})
 }
 
 func (db *PostgresDB) StoreDebugTarget(ctx context.Context, userID int64, network string) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `
-		INSERT INTO "DebugTarget" ("user", network) VALUES ($1, $2)
-		ON CONFLICT DO NOTHING`, userID, network)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `
+			INSERT INTO "DebugTarget" ("user", network) VALUES ($1, $2)
+			ON CONFLICT DO NOTHING`, userID, network)
+		return err
+	})
 }
 
 func (db *PostgresDB) DeleteDebugTarget(ctx context.Context, userID int64, network string) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE "user" = $1 AND network = $2`, userID, network)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `DELETE FROM "DebugTarget" WHERE "user" = $1 AND network = $2`, userID, network)
+		return err
+	})
 }
 
 func (db *PostgresDB) ListPluginData(ctx context.Context, userID int64) ([]PluginData, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	rows, err := db.db.QueryContext(ctx, `
-		SELECT plugin, network, kind, key, value
-		FROM "PluginData"
-		WHERE "user" = $1
-		ORDER BY plugin, network, kind, key`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []PluginData
-	for rows.Next() {
-		var d PluginData
-		if err := rows.Scan(&d.Plugin, &d.NetworkID, &d.Kind, &d.Key, &d.Value); err != nil {
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]PluginData, error) {
+		rows, err := db.db.QueryContext(ctx, `
+			SELECT plugin, network, kind, key, value
+			FROM "PluginData"
+			WHERE "user" = $1
+			ORDER BY plugin, network, kind, key`, userID)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+		defer rows.Close()
+
+		var out []PluginData
+		for rows.Next() {
+			var d PluginData
+			if err := rows.Scan(&d.Plugin, &d.NetworkID, &d.Kind, &d.Key, &d.Value); err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		return out, rows.Err()
+	})
 }
 
 func (db *PostgresDB) StorePluginData(ctx context.Context, userID int64, d *PluginData) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `
-		INSERT INTO "PluginData" ("user", plugin, network, kind, key, value)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT ("user", plugin, network, kind, key) DO UPDATE SET value = EXCLUDED.value`,
-		userID, d.Plugin, d.NetworkID, d.Kind, d.Key, d.Value)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `
+			INSERT INTO "PluginData" ("user", plugin, network, kind, key, value)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT ("user", plugin, network, kind, key) DO UPDATE SET value = EXCLUDED.value`,
+			userID, d.Plugin, d.NetworkID, d.Kind, d.Key, d.Value)
+		return err
+	})
 }
 
 func (db *PostgresDB) DeletePluginData(ctx context.Context, userID int64, d *PluginData) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-
-	_, err := db.db.ExecContext(ctx, `
-		DELETE FROM "PluginData"
-		WHERE "user" = $1 AND plugin = $2 AND network = $3 AND kind = $4 AND key = $5`,
-		userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, `
+			DELETE FROM "PluginData"
+			WHERE "user" = $1 AND plugin = $2 AND network = $3 AND kind = $4 AND key = $5`,
+			userID, d.Plugin, d.NetworkID, d.Kind, d.Key)
+		return err
+	})
 }
 
 func (db *PostgresDB) ListServerPlugins(ctx context.Context) ([]ServerPlugin, error) {
-	return listServerPlugins(ctx, db.db)
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]ServerPlugin, error) {
+		return listServerPlugins(ctx, db.db)
+	})
 }
 func (db *PostgresDB) StoreServerPlugin(ctx context.Context, p ServerPlugin) error {
-	return storeServerPlugin(ctx, db.db, p)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return storeServerPlugin(ctx, db.db, p)
+	})
 }
 func (db *PostgresDB) DeleteServerPlugin(ctx context.Context, name string) error {
-	_, err := db.db.ExecContext(ctx, "DELETE FROM server_plugin WHERE name = $1", name)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, "DELETE FROM server_plugin WHERE name = $1", name)
+		return err
+	})
 }
 func (db *PostgresDB) ListServerSettings(ctx context.Context) (map[string]string, error) {
-	return listServerSettings(ctx, db.db)
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (map[string]string, error) {
+		return listServerSettings(ctx, db.db)
+	})
 }
 func (db *PostgresDB) StoreServerSetting(ctx context.Context, key, value string) error {
-	_, err := db.db.ExecContext(ctx, "INSERT INTO server_setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, "INSERT INTO server_setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
+		return err
+	})
 }
 func (db *PostgresDB) DeleteServerSetting(ctx context.Context, key string) error {
-	_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
-	return err
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		_, err := db.db.ExecContext(ctx, "DELETE FROM server_setting WHERE key = $1", key)
+		return err
+	})
 }
 func (db *PostgresDB) ListServerPluginData(ctx context.Context, plugin string) (map[string]string, error) {
-	return listServerPluginData(ctx, db.db, plugin)
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (map[string]string, error) {
+		return listServerPluginData(ctx, db.db, plugin)
+	})
 }
 func (db *PostgresDB) StoreServerPluginData(ctx context.Context, plugin, key, value string) error {
-	return storeServerPluginData(ctx, db.db, plugin, key, value)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return storeServerPluginData(ctx, db.db, plugin, key, value)
+	})
 }
 func (db *PostgresDB) DeleteServerPluginData(ctx context.Context, plugin, key string) error {
-	return deleteServerPluginData(ctx, db.db, plugin, key)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		return deleteServerPluginData(ctx, db.db, plugin, key)
+	})
 }
