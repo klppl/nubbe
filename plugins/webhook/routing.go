@@ -15,13 +15,13 @@ import (
 	_ "time/tzdata" // Embed IANA timezone database for static/container builds.
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
 const (
 	headerStorePrefix = "header:"
 	routeStorePrefix  = "route:"
-	stdChannelTypes   = "#&!+"
 )
 
 // forbiddenHeaders are HTTP framing/routing headers that user-supplied custom
@@ -119,7 +119,7 @@ func validateChannelPattern(ch string) (string, error) {
 	if ch == "" || strings.ContainsAny(ch, " \t\r\n,") {
 		return "", fmt.Errorf("invalid channel %q", ch)
 	}
-	if !strings.ContainsRune(stdChannelTypes, rune(ch[0])) {
+	if !strings.ContainsRune(ircutil.DefaultChannelTypes, rune(ch[0])) {
 		return "", fmt.Errorf("channel %q must start with a channel prefix (for example #)", ch)
 	}
 	return ch, nil
@@ -199,7 +199,7 @@ func matchChannelRoute(routes []channelRoute, channel string) (channelRoute, boo
 		}
 	}
 	for _, r := range routes {
-		if strings.ContainsAny(r.Channel, "*?") && globMatch(strings.ToLower(r.Channel), target) {
+		if strings.ContainsAny(r.Channel, "*?") && ircutil.GlobMatch(strings.ToLower(r.Channel), target) {
 			return r, true
 		}
 	}
@@ -346,30 +346,6 @@ func inQuietHours(host plugin.Host, user string, at time.Time) bool {
 	}
 	// Overnight window (e.g. 22:00-08:00).
 	return curMin >= startMin || curMin < endMin
-}
-
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
 }
 
 func parseNetworkFlag(cmdCtx *plugin.CommandContext, args []string, requireNetwork bool) (network string, rest []string, err error) {

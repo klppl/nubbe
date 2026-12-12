@@ -22,12 +22,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 var bouncerPrefix = &irc.Prefix{
@@ -910,7 +910,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	// Handle CTCP: allow ACTION, skip all other CTCP messages.
-	text, isAction, ok := parseCTCP(rawText)
+	text, isAction, ok := ircutil.ParseCTCP(rawText)
 	if !ok {
 		return plugin.Continue
 	}
@@ -938,12 +938,12 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		if ev.Host.Setting(ev.User, ev.Network, "highlights") != "true" {
 			return plugin.Continue
 		}
-		clean := stripIRCFormat(text)
-		matched := curNick != "" && containsWordFold(clean, curNick)
+		clean := ircutil.StripFormat(text)
+		matched := curNick != "" && ircutil.ContainsWordFold(clean, curNick)
 		if !matched {
 			if kwList := ev.Host.Setting(ev.User, ev.Network, "keywords"); kwList != "" {
 				for _, kw := range strings.Split(kwList, "\n") {
-					if kw = strings.TrimSpace(kw); kw != "" && containsWordFold(clean, kw) {
+					if kw = strings.TrimSpace(kw); kw != "" && ircutil.ContainsWordFold(clean, kw) {
 						matched = true
 						break
 					}
@@ -1593,105 +1593,4 @@ func truncateUTF8(s string, maxBytes int) string {
 func isServiceNick(nick string) bool {
 	_, ok := serviceNicks[strings.ToLower(nick)]
 	return ok
-}
-
-// parseCTCP inspects an IRC message text for CTCP framing (\x01...\x01).
-// Non-CTCP messages return (text, false, true).
-// CTCP ACTION messages return (actionText, true, true).
-// All other CTCP messages return ("", false, false).
-func parseCTCP(text string) (string, bool, bool) {
-	if !strings.HasPrefix(text, "\x01") {
-		return text, false, true
-	}
-	inner := strings.TrimPrefix(text, "\x01")
-	inner = strings.TrimSuffix(inner, "\x01")
-	if len(inner) >= 7 && strings.EqualFold(inner[:7], "ACTION ") {
-		return inner[7:], true, true
-	}
-	if strings.EqualFold(inner, "ACTION") {
-		return "", true, true
-	}
-	return "", false, false
-}
-
-// stripIRCFormat removes common mIRC formatting control codes (bold, color,
-// italic, underline, reverse, reset) before highlight matching.
-func stripIRCFormat(s string) string {
-	if !strings.ContainsAny(s, "\x02\x03\x0f\x16\x1d\x1e\x1f") {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case 0x02, 0x0f, 0x16, 0x1d, 0x1e, 0x1f:
-			continue
-		case 0x03:
-			// Skip optional foreground (1-2 digits) and optional ,background (1-2 digits).
-			j := i + 1
-			for digits := 0; digits < 2 && j < len(s) && s[j] >= '0' && s[j] <= '9'; digits++ {
-				j++
-			}
-			if j > i+1 && j < len(s) && s[j] == ',' {
-				k := j + 1
-				for digits := 0; digits < 2 && k < len(s) && s[k] >= '0' && s[k] <= '9'; digits++ {
-					k++
-				}
-				if k > j+1 {
-					j = k
-				}
-			}
-			i = j - 1
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String()
-}
-
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-}
-
-// containsWordFold reports whether word appears in text case-insensitively at
-// word boundaries (the characters immediately before and after the match must
-// not be letters, digits, or underscores). Safe for IRC nicks containing regex
-// metacharacters such as [, ], ^, |.
-func containsWordFold(text, word string) bool {
-	if word == "" || text == "" {
-		return false
-	}
-	lowerText := strings.ToLower(text)
-	lowerWord := strings.ToLower(word)
-
-	offset := 0
-	for offset <= len(lowerText)-len(lowerWord) {
-		idx := strings.Index(lowerText[offset:], lowerWord)
-		if idx < 0 {
-			return false
-		}
-		start := offset + idx
-		end := start + len(lowerWord)
-
-		leftOK := true
-		if start > 0 {
-			r, _ := utf8.DecodeLastRuneInString(lowerText[:start])
-			leftOK = !isWordRune(r)
-		}
-		rightOK := true
-		if end < len(lowerText) {
-			r, _ := utf8.DecodeRuneInString(lowerText[end:])
-			rightOK = !isWordRune(r)
-		}
-		if leftOK && rightOK {
-			return true
-		}
-
-		_, size := utf8.DecodeRuneInString(lowerText[start:])
-		if size <= 0 {
-			size = 1
-		}
-		offset = start + size
-	}
-	return false
 }
