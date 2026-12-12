@@ -134,7 +134,14 @@ type upstreamBatch struct {
 	Params []string
 	Outer  *upstreamBatch // if not-nil, this batch is nested in Outer
 	Label  string
+
+	seq uint64 // order of creation, to drop the oldest batch
 }
+
+// maxUpstreamBatches caps the batches an upstream server can keep open at
+// once. Past it the oldest open batch is dropped, which stops a server from
+// growing the map without bound.
+const maxUpstreamBatches = 64
 
 type upstreamUser struct {
 	Nickname string
@@ -234,6 +241,7 @@ type upstreamConn struct {
 	caps        xirc.CapRegistry
 	batches     map[string]upstreamBatch
 	multiline   map[string]*upstreamMultiline // draft/multiline batches being received
+	batchSeq    uint64
 	away        bool
 	account     string
 	nextLabelID uint64
@@ -1446,6 +1454,8 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if label == "" && msgBatch != nil {
 				label = msgBatch.Label
 			}
+			uc.dropOldestBatchIfFull()
+			uc.batchSeq++
 			uc.batches[tag] = upstreamBatch{
 				Name:   tag,
 				Tags:   msg.Tags.Copy(),
@@ -1453,6 +1463,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				Params: msg.Params[2:],
 				Outer:  msgBatch,
 				Label:  label,
+				seq:    uc.batchSeq,
 			}
 			if batchType == multilineBatchType {
 				// Answered when the batch ends (endMultiline).
@@ -3137,4 +3148,23 @@ func resolveIPAddr(ctx context.Context, host string) (*net.IPAddr, error) {
 
 	i := rand.Intn(len(ipAddrs))
 	return &ipAddrs[i], nil
+}
+
+// dropOldestBatchIfFull makes room for a new batch when the server keeps
+// maxUpstreamBatches open, by forgetting the oldest one. Messages that still
+// refer to it are then rejected like those of an unknown batch.
+func (uc *upstreamConn) dropOldestBatchIfFull() {
+	if len(uc.batches) < maxUpstreamBatches {
+		return
+	}
+	var oldest *upstreamBatch
+	for _, b := range uc.batches {
+		if oldest == nil || b.seq < oldest.seq {
+			b := b
+			oldest = &b
+		}
+	}
+	uc.logger.Warn("too many open batches, dropping the oldest", "batch", oldest.Name, "type", oldest.Type, "max", maxUpstreamBatches)
+	delete(uc.batches, oldest.Name)
+	delete(uc.multiline, oldest.Name)
 }

@@ -1,47 +1,44 @@
 package xirc
 
-func casemapASCII(name string) string {
-	nameBytes := []byte(name)
-	for i, r := range nameBytes {
-		if 'A' <= r && r <= 'Z' {
-			nameBytes[i] = r + 'a' - 'A'
-		}
+// Case-mapping tables: each maps a byte to its canonical form.
+var (
+	foldASCII         = newFoldTable(nil)
+	foldRFC1459       = newFoldTable(map[byte]byte{'{': '[', '}': ']', '\\': '|', '~': '^'})
+	foldRFC1459Strict = newFoldTable(map[byte]byte{'{': '[', '}': ']', '\\': '|'})
+)
+
+func newFoldTable(extra map[byte]byte) *[256]byte {
+	var t [256]byte
+	for i := range t {
+		t[i] = byte(i)
 	}
-	return string(nameBytes)
+	for c := byte('A'); c <= 'Z'; c++ {
+		t[c] = c + 'a' - 'A'
+	}
+	for from, to := range extra {
+		t[from] = to
+	}
+	return &t
 }
 
-func casemapRFC1459(name string) string {
-	nameBytes := []byte(name)
-	for i, r := range nameBytes {
-		if 'A' <= r && r <= 'Z' {
-			nameBytes[i] = r + 'a' - 'A'
-		} else if r == '{' {
-			nameBytes[i] = '['
-		} else if r == '}' {
-			nameBytes[i] = ']'
-		} else if r == '\\' {
-			nameBytes[i] = '|'
-		} else if r == '~' {
-			nameBytes[i] = '^'
-		}
-	}
-	return string(nameBytes)
-}
+func casemapASCII(name string) string         { return casemap(name, foldASCII) }
+func casemapRFC1459(name string) string       { return casemap(name, foldRFC1459) }
+func casemapRFC1459Strict(name string) string { return casemap(name, foldRFC1459Strict) }
 
-func casemapRFC1459Strict(name string) string {
-	nameBytes := []byte(name)
-	for i, r := range nameBytes {
-		if 'A' <= r && r <= 'Z' {
-			nameBytes[i] = r + 'a' - 'A'
-		} else if r == '{' {
-			nameBytes[i] = '['
-		} else if r == '}' {
-			nameBytes[i] = ']'
-		} else if r == '\\' {
-			nameBytes[i] = '|'
+// casemap folds each byte of name with table. It returns name itself,
+// without allocating, when it is already in canonical form (the common
+// case for stored names), and only copies it otherwise.
+func casemap(name string, table *[256]byte) string {
+	for i := 0; i < len(name); i++ {
+		if table[name[i]] != name[i] {
+			b := []byte(name)
+			for j := i; j < len(b); j++ {
+				b[j] = table[b[j]]
+			}
+			return string(b)
 		}
 	}
-	return string(nameBytes)
+	return name
 }
 
 // CaseMapping returns the canonical representation of a name according to an
