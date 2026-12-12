@@ -23,6 +23,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const pluginName = "watch"
@@ -251,26 +252,6 @@ func (p *Plugin) request(req flushRequest) {
 	}
 }
 
-// ircLower lowercases s with RFC 1459 casemapping.
-func ircLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		switch {
-		case c >= 'A' && c <= 'Z':
-			b[i] = c + ('a' - 'A')
-		case c == '[':
-			b[i] = '{'
-		case c == ']':
-			b[i] = '}'
-		case c == '\\':
-			b[i] = '|'
-		case c == '~':
-			b[i] = '^'
-		}
-	}
-	return string(b)
-}
-
 func splitNicks(raw string) []string {
 	var out []string
 	for _, n := range strings.Split(raw, "\n") {
@@ -289,26 +270,10 @@ func (p *Plugin) watchedLocked(raw, user, network string) map[string]bool {
 	}
 	set := make(map[string]bool)
 	for _, n := range splitNicks(raw) {
-		set[ircLower(n)] = true
+		set[ircutil.Fold(n)] = true
 	}
 	p.lists[key] = listCache{raw: raw, set: set}
 	return set
-}
-
-func channelTarget(target, channelTypes, statusMsg string) (string, bool) {
-	if statusMsg != "" {
-		target = strings.TrimLeft(target, statusMsg)
-	}
-	if target == "" {
-		return "", false
-	}
-	if channelTypes == "" {
-		channelTypes = "#&!+"
-	}
-	if strings.ContainsRune(channelTypes, rune(target[0])) {
-		return target, true
-	}
-	return "", false
 }
 
 // OnUpstreamMessage records activity of watched nicks.
@@ -350,22 +315,22 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	switch msg.Command {
 	case "PRIVMSG", "NOTICE":
-		if !set[ircLower(nick)] {
+		if !set[ircutil.Fold(nick)] {
 			return plugin.Continue
 		}
 		where := ""
-		if ch, ok := channelTarget(param(0), ev.ChannelTypes, ev.StatusMsg); ok {
+		if ch, ok := ircutil.ChannelTarget(param(0), ev.ChannelTypes, ev.StatusMsg); ok {
 			where = ch
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "message", Where: where})
 	case "JOIN":
-		if !set[ircLower(nick)] {
+		if !set[ircutil.Fold(nick)] {
 			return plugin.Continue
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "join", Where: param(0)})
 		notice = fmt.Sprintf("%s (%s) joined %s", nick, msg.Prefix.String(), param(0))
 	case "PART":
-		if !set[ircLower(nick)] {
+		if !set[ircutil.Fold(nick)] {
 			return plugin.Continue
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "part", Where: param(0), Detail: param(1)})
@@ -375,13 +340,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	case "KICK":
 		kicked := param(1)
-		if !set[ircLower(kicked)] {
+		if !set[ircutil.Fold(kicked)] {
 			return plugin.Continue
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: kicked, Time: now, What: "kick", Where: param(0), Detail: nick})
 		notice = fmt.Sprintf("%s was kicked from %s by %s", kicked, param(0), nick)
 	case "QUIT":
-		if !set[ircLower(nick)] {
+		if !set[ircutil.Fold(nick)] {
 			return plugin.Continue
 		}
 		p.seenLocked(ev.User, ev.Network, record{Nick: nick, Time: now, What: "quit", Detail: param(0)})
@@ -391,7 +356,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	case "NICK":
 		newNick := param(0)
-		oldWatched, newWatched := set[ircLower(nick)], set[ircLower(newNick)]
+		oldWatched, newWatched := set[ircutil.Fold(nick)], set[ircutil.Fold(newNick)]
 		if !oldWatched && !newWatched {
 			return plugin.Continue
 		}
@@ -419,7 +384,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 // seenLocked updates the in-memory record and schedules a write.
 func (p *Plugin) seenLocked(user, network string, rec record) {
-	k := cacheKey{user, network, ircLower(rec.Nick)}
+	k := cacheKey{user, network, ircutil.Fold(rec.Nick)}
 	e := p.cache[k]
 	if e == nil {
 		e = &entry{}
@@ -445,7 +410,7 @@ func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 // lookup returns the last-seen record of nick, from memory or storage.
 func (p *Plugin) lookup(h plugin.Host, user, network, nick string) (record, bool) {
-	k := cacheKey{user, network, ircLower(nick)}
+	k := cacheKey{user, network, ircutil.Fold(nick)}
 	p.mu.Lock()
 	e := p.cache[k]
 	var rec record
@@ -581,7 +546,7 @@ func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network stri
 	nicks := splitNicks(h.Setting(user, network, keyNicks))
 	have := make(map[string]bool, len(nicks))
 	for _, n := range nicks {
-		have[ircLower(n)] = true
+		have[ircutil.Fold(n)] = true
 	}
 	var added []string
 	for _, n := range candidates {
@@ -595,10 +560,10 @@ func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network stri
 			}
 			continue
 		}
-		if have[ircLower(n)] {
+		if have[ircutil.Fold(n)] {
 			continue
 		}
-		have[ircLower(n)] = true
+		have[ircutil.Fold(n)] = true
 		nicks = append(nicks, n)
 		added = append(added, n)
 	}
@@ -617,12 +582,12 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 	del := make(map[string]bool, len(targets))
 	for _, n := range targets {
 		if n = strings.TrimSpace(n); n != "" {
-			del[ircLower(n)] = true
+			del[ircutil.Fold(n)] = true
 		}
 	}
 	var keep, removed []string
 	for _, n := range splitNicks(h.Setting(user, network, keyNicks)) {
-		if del[ircLower(n)] {
+		if del[ircutil.Fold(n)] {
 			removed = append(removed, n)
 		} else {
 			keep = append(keep, n)
@@ -635,7 +600,7 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 		return nil, err
 	}
 	for _, n := range removed {
-		k := cacheKey{user, network, ircLower(n)}
+		k := cacheKey{user, network, ircutil.Fold(n)}
 		p.persistMu.Lock()
 		p.mu.Lock()
 		delete(p.cache, k)
@@ -704,7 +669,7 @@ func (p *Plugin) cmdSeen(_ context.Context, cc *plugin.CommandContext, args []st
 	}
 	watched := false
 	for _, n := range splitNicks(cc.Host.Setting(cc.User, network, keyNicks)) {
-		if ircLower(n) == ircLower(nick) {
+		if ircutil.Fold(n) == ircutil.Fold(nick) {
 			watched = true
 		}
 	}
