@@ -25,6 +25,10 @@ connects through the proxy, which resolves the server's host name.
 
 # OPTIONS
 
+*-config* <path>
+	Read settings from this file, and re-read it on SIGHUP. See
+	*CONFIGURATION FILE*.
+
 *-listen* <path>
 	Path to the Unix domain socket to listen on. Created with permissions
 	0600. Defaults to _/run/nubbe-engine/engine.sock_.
@@ -38,8 +42,15 @@ connects through the proxy, which resolves the server's host name.
 	resume, *nubbed* notifies the user that messages may have been missed.
 
 *-buffer-bytes* <bytes>
-	Maximum number of bytes to buffer per detached session. Defaults to
-	8388608 (8 MiB).
+	Maximum memory to buffer per detached session. Each line counts its
+	replayed length (with its time tag) plus an estimated 72 bytes of
+	bookkeeping. Defaults to 8388608 (8 MiB).
+
+*-buffer-total-bytes* <bytes>
+	Maximum memory of the buffers of all detached sessions together,
+	counted as for *-buffer-bytes*. When a line makes the total exceed it,
+	the session with the largest buffer overflows, as if it had reached
+	*-buffer-bytes*. _0_ means no limit. Defaults to 67108864 (64 MiB).
 
 *-buffer-dir* <path>
 	Save the buffers of detached sessions in this directory, one file per
@@ -86,10 +97,34 @@ connects through the proxy, which resolves the server's host name.
 	engine answers OK or 1 with a one-line reason on stderr. Does not
 	create, attach to or modify any session. Times out after 5 seconds.
 	Container health checks use this flag; if *-listen* is overridden,
-	pass the same *-listen* path to *-check*.
+	pass the same *-listen* path, or the same *-config* file, to *-check*.
 
 *-version*
 	Print the version and exit.
+
+# CONFIGURATION FILE
+
+The file given with *-config* holds one setting per line: a flag name
+(without or with the leading dash) and its value, separated by a space.
+Lines starting with _#_ are comments. A boolean flag without a value means
+_true_. Flags given on the command line are the defaults and the file
+overrides them; *allow-uid* lines in the file replace every *-allow-uid*
+flag.
+
+```
+buffer-lines 50000
+max-detach 48h
+allow-uid 1001
+```
+
+On SIGHUP the file is read again and *-buffer-lines*, *-buffer-bytes*,
+*-buffer-total-bytes*, *-max-detach*, *-ping-interval*, *-ping-timeout*, *-buffer-sync*,
+*-allow-uid* and *-debug* change without dropping any connection. New
+buffer limits apply from the next buffered line; a detached session that
+holds more than a lowered limit overflows, as if it had reached the limit.
+*-listen*, *-buffer-dir*, *-metrics-listen* and *-metrics-insecure* only
+change on restart: a reload that changes them logs a warning. If the file
+cannot be read or parsed, the error is logged and the current settings stay.
 
 # BUFFER PERSISTENCE
 
@@ -121,7 +156,8 @@ With *-metrics-listen*, nubbe-engine exports:
 	Gauge: IRC sessions held, by state.
 
 *nubbe_engine_buffered_lines*, *nubbe_engine_buffered_bytes*
-	Gauges: lines and bytes detached sessions hold for replay.
+	Gauges: lines detached sessions hold for replay, and their memory,
+	counted as for *-buffer-bytes*.
 
 *nubbe_engine_sessions_with_gap*
 	Gauge: detached sessions whose buffer overflowed.
@@ -151,6 +187,10 @@ to inspect and close sessions over the socket.
 
 *SIGTERM*
 	Send QUIT to every connected IRC server, close all sessions and exit.
+
+*SIGHUP*
+	Re-read the *-config* file and apply the settings that can change
+	live. Without *-config*, nothing changes.
 
 # SECURITY
 

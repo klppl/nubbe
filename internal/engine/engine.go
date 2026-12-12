@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,7 +26,10 @@ import (
 const (
 	DefaultBufferLines = 20000
 	DefaultBufferBytes = 8 << 20
-	DefaultMaxDetach   = 24 * time.Hour
+	// DefaultBufferTotalBytes is the engine-wide budget for the buffers of
+	// all detached sessions.
+	DefaultBufferTotalBytes = 64 << 20
+	DefaultMaxDetach        = 24 * time.Hour
 	// DefaultPingInterval and DefaultPingTimeout configure the liveness
 	// check: a PING after this long without a line from the server, and
 	// the connection is closed if nothing arrives within the timeout.
@@ -44,7 +48,10 @@ type Options struct {
 	Version     string // engine build version reported to clients
 	BufferLines int
 	BufferBytes int
-	MaxDetach   time.Duration
+	// BufferTotalBytes caps the buffers of all detached sessions together:
+	// past it, the largest buffer overflows. Negative means no cap.
+	BufferTotalBytes int
+	MaxDetach        time.Duration
 	// PingInterval and PingTimeout configure the upstream liveness check.
 	// Zero means the defaults; a negative PingInterval disables it.
 	PingInterval time.Duration
@@ -96,13 +103,21 @@ func Listen(path string) (*net.UnixListener, error) {
 }
 
 type Engine struct {
-	options Options
+	// config holds the current Options, replaced as a whole by Reconfigure.
+	config atomic.Pointer[config]
+	// reconfigMu serializes Reconfigure, and guards persist against it
+	// while Serve sets it.
+	reconfigMu sync.Mutex
 	// uid is the engine's user ID, always allowed to connect.
 	uid        int
 	mu         sync.Mutex
 	sessions   map[string]*session
 	operations map[string]*operation
 	counters   counters
+	// buffered is the sum of the detached sessions' bufferBytes.
+	buffered atomic.Int64
+	// trimMu serializes enforceBufferTotal.
+	trimMu sync.Mutex
 	// persist is set by Serve when Options.BufferDir is set.
 	persist *persister
 }
@@ -113,6 +128,13 @@ type operation struct {
 	users int
 }
 
+// config is an immutable snapshot of the engine's Options.
+type config struct {
+	Options
+	// changed is closed when Reconfigure replaces this snapshot.
+	changed chan struct{}
+}
+
 func New(options Options) *Engine {
 	if options.Logger == nil {
 		options.Logger = slog.Default()
@@ -120,11 +142,30 @@ func New(options Options) *Engine {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
+	e := &Engine{
+		uid:        os.Getuid(),
+		sessions:   make(map[string]*session),
+		operations: make(map[string]*operation),
+	}
+	e.config.Store(newConfig(options))
+	return e
+}
+
+// opts returns the current options. Callers must not modify them.
+func (e *Engine) opts() *config {
+	return e.config.Load()
+}
+
+func newConfig(options Options) *config {
+	options.AllowedUIDs = slices.Clone(options.AllowedUIDs)
 	if options.BufferLines <= 0 {
 		options.BufferLines = DefaultBufferLines
 	}
 	if options.BufferBytes <= 0 {
 		options.BufferBytes = DefaultBufferBytes
+	}
+	if options.BufferTotalBytes == 0 {
+		options.BufferTotalBytes = DefaultBufferTotalBytes
 	}
 	if options.PingInterval == 0 {
 		options.PingInterval = DefaultPingInterval
@@ -132,24 +173,50 @@ func New(options Options) *Engine {
 	if options.PingTimeout <= 0 {
 		options.PingTimeout = DefaultPingTimeout
 	}
-	return &Engine{
-		options:    options,
-		uid:        os.Getuid(),
-		sessions:   make(map[string]*session),
-		operations: make(map[string]*operation),
+	return &config{Options: options, changed: make(chan struct{})}
+}
+
+// Reconfigure replaces the engine's tunable options while it runs: buffer
+// limits, MaxDetach, the liveness check, AllowedUIDs and BufferSync. BufferDir,
+// Logger and Now cannot change and are kept. New limits apply from the next
+// line buffered; a detached session that already holds more than the new
+// limits overflows to a gap, as if the line that crossed them had arrived.
+func (e *Engine) Reconfigure(options Options) {
+	e.reconfigMu.Lock()
+	defer e.reconfigMu.Unlock()
+	old := e.opts()
+	options.BufferDir = old.BufferDir
+	options.Logger = old.Logger
+	options.Now = old.Now
+	next := newConfig(options)
+	e.config.Store(next)
+	close(old.changed)
+	if e.persist != nil {
+		e.persist.setSync(next.BufferSync)
 	}
+	for _, s := range e.allSessions() {
+		s.trimBuffer()
+	}
+	e.enforceBufferTotal()
+	next.Logger.Info("engine reconfigured",
+		"buffer_lines", next.BufferLines, "buffer_bytes", next.BufferBytes, "buffer_total_bytes", next.BufferTotalBytes,
+		"max_detach", next.MaxDetach, "ping_interval", next.PingInterval, "ping_timeout", next.PingTimeout,
+		"buffer_sync", next.BufferSync, "allow_uids", next.AllowedUIDs)
 }
 
 // Serve accepts engine requests until the context ends or the listener fails.
 // In either case it closes the listener and sends QUIT to its upstreams.
 func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
-	if e.options.BufferDir != "" {
-		p, err := newPersister(e.options.BufferDir, e.options.BufferSync)
+	if dir := e.opts().BufferDir; dir != "" {
+		e.reconfigMu.Lock()
+		p, err := newPersister(dir, e.opts().BufferSync)
 		if err != nil {
+			e.reconfigMu.Unlock()
 			listener.Close()
 			return err
 		}
 		e.persist = p
+		e.reconfigMu.Unlock()
 		syncDone := make(chan struct{})
 		defer close(syncDone)
 		go p.syncLoop(syncDone)
@@ -158,11 +225,9 @@ func (e *Engine) Serve(ctx context.Context, listener net.Listener) error {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
-	if e.options.MaxDetach > 0 {
-		go e.expire(ctx)
-	}
+	go e.expire(ctx)
 	if _, err := peerUIDFD(-1); errors.Is(err, errPeerCredUnsupported) {
-		e.options.Logger.Warn("peer credentials are not supported on this platform, relying on the socket's 0600 mode")
+		e.opts().Logger.Warn("peer credentials are not supported on this platform, relying on the socket's 0600 mode")
 	}
 
 	var serveErr error
@@ -237,12 +302,12 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	defer func() {
 		if err := recover(); err != nil {
-			e.options.Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
+			e.opts().Logger.Error("panic handling engine request", "err", err, "stack", string(debug.Stack()))
 		}
 	}()
 	if err := e.checkPeer(conn); err != nil {
 		// No reply: the peer learns nothing about the engine.
-		e.options.Logger.Warn("rejected engine connection", "err", err)
+		e.opts().Logger.Warn("rejected engine connection", "err", err)
 		return
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -294,13 +359,17 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		}
 		unlock := e.lockOperation(req.Session)
 		defer unlock()
-		if e.persist != nil {
-			// A buffer saved by an earlier session or engine is not wanted
-			// any more either
-			defer e.persist.remove(req.Session)
+		// A buffer saved by an earlier session or engine is not wanted any
+		// more either. It is removed before the reply, so a client sees it
+		// gone.
+		removeFile := func() {
+			if e.persist != nil {
+				e.persist.remove(req.Session)
+			}
 		}
 		s := e.lookup(req.Session)
 		if s == nil {
+			removeFile()
 			replyError(conn, version, engineproto.CodeNotFound, errors.New("session not found"))
 			return
 		}
@@ -309,6 +378,7 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			quit = "Leaving"
 		}
 		s.quit(quit, time.Now().Add(closeTimeout))
+		removeFile()
 		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, OK: true})
 	case engineproto.OpList:
 		var infos []engineproto.SessionInfo
@@ -320,7 +390,7 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		slices.SortFunc(infos, func(a, b engineproto.SessionInfo) int {
 			return strings.Compare(a.Session, b.Session)
 		})
-		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, EngineVersion: e.options.Version, OK: true, Sessions: infos})
+		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, EngineVersion: e.opts().Version, OK: true, Sessions: infos})
 	default:
 		replyError(conn, version, engineproto.CodeBadRequest, fmt.Errorf("unknown operation %q", req.Op))
 	}
@@ -360,7 +430,7 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 		addr:        req.Dial.Addr,
 		fingerprint: fingerprint,
 		upstream:    upstream,
-		connectedAt: e.options.Now(),
+		connectedAt: e.opts().Now(),
 		state:       newTracker(),
 		done:        make(chan struct{}),
 		recovered:   rec,
@@ -379,7 +449,7 @@ func (e *Engine) connect(ctx context.Context, req *engineproto.Request, conn net
 	s.lastRead.Store(time.Now().UnixNano())
 	st := s.attach(conn, req.Version)
 	go s.readServer()
-	go s.watchLiveness(e.options.PingInterval, e.options.PingTimeout)
+	go s.watchLiveness()
 	if st == nil {
 		// Shutdown quit the session between dialing and attaching.
 		return nil, nil, errShuttingDown
@@ -400,15 +470,16 @@ func (e *Engine) takeRecovered(req *engineproto.Request) *recovered {
 		e.persist.remove(req.Session)
 		return nil
 	}
-	rec, err := e.persist.take(req.Session, e.options.BufferLines, e.options.BufferBytes)
+	cfg := e.opts()
+	rec, err := e.persist.take(req.Session, cfg.BufferLines, cfg.BufferBytes)
 	if err != nil {
-		e.options.Logger.Warn("failed to recover persisted buffer", "session", req.Session, "err", err)
+		e.opts().Logger.Warn("failed to recover persisted buffer", "session", req.Session, "err", err)
 	}
 	if rec != nil && len(rec.frames) == 0 && !rec.gap {
 		return nil
 	}
 	if rec != nil {
-		e.options.Logger.Info("recovered persisted buffer", "session", req.Session, "lines", len(rec.frames), "gap", rec.gap)
+		e.opts().Logger.Info("recovered persisted buffer", "session", req.Session, "lines", len(rec.frames), "gap", rec.gap)
 	}
 	return rec
 }
@@ -467,19 +538,29 @@ func dialProxy(ctx context.Context, opts *engineproto.DialOptions, d *net.Dialer
 	return tlsConn, nil
 }
 
+// expire closes detached sessions after MaxDetach. With MaxDetach zero it
+// waits for Reconfigure to set one.
 func (e *Engine) expire(ctx context.Context) {
-	ticker := time.NewTicker(min(time.Second, e.options.MaxDetach))
-	defer ticker.Stop()
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
 	var scanned time.Time
 	for {
+		cfg := e.opts()
+		var tick <-chan time.Time
+		if maxDetach := cfg.MaxDetach; maxDetach > 0 {
+			timer.Reset(min(time.Second, maxDetach))
+			tick = timer.C
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			e.expireDetached()
-			if e.persist != nil && time.Since(scanned) >= min(time.Minute, e.options.MaxDetach) {
+		case <-cfg.changed:
+			timer.Stop()
+		case <-tick:
+			e.expireDetached(cfg.MaxDetach)
+			if e.persist != nil && time.Since(scanned) >= min(time.Minute, cfg.MaxDetach) {
 				scanned = time.Now()
-				e.expireBufferFiles()
+				e.expireBufferFiles(cfg.MaxDetach)
 			}
 		}
 	}
@@ -487,16 +568,16 @@ func (e *Engine) expire(ctx context.Context) {
 
 // expireBufferFiles removes persisted buffers of sessions that are gone and
 // were not written for MaxDetach.
-func (e *Engine) expireBufferFiles() {
+func (e *Engine) expireBufferFiles(maxDetach time.Duration) {
 	live := make(map[string]bool)
 	for _, s := range e.allSessions() {
 		live[s.id] = true
 	}
-	e.persist.expire(e.options.MaxDetach, live)
+	e.persist.expire(maxDetach, live)
 }
 
-func (e *Engine) expireDetached() {
-	cutoff := e.options.Now().Add(-e.options.MaxDetach)
+func (e *Engine) expireDetached(maxDetach time.Duration) {
+	cutoff := e.opts().Now().Add(-maxDetach)
 	deadline := time.Now().Add(closeTimeout)
 	var expiring sync.WaitGroup
 	for _, s := range e.allSessions() {
@@ -515,4 +596,39 @@ func (e *Engine) expireDetached() {
 		})
 	}
 	expiring.Wait()
+}
+
+// enforceBufferTotal keeps the detached buffers within BufferTotalBytes: while
+// they hold more, the session with the largest buffer overflows to a gap.
+// Call it without a session lock held.
+func (e *Engine) enforceBufferTotal() {
+	over := func() bool {
+		limit := e.opts().BufferTotalBytes
+		return limit > 0 && e.buffered.Load() > int64(limit)
+	}
+	if !over() {
+		return
+	}
+	e.trimMu.Lock()
+	defer e.trimMu.Unlock()
+	for over() {
+		var largest *session
+		var size int
+		for _, s := range e.allSessions() {
+			s.mu.Lock()
+			if s.bufferBytes > size {
+				largest, size = s, s.bufferBytes
+			}
+			s.mu.Unlock()
+		}
+		if largest == nil {
+			return
+		}
+		largest.mu.Lock()
+		if largest.bufferBytes > 0 {
+			e.opts().Logger.Info("engine buffers exceed the total limit, dropping the largest", "session", largest.id, "bytes", largest.bufferBytes)
+			largest.overflow()
+		}
+		largest.mu.Unlock()
+	}
 }

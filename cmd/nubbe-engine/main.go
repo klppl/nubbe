@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/klppl/nubbe/internal/engine"
 )
@@ -26,70 +23,61 @@ func main() {
 }
 
 func run() error {
-	listen := flag.String("listen", "/run/nubbe-engine/engine.sock", "Unix socket path")
-	debug := flag.Bool("debug", false, "log debug messages")
 	version := flag.Bool("version", false, "print version and exit")
 	check := flag.Bool("check", false, "check that a running engine responds on -listen and exit")
-	metricsListen := flag.String("metrics-listen", "", "serve Prometheus metrics over HTTP on this host:port (loopback only unless -metrics-insecure)")
-	metricsInsecure := flag.Bool("metrics-insecure", false, "allow a non-loopback -metrics-listen address")
-	var options engine.Options
-	flag.IntVar(&options.BufferLines, "buffer-lines", engine.DefaultBufferLines, "maximum buffered lines per detached session")
-	flag.IntVar(&options.BufferBytes, "buffer-bytes", engine.DefaultBufferBytes, "maximum buffered bytes per detached session")
-	flag.StringVar(&options.BufferDir, "buffer-dir", "", "save detached-session buffers in this directory so they survive an engine restart (off if empty)")
-	flag.DurationVar(&options.BufferSync, "buffer-sync", time.Second, "with -buffer-dir, sync buffer files to disk this often (0 syncs every line)")
-	flag.DurationVar(&options.MaxDetach, "max-detach", engine.DefaultMaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
-	flag.DurationVar(&options.PingInterval, "ping-interval", engine.DefaultPingInterval, "send a PING after this long without a line from the server (0 disables the liveness check)")
-	flag.DurationVar(&options.PingTimeout, "ping-timeout", engine.DefaultPingTimeout, "close the server connection if nothing arrives this long after a PING")
-	flag.Func("allow-uid", "also accept socket connections from this user ID (repeatable)", func(v string) error {
-		uid, err := strconv.Atoi(v)
-		if err != nil || uid < 0 {
-			return fmt.Errorf("invalid user ID %q", v)
-		}
-		options.AllowedUIDs = append(options.AllowedUIDs, uid)
-		return nil
-	})
+	configPath := flag.String("config", "", "read settings from this file, one \"flag value\" per line; re-read on SIGHUP")
+	base := defaultSettings()
+	defineFlags(flag.CommandLine, &base)
 	flag.Parse()
 	if *version {
 		fmt.Println(Version)
 		return nil
 	}
+	if err := base.validate(); err != nil {
+		return err
+	}
+	current, err := loadSettings(base, *configPath)
+	if err != nil {
+		return fmt.Errorf("config: %v", err)
+	}
 	if *check {
-		return checkEngine(context.Background(), *listen)
+		// After the config file, so a -listen set there is checked.
+		return checkEngine(context.Background(), current.listen)
 	}
-	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 || options.BufferSync < 0 {
-		return errors.New("buffer limits and durations must be non-negative")
-	}
-	if *metricsListen != "" {
-		if err := checkMetricsAddr(*metricsListen, *metricsInsecure); err != nil {
-			return err
-		}
-	}
-	if options.PingInterval == 0 {
-		options.PingInterval = -1 // disabled
-	}
-	level := slog.LevelInfo
-	if *debug {
-		level = slog.LevelDebug
-	}
-	options.Version = Version
-	options.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	level := new(slog.LevelVar)
+	level.Set(logLevel(current.debug))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
+	// SIGHUP is handled from the start: by default it would kill the engine
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	listener, err := engine.Listen(*listen)
+	listener, err := engine.Listen(current.listen)
 	if err != nil {
 		return err
 	}
-	options.Logger.Info("engine listening", "socket", *listen)
-	e := engine.New(options)
-	if *metricsListen != "" {
-		ml, err := net.Listen("tcp", *metricsListen)
+	logger.Info("engine listening", "socket", current.listen)
+	e := engine.New(current.engineOptions(logger))
+	if current.metricsListen != "" {
+		ml, err := net.Listen("tcp", current.metricsListen)
 		if err != nil {
 			listener.Close()
 			return fmt.Errorf("metrics listener: %v", err)
 		}
-		options.Logger.Info("metrics listening", "addr", ml.Addr().String())
-		go serveMetrics(ctx, ml, e, options.Logger)
+		logger.Info("metrics listening", "addr", ml.Addr().String())
+		go serveMetrics(ctx, ml, e, logger)
 	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				current = reload(e, base, current, *configPath, level, logger)
+			}
+		}
+	}()
 	return e.Serve(ctx, listener)
 }

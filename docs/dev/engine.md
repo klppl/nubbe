@@ -99,7 +99,8 @@ reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
    `OpClose` on timeout so it doesn't resume the dead session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
 6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
-   on the session's reader goroutine, outside the session lock. Locked
+   on the session's reader goroutine, outside the session lock (a buffered
+   frame is parsed again on replay, see [buffer memory](#buffer-memory)). Locked
    sections release the lock with `defer`, and the reader, the stream writer
    and the request handler recover from panics: a panic closes only that
    session's IRC connection, which tears the session down.
@@ -118,6 +119,64 @@ gap into a new detach is not counted again.
 
 `nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
 `engineproto.Client` directly.
+
+## Stream writes
+
+`writeClient` takes what is queued, up to `writeBatchSize` (64 KiB, at least
+one frame), concatenates it and writes it with one `conn.Write`, so replaying
+20,000 lines (about 1.2 MB) takes about 20 writes instead of 20,000, and live traffic
+is still written as soon as it is queued. `delivered(st, frames, n)` then
+removes from the queue only the frames written whole within the `n` bytes
+the write reports: on a failed write, the frame cut short and those after it
+stay queued and are buffered again by `endStream`, exactly as a single failed
+line was before. A plain byte slice is used rather than `bufio.Writer`, whose
+error path doesn't say how many bytes of a batch reached the socket.
+`TestReplayBatchStreamDies` kills a stream mid-batch and checks that every
+line arrives exactly once across two attaches.
+
+## Buffer memory
+
+A live `frame` has `raw` and the parsed `msg`. `bufferFrame` keeps only
+`replay` (the line with a `time` tag; `tagged` says whether the engine added
+it) and clears `raw` and `msg`: `frame.line()` strips the added tag to get the
+server's line back and `frame.message()` parses it again when `delivered` or
+a second `bufferFrame` needs it. Recovered frames keep `raw` and no `msg`.
+
+`frame.cost()` (`len(wire())` plus `frameOverhead`, 72 bytes) is what buffer
+limits, `bufferBytes`, `stream.bytes` and `Stats.BufferedBytes` count.
+`BenchmarkBufferedLineMemory` measures the heap kept per buffered line
+against it, and `TestBufferedLineMemory` keeps the two within a factor of
+two. Measured with 20,000 100-byte lines: 516 B/line kept before (raw,
+replay and the parsed message), 196 B/line after; for lines that already
+carry a `time` tag, 773 before and 221 after.
+
+`Engine.buffered` is the sum of detached `bufferBytes`, kept by
+`session.addBufferBytes` and `session.dropBuffer` (on overflow, attach and
+when the IRC connection ends). `receive`, the end of `writeClient` and
+`Reconfigure` call `Engine.enforceBufferTotal` without a session lock: while
+the sum exceeds `BufferTotalBytes`, it overflows the session with the most
+`bufferBytes` (`trimMu` serializes it; session locks are taken one at a
+time).
+
+## Reconfiguration
+
+`Engine.config` is an `atomic.Pointer` to an immutable `config` snapshot
+(`Options` plus a `changed` channel); read it with `Engine.opts()` and never
+modify it. `Engine.Reconfigure` stores a new snapshot (keeping `BufferDir`,
+`Logger` and `Now`), closes the old `changed` channel, passes `BufferSync` to
+the persister (`persister.setSync` wakes `syncLoop`) and calls
+`session.trimBuffer` on every session, which overflows a detached buffer over
+the new limits. `watchLiveness` and `Engine.expire` re-read the options each
+round and also wake on `changed`, so a disabled liveness check or `MaxDetach`
+can be turned on later.
+
+`cmd/nubbe-engine/config.go` builds the settings: `defineFlags` defines
+each reloadable flag on a `flag.FlagSet` with the current value as default,
+so the command line (`flag.CommandLine`) gives the base settings and
+`parseConfig` applies the `-config` file on a copy through a second FlagSet.
+On `SIGHUP`, `reload` re-reads the file, logs restart-only differences
+(`restartOnly`) and keeps their running values, sets the `slog.LevelVar` and
+calls `Reconfigure`.
 
 ## Resume diagnostics
 

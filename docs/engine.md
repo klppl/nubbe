@@ -80,7 +80,8 @@ The `nubbe-engine` image includes a Docker `HEALTHCHECK` that runs
 `nubbe-engine -check` against the default `-listen` socket
 (`/run/nubbe-engine/engine.sock`) every 30 seconds (10s timeout, 10s start
 period, 3 retries). If you override `-listen`, override the container's
-`healthcheck:` to pass the same `-listen` path too.
+`healthcheck:` to pass the same `-listen` path, or the same `-config` file
+when `listen` is set there: `-check` reads it too.
 
 Size `mem_limit` for `nubbe-engine` from your detached buffer budget: roughly
 `-buffer-bytes` (default 8 MiB) × networks, capped engine-wide by
@@ -90,7 +91,7 @@ Go runtime and TLS connections. With the default 64 MiB cap, give
 
 You can also keep engine flags in a config file (`flag value`, one per line)
 passed with `-config <file>`, and reload it without dropping IRC connections
-via `docker kill -s HUP nubbe-engine`.
+via `docker kill -s HUP nubbe-engine` ([live reconfiguration](#live-reconfiguration)).
 
 Point `nubbed` at the shared socket in your `config` file:
 
@@ -152,9 +153,11 @@ Pass flags as the container `command:` or on the command line when running
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `-config <path>` | — | Read settings from this file and re-read it on `SIGHUP` ([live reconfiguration](#live-reconfiguration)) |
 | `-listen <path>` | `/run/nubbe-engine/engine.sock` | Unix socket path (created with mode `0600`) |
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
-| `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
+| `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum memory buffered per detached session, in bytes ([how it is counted](#buffer-memory)) |
+| `-buffer-total-bytes <n>` | `67108864` (64 MiB) | Maximum memory of all detached sessions' buffers together; past it the largest buffer is dropped (`0` for no limit) |
 | `-buffer-dir <path>` | — | Save detached-session buffers there so they survive an engine restart or crash ([persistence](#buffer-persistence)) |
 | `-buffer-sync <duration>` | `1s` | With `-buffer-dir`, sync buffer files to disk this often (`0` after every line) |
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
@@ -168,7 +171,57 @@ Pass flags as the container `command:` or on the command line when running
 | `-version` | — | Print version and exit |
 
 Sending `SIGTERM` stops `nubbe-engine` cleanly and sends `QUIT` to every
-connected IRC network.
+connected IRC network. `SIGHUP` reloads the settings without dropping any
+connection.
+
+## Live reconfiguration
+
+Restarting `nubbe-engine` drops every IRC connection, so its tunables can
+change while it runs. Put them in a file passed with `-config`, edit it, and
+send `SIGHUP`:
+
+```
+# /etc/nubbe-engine.conf: one "flag value" per line, flag names without "-"
+buffer-lines 50000
+buffer-bytes 16777216
+max-detach 48h
+ping-interval 3m
+allow-uid 1001
+debug true
+```
+
+- Flags on the command line are the defaults; the file overrides them. An
+  `allow-uid` line replaces all `-allow-uid` flags. `#` starts a comment
+  only at the beginning of a line. A boolean flag alone means `true`.
+- Reloaded live: `buffer-lines`, `buffer-bytes`, `buffer-total-bytes`, `max-detach`,
+  `ping-interval`, `ping-timeout`, `buffer-sync`, `allow-uid` and `debug`.
+- New buffer limits apply from the next buffered line. A detached session
+  already holding more than a lowered limit overflows to a gap, as if the
+  limit had been reached.
+- `listen`, `buffer-dir`, `metrics-listen` and `metrics-insecure` are read
+  at startup only; a reload that changes them logs that they need a
+  restart.
+- A file that fails to parse is ignored with an error in the log, and the
+  current settings stay. Without `-config`, `SIGHUP` changes nothing.
+
+With Docker, mount the file read-only and signal the container:
+
+```yaml
+  nubbe-engine:
+    image: ghcr.io/klppl/nubbe-engine:0.7
+    command: ["-config", "/etc/nubbe-engine.conf"]
+    volumes:
+      - engine_sock:/run/nubbe-engine
+      - ./nubbe-engine.conf:/etc/nubbe-engine.conf:ro
+```
+
+```sh
+docker kill -s HUP nubbe-engine           # container named nubbe-engine
+docker compose kill -s HUP nubbe-engine   # or the Compose service
+```
+
+Edit the file in place (or mount its directory instead): some editors
+replace the file, and a single-file bind mount keeps showing the old one.
 
 ## Buffer persistence
 
@@ -225,7 +278,7 @@ private network). The endpoint has no authentication.
 |---|---|---|
 | `nubbe_engine_sessions{state="attached"\|"detached"}` | gauge | IRC sessions held, by state |
 | `nubbe_engine_buffered_lines` | gauge | Lines detached sessions hold for replay |
-| `nubbe_engine_buffered_bytes` | gauge | Bytes detached sessions hold for replay |
+| `nubbe_engine_buffered_bytes` | gauge | Memory detached sessions hold for replay, counted as for `-buffer-bytes` |
 | `nubbe_engine_sessions_with_gap` | gauge | Detached sessions whose buffer overflowed |
 | `nubbe_engine_connects_total` | counter | IRC connections dialed |
 | `nubbe_engine_dial_errors_total` | counter | Failed dials |
@@ -265,7 +318,21 @@ user and network names.
   `-buffer-bytes`, the engine drops the buffered lines while continuing to
   track IRC state. When `nubbed` resumes the session, users receive a
   *"may have missed messages"* notice and the session is marked with a gap
-  in admin status.
+  in admin status. When all detached sessions together exceed
+  `-buffer-total-bytes`, the session with the largest buffer is the one
+  that overflows, whichever session received the line.
+
+## Buffer memory
+
+`-buffer-bytes`, `-buffer-total-bytes`, the `buffered_bytes` of
+`nubbectl engine list` and the `nubbe_engine_buffered_bytes` metric count
+what a buffered line keeps in memory: the line as it will be replayed (with
+its `time` tag) plus an estimated 72 bytes of bookkeeping. A typical
+100-byte chat line counts about 200 bytes, so the default 8 MiB holds
+around 40,000 such lines and `-buffer-lines` (20,000) is usually reached
+first. The 64 MiB total covers about 330,000 lines across all sessions.
+Engines before 0.7 counted only the line itself, while keeping several
+times more memory per line.
 - **Auto-away waits after a restart.** A resumed `nubbed` gives clients two
   minutes to reconnect before marking you away, so a restart doesn't show up
   as away and back. If you were auto-away when `nubbed` restarted, the first

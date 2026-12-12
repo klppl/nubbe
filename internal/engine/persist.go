@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,8 +38,10 @@ type persistHeader struct {
 
 // persister owns the buffer directory and the periodic fsync.
 type persister struct {
-	dir  string
-	sync time.Duration
+	dir string
+	// sync is the sync interval, changed by setSync. wake tells syncLoop.
+	sync atomic.Int64
+	wake chan struct{}
 
 	mu    sync.Mutex
 	dirty map[*os.File]struct{}
@@ -48,7 +51,18 @@ func newPersister(dir string, sync time.Duration) (*persister, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("buffer directory: %v", err)
 	}
-	return &persister{dir: dir, sync: sync, dirty: make(map[*os.File]struct{})}, nil
+	p := &persister{dir: dir, wake: make(chan struct{}, 1), dirty: make(map[*os.File]struct{})}
+	p.sync.Store(int64(sync))
+	return p, nil
+}
+
+// setSync changes the sync interval.
+func (p *persister) setSync(d time.Duration) {
+	p.sync.Store(int64(d))
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (p *persister) path(session string) string {
@@ -57,7 +71,7 @@ func (p *persister) path(session string) string {
 
 // written records a write to f: it is synced now or by the next syncDirty.
 func (p *persister) written(f *os.File) error {
-	if p.sync <= 0 {
+	if p.sync.Load() <= 0 {
 		return f.Sync()
 	}
 	p.mu.Lock()
@@ -86,19 +100,25 @@ func (p *persister) syncDirty() {
 	}
 }
 
-// syncLoop syncs dirty files every p.sync until done is closed.
+// syncLoop syncs dirty files every sync interval until done is closed.
 func (p *persister) syncLoop(done <-chan struct{}) {
-	if p.sync <= 0 {
-		return
-	}
-	ticker := time.NewTicker(p.sync)
-	defer ticker.Stop()
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
 	for {
+		var tick <-chan time.Time
+		if d := time.Duration(p.sync.Load()); d > 0 {
+			timer.Reset(d)
+			tick = timer.C
+		}
 		select {
 		case <-done:
 			p.syncDirty()
 			return
-		case <-ticker.C:
+		case <-p.wake:
+			timer.Stop()
+			// Files written under the old interval may not be synced yet
+			p.syncDirty()
+		case <-tick:
 			p.syncDirty()
 		}
 	}
@@ -143,16 +163,16 @@ func (p *persister) take(session string, maxLines, maxBytes int) (*recovered, er
 			rec.gap = true
 			break
 		}
-		msg := parseMessage(line)
-		if msg == nil {
+		if parseMessage(line) == nil {
 			continue
 		}
-		if len(rec.frames) >= maxLines || bytes+len(line) > maxBytes {
+		f := frame{raw: line, recovered: true}
+		if len(rec.frames) >= maxLines || bytes+f.cost() > maxBytes {
 			rec.gap = true
 			break
 		}
-		bytes += len(line)
-		rec.frames = append(rec.frames, frame{raw: line, msg: msg, recovered: true})
+		bytes += f.cost()
+		rec.frames = append(rec.frames, f)
 	}
 	return rec, nil
 }
@@ -219,7 +239,7 @@ func (s *session) persistWrite(line string) {
 }
 
 func (s *session) persistFailed(err error) {
-	s.engine.options.Logger.Warn("failed to persist buffer, the session's buffer only lives in memory", "session", s.id, "err", err)
+	s.engine.opts().Logger.Warn("failed to persist buffer, the session's buffer only lives in memory", "session", s.id, "err", err)
 	s.persistClose()
 	s.engine.persist.remove(s.id)
 }

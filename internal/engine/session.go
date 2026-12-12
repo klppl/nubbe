@@ -19,23 +19,63 @@ import (
 	"gopkg.in/irc.v4"
 )
 
+// frame is a server line. A live frame has raw and msg. A buffered frame
+// keeps only replay, the line with a time tag, to save memory: line and
+// message derive the rest from it when needed.
 type frame struct {
 	raw    string
 	replay string
 	at     time.Time
 	// msg is raw parsed once by readServer, outside the session lock.
 	msg *irc.Message
+	// tagged is set when replay is raw with a time tag added by the engine.
+	tagged bool
 	// recovered is set for a line recovered from buffer persistence: it
 	// belongs to an earlier connection, so it is not tracked, and it is
 	// not buffered again.
 	recovered bool
 }
 
+// frameOverhead estimates the memory a buffered frame keeps besides its
+// line: the frame in the buffer slice, with the slice's spare capacity, and
+// the rounding of the line's allocation. BenchmarkBufferedLineMemory
+// measures it.
+const frameOverhead = 72
+
 func (f frame) wire() string {
 	if f.replay != "" {
 		return f.replay
 	}
 	return f.raw
+}
+
+// cost is what a frame counts against the buffer limits.
+func (f frame) cost() int {
+	return len(f.wire()) + frameOverhead
+}
+
+// line returns the line as the server sent it.
+func (f frame) line() string {
+	switch {
+	case f.raw != "":
+		return f.raw
+	case !f.tagged:
+		return f.replay
+	}
+	// Strip the "@time=…" tag that withTimeTag added
+	i := strings.IndexAny(f.replay, "; ")
+	if f.replay[i] == ';' {
+		return "@" + f.replay[i+1:]
+	}
+	return f.replay[i+1:]
+}
+
+// message returns the parsed line, parsing a buffered frame again.
+func (f frame) message() *irc.Message {
+	if f.msg != nil {
+		return f.msg
+	}
+	return parseMessage(f.line())
 }
 
 type stream struct {
@@ -134,7 +174,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 	}
 	reply := &engineproto.Reply{
 		Version:       version,
-		EngineVersion: s.engine.options.Version,
+		EngineVersion: s.engine.opts().Version,
 		OK:            true,
 		LocalAddr:     s.upstream.LocalAddr().String(),
 		RemoteAddr:    s.upstream.RemoteAddr().String(),
@@ -143,7 +183,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		s.recovered = nil
 		st.queue = append(rec.frames, st.queue...)
 		for _, f := range rec.frames {
-			st.bytes += len(f.raw)
+			st.bytes += f.cost()
 		}
 		reply.Recovered = len(rec.frames)
 		reply.RecoveredGap = rec.gap
@@ -164,12 +204,11 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		s.engine.counters.resumes.Add(1)
 	}
 	s.snapshot = tracker{}
-	s.buffer = nil
-	s.bufferBytes = 0
+	s.dropBuffer()
 	s.gap = false
 	s.detachedAt = time.Time{}
 	s.attached = st
-	s.engine.options.Logger.Debug("engine stream attached", "session", s.id, "resumed", reply.Resumed)
+	s.engine.opts().Logger.Debug("engine stream attached", "session", s.id, "resumed", reply.Resumed)
 	go s.writeClient(st, reply)
 	return st
 }
@@ -234,6 +273,7 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 	defer s.recoverPanic("writing to nubbed")
 	defer func() {
 		s.sendPongs(s.endStream(st))
+		s.engine.enforceBufferTotal()
 	}()
 
 	st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
@@ -243,6 +283,8 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 	s.mu.Lock()
 	st.gapUntilReply = false
 	s.mu.Unlock()
+	var frames []frame
+	var batch []byte
 	for {
 		s.mu.Lock()
 		if st.stopping {
@@ -259,16 +301,35 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 			<-st.wake
 			continue
 		}
-		f := st.queue[0]
+		// Take what is queued, up to writeBatchSize, for one write
+		size := 0
+		frames = frames[:0]
+		for _, f := range st.queue {
+			if size > 0 && size+len(f.wire()) > writeBatchSize {
+				break
+			}
+			size += len(f.wire())
+			frames = append(frames, f)
+		}
 		s.mu.Unlock()
 
+		batch = batch[:0]
+		for _, f := range frames {
+			batch = append(batch, f.wire()...)
+		}
 		st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
-		if _, err := io.WriteString(st.conn, f.wire()); err != nil {
+		n, err := st.conn.Write(batch)
+		s.delivered(st, frames, n)
+		clear(frames)
+		if err != nil {
 			return
 		}
-		s.delivered(st, f)
 	}
 }
+
+// writeBatchSize bounds a write to the stream. Replaying a large buffer
+// takes one write per batch instead of one per line.
+const writeBatchSize = 64 << 10
 
 // endStream detaches the stream and returns PONGs for PINGs that were queued
 // for it.
@@ -286,15 +347,26 @@ func (s *session) endStream(st *stream) []string {
 	return s.detach(st.queue, st.gapUntilReply)
 }
 
-// delivered removes a frame written to the stream from its queue.
-func (s *session) delivered(st *stream, f frame) {
+// delivered removes the frames whose bytes reached the stream from the front
+// of its queue: those of frames that were written whole in the n bytes
+// written. A frame cut short by a failed write is not delivered: it stays
+// queued, and is buffered again when the stream ends.
+func (s *session) delivered(st *stream, frames []frame, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.attached == st {
-		if !f.recovered {
-			s.state.track(rawMessage(f.raw), f.msg)
+	if s.attached != st {
+		return
+	}
+	end := 0
+	for _, f := range frames {
+		end += len(f.wire())
+		if end > n {
+			return
 		}
-		st.bytes -= len(f.wire())
+		if !f.recovered {
+			s.state.track(rawMessage(f.line()), f.message())
+		}
+		st.bytes -= f.cost()
 		st.queue[0] = frame{}
 		st.queue = st.queue[1:]
 	}
@@ -305,7 +377,7 @@ func (s *session) delivered(st *stream, f frame) {
 // sections release the lock with defer, so the teardown cannot deadlock.
 func (s *session) recoverPanic(where string) {
 	if err := recover(); err != nil {
-		s.engine.options.Logger.Error("panic in engine session", "session", s.id, "where", where, "err", err, "stack", string(debug.Stack()))
+		s.engine.opts().Logger.Error("panic in engine session", "session", s.id, "where", where, "err", err, "stack", string(debug.Stack()))
 		s.abortUpstream()
 	}
 }
@@ -314,9 +386,9 @@ func (s *session) recoverPanic(where string) {
 // undelivered line can be replayed, since the wire has no acknowledgement
 // beyond a successful write to the Unix socket.
 func (s *session) detach(pending []frame, overflow bool) []string {
-	s.detachedAt = s.engine.options.Now()
+	s.detachedAt = s.engine.opts().Now()
 	s.gap = overflow
-	s.engine.options.Logger.Debug("engine stream detached", "session", s.id)
+	s.engine.opts().Logger.Debug("engine stream detached", "session", s.id)
 	if !overflow {
 		s.snapshot = s.state.clone()
 	}
@@ -334,32 +406,69 @@ func (s *session) bufferFrame(f frame) string {
 	if f.recovered {
 		return "" // not delivered to the stream that ended: dropped
 	}
-	msg := f.msg
+	msg := f.message()
 	if msg != nil && msg.Command == "PING" {
 		pong := irc.Message{Command: "PONG", Params: msg.Params}
 		return pong.String() + "\r\n"
 	}
-	s.state.track(rawMessage(f.raw), msg)
+	s.state.track(rawMessage(f.line()), msg)
 	if s.gap {
 		return ""
 	}
 	if f.replay == "" {
 		f.replay = withTimeTag(f, msg)
+		f.tagged = f.replay != f.raw
 	}
-	opts := s.engine.options
-	if len(s.buffer) >= opts.BufferLines || s.bufferBytes+len(f.replay) > opts.BufferBytes {
-		s.buffer = nil
-		s.bufferBytes = 0
-		s.snapshot = tracker{}
-		s.gap = true
-		s.engine.counters.bufferGaps.Add(1)
-		s.persistOpen() // the header records the gap
+	// Keep only the replay line: line and message derive the rest
+	f.raw = ""
+	f.msg = nil
+	opts := s.engine.opts()
+	if len(s.buffer) >= opts.BufferLines || s.bufferBytes+f.cost() > opts.BufferBytes {
+		s.overflow()
 		return ""
 	}
 	s.buffer = append(s.buffer, f)
-	s.bufferBytes += len(f.replay)
+	s.addBufferBytes(f.cost())
 	s.persistWrite(f.replay)
 	return ""
+}
+
+// addBufferBytes counts bytes added to the detached buffer, for the session
+// and the engine-wide total.
+func (s *session) addBufferBytes(n int) {
+	s.bufferBytes += n
+	s.engine.buffered.Add(int64(n))
+}
+
+// dropBuffer empties the detached buffer.
+func (s *session) dropBuffer() {
+	s.engine.buffered.Add(-int64(s.bufferBytes))
+	s.buffer = nil
+	s.bufferBytes = 0
+}
+
+// overflow drops the buffer of a detached session and marks a gap, with
+// the session lock held. State tracking continues.
+func (s *session) overflow() {
+	s.dropBuffer()
+	s.snapshot = tracker{}
+	s.gap = true
+	s.engine.counters.bufferGaps.Add(1)
+	s.persistOpen() // the header records the gap
+}
+
+// trimBuffer overflows a detached session that holds more than the
+// current buffer limits, after Reconfigure lowered them.
+func (s *session) trimBuffer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dead || s.closing || s.attached != nil || s.gap || s.detachedAt.IsZero() {
+		return
+	}
+	opts := s.engine.opts()
+	if len(s.buffer) > opts.BufferLines || s.bufferBytes > opts.BufferBytes {
+		s.overflow()
+	}
 }
 
 func withTimeTag(f frame, msg *irc.Message) string {
@@ -381,6 +490,7 @@ func (s *session) readServer() {
 	s.abortUpstream()
 	s.mu.Lock()
 	s.dead = true
+	s.dropBuffer()
 	s.persistClose() // kept for a later connect to recover
 	st := s.attached
 	if st != nil {
@@ -389,7 +499,7 @@ func (s *session) readServer() {
 	}
 	s.mu.Unlock()
 	s.engine.forget(s)
-	s.engine.options.Logger.Info("IRC upstream closed", "session", s.id, "addr", s.addr, "error", err)
+	s.engine.opts().Logger.Info("IRC upstream closed", "session", s.id, "addr", s.addr, "error", err)
 	if st != nil {
 		// Give queued final lines a chance to reach nubbed while
 		// ensuring a stalled stream still gets closed promptly.
@@ -404,7 +514,7 @@ func (s *session) readServer() {
 func (s *session) readUpstream() (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.engine.options.Logger.Error("panic in engine session", "session", s.id, "where", "reading from server", "err", r, "stack", string(debug.Stack()))
+			s.engine.opts().Logger.Error("panic in engine session", "session", s.id, "where", "reading from server", "err", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("internal error: %v", r)
 		}
 	}()
@@ -421,14 +531,14 @@ func (s *session) readUpstream() (err error) {
 			// to track or deliver. Buffered while detached, they would be
 			// replayed as a tag-only "@time=… " line that nubbed rejects.
 			if strings.TrimSpace(line) != "" {
-				s.engine.options.Logger.Debug("dropping malformed IRC line", "session", s.id)
+				s.engine.opts().Logger.Debug("dropping malformed IRC line", "session", s.id)
 			}
 			continue
 		}
 		if isLivenessPong(msg) {
 			continue
 		}
-		s.receive(frame{raw: line, at: s.engine.options.Now(), msg: msg})
+		s.receive(frame{raw: line, at: s.engine.opts().Now(), msg: msg})
 	}
 }
 
@@ -441,42 +551,50 @@ func isLivenessPong(msg *irc.Message) bool {
 }
 
 // watchLiveness detects a server that keeps the connection open but stopped
-// sending, whether nubbed is attached or not: after interval without a line
-// it sends a PING, and if nothing arrives within timeout it closes the
-// connection. An attached nubbed then sees EOF and reconnects; a detached
-// session is forgotten. A non-positive interval disables the check.
-func (s *session) watchLiveness(interval, timeout time.Duration) {
-	if interval <= 0 || timeout <= 0 {
-		return
-	}
-	timer := time.NewTimer(interval)
+// sending, whether nubbed is attached or not: after PingInterval without a
+// line it sends a PING, and if nothing arrives within PingTimeout it closes
+// the connection. An attached nubbed then sees EOF and reconnects; a
+// detached session is forgotten. A non-positive interval disables the
+// check. Reconfigure changes the settings of running sessions too.
+func (s *session) watchLiveness() {
+	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	var pingedAt int64 // lastRead value when the PING was sent
 	for {
+		cfg := s.engine.opts()
+		interval, timeout := cfg.PingInterval, cfg.PingTimeout
+		var tick <-chan time.Time
+		if interval > 0 && timeout > 0 {
+			last := s.lastRead.Load()
+			idle := time.Since(time.Unix(0, last))
+			var wait time.Duration
+			switch {
+			case idle < interval:
+				pingedAt = 0
+				wait = interval - idle
+			case idle >= interval+timeout && pingedAt == last:
+				s.engine.opts().Logger.Warn("IRC upstream ping timeout, closing connection", "session", s.id, "addr", s.addr)
+				s.engine.counters.pingTimeouts.Add(1)
+				s.abortUpstream()
+				return
+			case pingedAt != last:
+				pingedAt = last
+				if !s.sendPing() {
+					return
+				}
+				wait = timeout
+			default:
+				wait = interval + timeout - idle
+			}
+			timer.Reset(wait)
+			tick = timer.C
+		}
 		select {
 		case <-s.done:
 			return
-		case <-timer.C:
-		}
-		last := s.lastRead.Load()
-		idle := time.Since(time.Unix(0, last))
-		switch {
-		case idle < interval:
-			pingedAt = 0
-			timer.Reset(interval - idle)
-		case idle >= interval+timeout && pingedAt == last:
-			s.engine.options.Logger.Warn("IRC upstream ping timeout, closing connection", "session", s.id, "addr", s.addr)
-			s.engine.counters.pingTimeouts.Add(1)
-			s.abortUpstream()
-			return
-		case pingedAt != last:
-			pingedAt = last
-			if !s.sendPing() {
-				return
-			}
-			timer.Reset(timeout)
-		default:
-			timer.Reset(interval + timeout - idle)
+		case <-cfg.changed:
+			timer.Stop()
+		case <-tick:
 		}
 	}
 }
@@ -501,6 +619,7 @@ func (s *session) sendPing() bool {
 
 func (s *session) receive(f frame) {
 	s.sendPongs(s.queueFrame(f))
+	s.engine.enforceBufferTotal()
 }
 
 // queueFrame queues a server line for the attached stream, or buffers it
@@ -515,8 +634,8 @@ func (s *session) queueFrame(f frame) []string {
 	if st := s.attached; st != nil {
 		// Bound the live queue independently of small detach-buffer settings.
 		// If the consumer falls this far behind, detach with a gap.
-		if len(st.queue) >= max(DefaultBufferLines, s.engine.options.BufferLines) ||
-			st.bytes+len(f.raw) > max(DefaultBufferBytes, s.engine.options.BufferBytes) {
+		if len(st.queue) >= max(DefaultBufferLines, s.engine.opts().BufferLines) ||
+			st.bytes+f.cost() > max(DefaultBufferBytes, s.engine.opts().BufferBytes) {
 			st.stop()
 			s.attached = nil
 			s.engine.counters.bufferGaps.Add(1)
@@ -526,7 +645,7 @@ func (s *session) queueFrame(f frame) []string {
 			}
 		} else {
 			st.queue = append(st.queue, f)
-			st.bytes += len(f.raw)
+			st.bytes += f.cost()
 			st.signal()
 		}
 	} else if pong := s.bufferFrame(f); pong != "" {
