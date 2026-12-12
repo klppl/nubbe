@@ -591,6 +591,7 @@ func dialEngine(ctx context.Context, network *network, path, addr string, tlsOpt
 	if err != nil {
 		return nil, nil, engineError(path, err)
 	}
+	network.user.srv.logEngineVersion(path, rep.EngineVersion)
 	if !rep.Resumed || resumedNick(rep.State) != "" {
 		return conn, rep, nil
 	}

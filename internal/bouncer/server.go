@@ -141,6 +141,8 @@ type Server struct {
 	Identd          *identd.Identd        // can be nil
 	MetricsRegistry prometheus.Registerer // can be nil
 
+	engineVersionOnce sync.Once
+
 	config atomic.Value // *Config
 	db     database.Database
 

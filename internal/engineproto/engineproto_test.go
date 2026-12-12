@@ -211,3 +211,29 @@ func TestClientOldEngineRefusesProxy(t *testing.T) {
 		t.Fatalf("Connect = %v, want a version error", err)
 	}
 }
+
+func TestReplyVersionCompatibility(t *testing.T) {
+	t.Run("old engine", func(t *testing.T) {
+		reply, err := ReadReply(bufio.NewReader(strings.NewReader("{\"v\":2,\"ok\":true}\n")))
+		if err != nil || !reply.OK || reply.Version != 2 || reply.EngineVersion != "" {
+			t.Fatalf("reply = %+v, error = %v", reply, err)
+		}
+	})
+	t.Run("old nubbed", func(t *testing.T) {
+		var wire strings.Builder
+		if err := WriteReply(&wire, &Reply{Version: MinVersion, OK: true, EngineVersion: "0.7.0"}); err != nil {
+			t.Fatal(err)
+		}
+		var oldReply struct {
+			Version int  `json:"v"`
+			OK      bool `json:"ok"`
+		}
+		if err := json.Unmarshal([]byte(wire.String()), &oldReply); err != nil || !oldReply.OK || oldReply.Version != MinVersion {
+			t.Fatalf("legacy reply = %+v, error = %v", oldReply, err)
+		}
+		reply, err := ReadReply(bufio.NewReader(strings.NewReader(wire.String())))
+		if err != nil || reply.EngineVersion != "0.7.0" {
+			t.Fatalf("reply = %+v, error = %v", reply, err)
+		}
+	})
+}

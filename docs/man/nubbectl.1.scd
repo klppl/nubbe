@@ -418,8 +418,8 @@ from standard input with *-password-stdin* or via an interactive no-echo prompt.
 
 *api server info*
 	Show the server configuration: hostname, title, listeners, network limit,
-	upstream TLS policy, database driver, message store and *nubbe-engine*(1)
-	status.
+	upstream TLS policy, database driver, message store, *nubbed* version and
+	*nubbe-engine*(1) status, version and update note when applicable.
 
 *api server plugins*
 	List the running plugins with their state, hooks and commands.
@@ -477,7 +477,10 @@ open the socket and must run as a user the engine accepts. It works while
 	List the engine's sessions: session ID (_u<user ID>/n<network ID>_),
 	server address, nick, state (_attached_ or _detached_, with _gap_ if the
 	buffer overflowed), channels, buffered lines and bytes, and since when
-	the session is connected or detached.
+	the session is connected or detached. Show the engine version and, when
+	the admin API socket is available, the running *nubbed* version. The
+	global *-socket* option before *engine* overrides the admin API socket.
+	JSON output is an object with both versions, sessions and any update note.
 
 *engine close* <session> [quit message...]
 	Send QUIT (default message _Leaving_) and end the session. If *nubbed*

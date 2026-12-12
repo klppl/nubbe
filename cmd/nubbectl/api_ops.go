@@ -107,6 +107,9 @@ func formatServerInfo(w io.Writer, format string, info *adminapi.ServerInfo) err
 		return writeIndentedJSON(w, httpapi.FromServerInfo(*info))
 	}
 	tw := newTabWriter(w)
+	if info.Version != "" {
+		fmt.Fprintf(tw, "nubbed version:\t%s\n", info.Version)
+	}
 	fmt.Fprintf(tw, "Hostname:\t%s\n", info.Hostname)
 	if info.Title != "" {
 		fmt.Fprintf(tw, "Title:\t%s\n", info.Title)
@@ -148,9 +151,15 @@ func formatServerInfo(w io.Writer, format string, info *adminapi.ServerInfo) err
 			status = fmt.Sprintf("reachable, %d sessions", len(info.Engine.Sessions))
 		}
 		fmt.Fprintf(tw, "Engine:\t%s (%s)\n", info.Engine.Socket, status)
+		if info.Engine.Version != "" {
+			fmt.Fprintf(tw, "nubbe-engine version:\t%s\n", info.Engine.Version)
+		}
 	}
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+	if info.Engine != nil && info.Engine.VersionNote != "" {
+		fmt.Fprintln(w, info.Engine.VersionNote)
 	}
 	if info.Engine != nil && info.Engine.Reachable && len(info.Engine.Sessions) > 0 {
 		fmt.Fprintln(w)

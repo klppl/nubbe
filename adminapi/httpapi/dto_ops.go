@@ -9,6 +9,7 @@ import (
 
 // ServerInfo is the JSON representation of adminapi.ServerInfo.
 type ServerInfo struct {
+	Version           string      `json:"version,omitempty"`
 	Hostname          string      `json:"hostname"`
 	Title             string      `json:"title"`
 	Listeners         []string    `json:"listeners"`
@@ -23,10 +24,12 @@ type ServerInfo struct {
 
 // EngineInfo is the JSON representation of adminapi.EngineInfo.
 type EngineInfo struct {
-	Socket    string          `json:"socket"`
-	Reachable bool            `json:"reachable"`
-	Error     string          `json:"error,omitempty"`
-	Sessions  []EngineSession `json:"sessions"`
+	Version     string          `json:"version,omitempty"`
+	VersionNote string          `json:"version_note,omitempty"`
+	Socket      string          `json:"socket"`
+	Reachable   bool            `json:"reachable"`
+	Error       string          `json:"error,omitempty"`
+	Sessions    []EngineSession `json:"sessions"`
 }
 
 // EngineSession is the JSON representation of adminapi.EngineSession.
@@ -80,6 +83,7 @@ func nonNilSlice(s []string) []string {
 // FromServerInfo converts an adminapi.ServerInfo to its JSON DTO.
 func FromServerInfo(info adminapi.ServerInfo) ServerInfo {
 	return ServerInfo{
+		Version:           info.Version,
 		Hostname:          info.Hostname,
 		Title:             info.Title,
 		Listeners:         nonNilSlice(info.Listeners),
@@ -95,6 +99,7 @@ func FromServerInfo(info adminapi.ServerInfo) ServerInfo {
 
 func (i ServerInfo) toAPI() adminapi.ServerInfo {
 	return adminapi.ServerInfo{
+		Version:           i.Version,
 		Hostname:          i.Hostname,
 		Title:             i.Title,
 		Listeners:         slices.Clone(i.Listeners),
@@ -135,10 +140,12 @@ func fromEngineInfo(e *adminapi.EngineInfo) *EngineInfo {
 		}
 	}
 	return &EngineInfo{
-		Socket:    e.Socket,
-		Reachable: e.Reachable,
-		Error:     e.Error,
-		Sessions:  sessions,
+		Version:     e.Version,
+		VersionNote: e.VersionNote,
+		Socket:      e.Socket,
+		Reachable:   e.Reachable,
+		Error:       e.Error,
+		Sessions:    sessions,
 	}
 }
 
@@ -168,10 +175,12 @@ func (e *EngineInfo) toAPI() *adminapi.EngineInfo {
 		}
 	}
 	return &adminapi.EngineInfo{
-		Socket:    e.Socket,
-		Reachable: e.Reachable,
-		Error:     e.Error,
-		Sessions:  sessions,
+		Version:     e.Version,
+		VersionNote: e.VersionNote,
+		Socket:      e.Socket,
+		Reachable:   e.Reachable,
+		Error:       e.Error,
+		Sessions:    sessions,
 	}
 }
 

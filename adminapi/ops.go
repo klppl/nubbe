@@ -16,6 +16,7 @@ type PluginInfo struct {
 // ServerInfo is a read-only summary of the daemon configuration (ZNC:
 // global settings page). It never includes secrets.
 type ServerInfo struct {
+	Version           string // running nubbed version
 	Hostname          string
 	Title             string
 	Listeners         []string
@@ -30,10 +31,12 @@ type ServerInfo struct {
 
 // EngineInfo describes the configured upstream nubbe-engine and its sessions.
 type EngineInfo struct {
-	Socket    string
-	Reachable bool
-	Error     string
-	Sessions  []EngineSession
+	Version     string
+	VersionNote string
+	Socket      string
+	Reachable   bool
+	Error       string
+	Sessions    []EngineSession
 }
 
 // EngineSession describes one upstream IRC connection held by nubbe-engine.

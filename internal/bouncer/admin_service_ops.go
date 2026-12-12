@@ -53,6 +53,7 @@ func (s *adminService) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, er
 	}
 
 	return &adminapi.ServerInfo{
+		Version:           nubbeVersion(),
 		Hostname:          cfg.Hostname,
 		TLSConfigured:     tlsConfigured,
 		Title:             cfg.Title,
@@ -74,12 +75,16 @@ func (s *adminService) engineInfo(ctx context.Context, socketPath string) *admin
 		Path:    socketPath,
 		Timeout: 3 * time.Second,
 	}
-	rawSessions, err := client.List(ctx)
+	reply, err := client.ListWithVersion(ctx)
 	if err != nil {
 		info.Error = err.Error()
 		return info
 	}
 	info.Reachable = true
+	info.Version = engineproto.DisplayVersion(reply.EngineVersion)
+	info.VersionNote = engineproto.OlderEngineNote(reply.EngineVersion, nubbeVersion())
+	s.srv.logEngineVersion(socketPath, reply.EngineVersion)
+	rawSessions := reply.Sessions
 
 	// Resolve session IDs ("u<userID>/n<networkID>") to usernames and network
 	// names where possible. Lookup failures never fail the ServerInfo call.
@@ -157,6 +162,18 @@ func (s *adminService) engineInfo(ctx context.Context, socketPath string) *admin
 	})
 	info.Sessions = sessions
 	return info
+}
+
+// logEngineVersion records the first successful engine contact for this daemon.
+func (s *Server) logEngineVersion(socket, engineVersion string) {
+	s.engineVersionOnce.Do(func() {
+		version := nubbeVersion()
+		message := engineproto.OlderEngineNote(engineVersion, version)
+		if message == "" {
+			message = "connected to nubbe-engine"
+		}
+		s.Logger.Info(message, "socket", socket, "engine_version", engineproto.DisplayVersion(engineVersion), "nubbed_version", version)
+	})
 }
 
 func parseEngineSessionID(id string) (userID, networkID int64, ok bool) {

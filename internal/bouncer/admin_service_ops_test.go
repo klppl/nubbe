@@ -2,8 +2,10 @@ package bouncer
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -476,5 +478,61 @@ func TestAdminServiceOps_BroadcastAndServiceNotice(t *testing.T) {
 	}
 	if got := readNotice(); got != "BouncerServ maintenance" {
 		t.Errorf("BouncerServ notice = %q, want %q", got, "BouncerServ maintenance")
+	}
+}
+
+func TestEngineInfoVersion(t *testing.T) {
+	previous := Version
+	Version = "0.7.0"
+	t.Cleanup(func() { Version = previous })
+	dir, err := os.MkdirTemp("/tmp", "nubbe-ver-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	for _, tt := range []struct {
+		name, reported, display, note string
+	}{
+		{name: "legacy", display: "unknown (0.6 or older)"},
+		{name: "older", reported: "v0.6.10", display: "v0.6.10", note: "nubbe-engine v0.6.10 is older than nubbed 0.7.0; it keeps working, update it at your next planned engine restart."},
+		{name: "equal", reported: "v0.7.0+build", display: "v0.7.0+build"},
+		{name: "dev", reported: "dev", display: "dev"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(dir, tt.name+".sock")
+			ln, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					req, err := engineproto.ReadRequest(bufio.NewReader(conn))
+					if err == nil && req.Op == engineproto.OpList {
+						engineproto.WriteReply(conn, &engineproto.Reply{Version: req.Version, OK: true, EngineVersion: tt.reported})
+					}
+					conn.Close()
+				}
+			}()
+			t.Cleanup(func() { ln.Close(); <-done })
+			srv := NewServer(nil)
+			var logs bytes.Buffer
+			srv.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			svc := &adminService{srv: srv}
+			for range 2 {
+				info := svc.engineInfo(context.Background(), path)
+				if !info.Reachable || info.Version != tt.display || info.VersionNote != tt.note {
+					t.Fatalf("unexpected engine info: %+v", info)
+				}
+			}
+			if got := logs.String(); strings.Count(got, "level=INFO") != 1 || !strings.Contains(got, tt.display) || !strings.Contains(got, tt.note) {
+				t.Fatalf("unexpected engine log: %s", got)
+			}
+		})
 	}
 }

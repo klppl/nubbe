@@ -68,6 +68,17 @@ nubbectl engine -socket /run/nubbe-engine/engine.sock list
 nubbectl engine close u1/n2 "Moving servers"
 ```
 
+The list shows the engine version and looks up the running `nubbed` version
+through the configured admin API socket. Use the global `-socket` option
+before `engine` to override the admin API socket. If the lookup fails,
+the sessions still appear and the `nubbed` version is unknown.
+List JSON is an object containing `engine_version`, `nubbed_version`,
+`sessions`, and an optional `version_note`.
+
+`nubbectl api server info` shows both versions and the same update note when
+the engine is older. In its JSON output, see `version`, `engine.version`,
+and `engine.version_note`.
+
 See [Restart without disconnecting](engine#inspecting-sessions).
 
 ## JSON API

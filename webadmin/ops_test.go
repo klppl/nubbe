@@ -76,9 +76,12 @@ func TestOpsPagesAdmin(t *testing.T) {
 	// GET /server with reachable engine and sessions
 	env.svc.SetServerInfo(adminapi.ServerInfo{
 		Hostname: "irc.example.test",
+		Version:  "0.7.0",
 		Engine: &adminapi.EngineInfo{
-			Socket:    "/run/nubbe-engine/engine.sock",
-			Reachable: true,
+			Version:     "0.6.1",
+			VersionNote: "Update it at your next planned engine restart.",
+			Socket:      "/run/nubbe-engine/engine.sock",
+			Reachable:   true,
 			Sessions: []adminapi.EngineSession{
 				{
 					Session:        "u1/n1",
@@ -117,6 +120,7 @@ func TestOpsPagesAdmin(t *testing.T) {
 	body = rec.Body.String()
 	for _, want := range []string{
 		`<h2 class="section-title">Engine</h2>`,
+		"0.7.0", "0.6.1", "Update it at your next planned engine restart.",
 		"Reachable", "/run/nubbe-engine/engine.sock", "2 sessions",
 		"irc.libera.chat:6697", "Attached", "irc.oftc.net:6697", "Detached", "37", "Gap",
 	} {
