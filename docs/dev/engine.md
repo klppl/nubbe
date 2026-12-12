@@ -117,6 +117,20 @@ gap into a new detach is not counted again.
 `nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
 `engineproto.Client` directly.
 
+## Stream writes
+
+`writeClient` takes what is queued, up to `writeBatchSize` (64 KiB, at least
+one frame), concatenates it and writes it with one `conn.Write`, so replaying
+20,000 lines (about 1.2 MB) takes about 20 writes instead of 20,000, and live traffic
+is still written as soon as it is queued. `delivered(st, frames, n)` then
+removes from the queue only the frames written whole within the `n` bytes
+the write reports: on a failed write, the frame cut short and those after it
+stay queued and are buffered again by `endStream`, exactly as a single failed
+line was before. A plain byte slice is used rather than `bufio.Writer`, whose
+error path doesn't say how many bytes of a batch reached the socket.
+`TestReplayBatchStreamDies` kills a stream mid-batch and checks that every
+line arrives exactly once across two attaches.
+
 ## Buffer memory
 
 A live `frame` has `raw` and the parsed `msg`. `bufferFrame` keeps only

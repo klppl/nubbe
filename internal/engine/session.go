@@ -282,6 +282,8 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 	s.mu.Lock()
 	st.gapUntilReply = false
 	s.mu.Unlock()
+	var frames []frame
+	var batch []byte
 	for {
 		s.mu.Lock()
 		if st.stopping {
@@ -298,16 +300,35 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 			<-st.wake
 			continue
 		}
-		f := st.queue[0]
+		// Take what is queued, up to writeBatchSize, for one write
+		size := 0
+		frames = frames[:0]
+		for _, f := range st.queue {
+			if size > 0 && size+len(f.wire()) > writeBatchSize {
+				break
+			}
+			size += len(f.wire())
+			frames = append(frames, f)
+		}
 		s.mu.Unlock()
 
+		batch = batch[:0]
+		for _, f := range frames {
+			batch = append(batch, f.wire()...)
+		}
 		st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
-		if _, err := io.WriteString(st.conn, f.wire()); err != nil {
+		n, err := st.conn.Write(batch)
+		s.delivered(st, frames, n)
+		clear(frames)
+		if err != nil {
 			return
 		}
-		s.delivered(st, f)
 	}
 }
+
+// writeBatchSize bounds a write to the stream. Replaying a large buffer
+// takes one write per batch instead of one per line.
+const writeBatchSize = 64 << 10
 
 // endStream detaches the stream and returns PONGs for PINGs that were queued
 // for it.
@@ -325,11 +346,22 @@ func (s *session) endStream(st *stream) []string {
 	return s.detach(st.queue, st.gapUntilReply)
 }
 
-// delivered removes a frame written to the stream from its queue.
-func (s *session) delivered(st *stream, f frame) {
+// delivered removes the frames whose bytes reached the stream from the front
+// of its queue: those of frames that were written whole in the n bytes
+// written. A frame cut short by a failed write is not delivered: it stays
+// queued, and is buffered again when the stream ends.
+func (s *session) delivered(st *stream, frames []frame, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.attached == st {
+	if s.attached != st {
+		return
+	}
+	end := 0
+	for _, f := range frames {
+		end += len(f.wire())
+		if end > n {
+			return
+		}
 		if !f.recovered {
 			s.state.track(rawMessage(f.line()), f.message())
 		}
