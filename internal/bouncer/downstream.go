@@ -1868,6 +1868,18 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	}
 
 	if uc := dc.upstream(); uc != nil {
+		var getReceipt readReceiptLookup
+		if dc.caps.IsEnabled("draft/read-marker") || dc.caps.IsEnabled("soju.im/read") {
+			// One query for all the channels instead of one each.
+			var err error
+			getReceipt, err = listReadReceipts(ctx, dc.srv.db, uc.network.ID)
+			if err != nil {
+				dc.logger.Error("failed to list read receipts", "err", err)
+				getReceipt = func(context.Context, string) (*database.ReadReceipt, error) {
+					return nil, err
+				}
+			}
+		}
 		uc.channels.ForEach(func(_ string, ch *upstreamChannel) {
 			if !ch.complete {
 				return
@@ -1878,7 +1890,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 			}
 
 			sendSelfJoin(ctx, dc, ch)
-			forwardChannel(ctx, dc, ch)
+			forwardChannelWithReceipts(ctx, dc, ch, getReceipt)
 		})
 	}
 
@@ -4233,7 +4245,33 @@ func sendSelfJoin(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) 
 	})
 }
 
+// readReceiptLookup returns the read receipt of a case-mapped target, or nil.
+type readReceiptLookup func(ctx context.Context, targetCM string) (*database.ReadReceipt, error)
+
 func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) {
+	network := ch.conn.network
+	forwardChannelWithReceipts(ctx, dc, ch, func(ctx context.Context, targetCM string) (*database.ReadReceipt, error) {
+		return dc.srv.db.GetReadReceipt(ctx, network.ID, targetCM)
+	})
+}
+
+// listReadReceipts loads every read receipt of a network at once, for
+// forwarding many channels.
+func listReadReceipts(ctx context.Context, db database.Database, networkID int64) (readReceiptLookup, error) {
+	l, err := db.ListReadReceipts(ctx, networkID)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]*database.ReadReceipt, len(l))
+	for i := range l {
+		m[l[i].Target] = &l[i]
+	}
+	return func(ctx context.Context, targetCM string) (*database.ReadReceipt, error) {
+		return m[targetCM], nil
+	}, nil
+}
+
+func forwardChannelWithReceipts(ctx context.Context, dc *downstreamConn, ch *upstreamChannel, getReceipt readReceiptLookup) {
 	if !ch.complete {
 		panic("Tried to forward a partial channel")
 	}
@@ -4251,7 +4289,7 @@ func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel
 	}
 	if markReadCmd != "" {
 		channelCM := ch.conn.network.casemap(ch.Name)
-		r, err := dc.srv.db.GetReadReceipt(ctx, ch.conn.network.ID, channelCM)
+		r, err := getReceipt(ctx, channelCM)
 		if err != nil {
 			dc.logger.Error("failed to get the read receipt", "target", ch.Name, "err", err)
 		} else {
