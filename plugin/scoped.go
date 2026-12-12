@@ -70,6 +70,15 @@ func (e *pluginEntry) loadMeta(p Plugin) error {
 		}
 		e.settings = append(e.settings, st)
 		e.settingByKey[st.Key] = st
+		if alias := st.LegacyKey; alias != "" {
+			if alias == EnabledKey || strings.ContainsAny(alias, " \t\r\n") {
+				return fmt.Errorf("invalid legacy setting key %q", alias)
+			}
+			if _, dup := e.settingByKey[alias]; dup {
+				return fmt.Errorf("setting %q declared twice", alias)
+			}
+			e.settingByKey[alias] = st
+		}
 	}
 	return nil
 }
@@ -169,7 +178,7 @@ func (h *scopedHost) Setting(user, network, key string) string {
 	} else if network == "" {
 		return st.Default
 	}
-	if v, ok := h.backend.PluginValue(h.entry.name, KindSetting, user, network, key); ok {
+	if v, ok := h.backend.PluginValue(h.entry.name, KindSetting, user, network, st.StorageKey()); ok {
 		return v
 	}
 	return st.Default
@@ -199,6 +208,9 @@ func (h *scopedHost) SetSetting(ctx context.Context, user, network, key, value s
 	network, value, err := h.entry.validateSetting(network, key, value)
 	if err != nil {
 		return err
+	}
+	if key != EnabledKey {
+		key = h.entry.settingByKey[key].StorageKey()
 	}
 	if value == "" {
 		return h.backend.DeletePluginValue(ctx, h.entry.name, KindSetting, user, network, key)

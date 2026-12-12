@@ -277,6 +277,9 @@ func changedPluginSettings(p *adminapi.UserPlugin, form url.Values) map[string]s
 	values := make(map[string]string)
 	for _, st := range p.Settings {
 		submitted, ok := form[settingFieldPrefix+st.Key]
+		if !ok && st.LegacyKey != "" {
+			submitted, ok = form[settingFieldPrefix+st.LegacyKey]
+		}
 		if !ok || len(submitted) == 0 {
 			continue
 		}

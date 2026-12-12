@@ -16,7 +16,7 @@ import (
 )
 
 func TestCipherCacheReusesKey(t *testing.T) {
-	p := New().(*fish)
+	p := New().(*Plugin)
 	first := p.cipher("first")
 	if first == nil || p.cipher("first") != first {
 		t.Fatal("expected a cached cipher for the same key")
@@ -272,7 +272,7 @@ func TestPanelsAndActions(t *testing.T) {
 				t.Fatalf("panel cell leaked secret: %q", cell)
 			}
 		}
-		if len(row.Actions) != 1 || row.Actions[0].Action != "delete-key" || row.Actions[0].Label != "Delete" {
+		if len(row.Actions) != 1 || row.Actions[0].Action != "remove" || row.Actions[0].Label != "Delete" {
 			t.Fatalf("unexpected row actions: %+v", row.Actions)
 		}
 	}
@@ -450,7 +450,7 @@ func TestDH1080RejectsOverwriteAndDowngradeByDefault(t *testing.T) {
 func TestDH1080IncomingRateLimitProtectsSharedQueue(t *testing.T) {
 	// Instantiate fish directly without starting runExchanges so every queued
 	// exchange remains in f.exchanges and we can observe exact queue occupancy.
-	f := New().(*fish)
+	f := New().(*Plugin)
 	b := plugintest.NewBackend()
 	reg := plugin.NewRegistry()
 	reg.Register(func() plugin.Plugin { return f })

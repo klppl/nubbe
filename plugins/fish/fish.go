@@ -18,7 +18,17 @@ import (
 	"gopkg.in/irc.v4"
 )
 
-type fish struct {
+const pluginName = "fish"
+
+func init() { plugin.Register(New) }
+
+const (
+	KeyMark            = "mark"
+	KeyEncryptOutgoing = "encrypt-outgoing"
+	KeyAcceptKeyx      = "accept-keyx"
+)
+
+type Plugin struct {
 	ciphers   lru.Cache[string, *blowfish.Cipher]
 	mu        sync.RWMutex
 	host      plugin.HostRef
@@ -26,7 +36,7 @@ type fish struct {
 
 	rateMu            sync.Mutex
 	userRates         map[string][]time.Time
-	peerRates         map[peerRateKey][]time.Time
+	peerRates         map[peerKey][]time.Time
 	incomingUserLimit int
 	incomingPeerLimit int
 	incomingWindow    time.Duration
@@ -34,39 +44,38 @@ type fish struct {
 }
 
 var (
-	_ plugin.Plugin              = (*fish)(nil)
-	_ plugin.Describer           = (*fish)(nil)
-	_ plugin.SettingsProvider    = (*fish)(nil)
-	_ plugin.Initializer         = (*fish)(nil)
-	_ plugin.UpstreamMessageHook = (*fish)(nil)
-	_ plugin.UpstreamSendHook    = (*fish)(nil)
-	_ plugin.CommandProvider     = (*fish)(nil)
-	_ plugin.PanelProvider       = (*fish)(nil)
-	_ plugin.ActionProvider      = (*fish)(nil)
+	_ plugin.Plugin              = (*Plugin)(nil)
+	_ plugin.Describer           = (*Plugin)(nil)
+	_ plugin.SettingsProvider    = (*Plugin)(nil)
+	_ plugin.Initializer         = (*Plugin)(nil)
+	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
+	_ plugin.UpstreamSendHook    = (*Plugin)(nil)
+	_ plugin.CommandProvider     = (*Plugin)(nil)
+	_ plugin.PanelProvider       = (*Plugin)(nil)
+	_ plugin.ActionProvider      = (*Plugin)(nil)
 )
 
 func New() plugin.Plugin {
-	return &fish{
+	return &Plugin{
 		exchanges:         make(chan exchange, 64),
 		userRates:         make(map[string][]time.Time),
-		peerRates:         make(map[peerRateKey][]time.Time),
+		peerRates:         make(map[peerKey][]time.Time),
 		incomingUserLimit: defaultIncomingUserLimit,
 		incomingPeerLimit: defaultIncomingPeerLimit,
 		incomingWindow:    defaultIncomingWindow,
 		nowFn:             time.Now,
 	}
 }
-func init() { plugin.Register(New) }
 
-func (*fish) Name() string        { return "fish" }
-func (*fish) Description() string { return "FiSH Blowfish encryption for IRC messages and topics." }
+func (p *Plugin) Name() string        { return pluginName }
+func (p *Plugin) Description() string { return "FiSH Blowfish encryption for IRC messages and topics." }
 
-func (*fish) Settings() []plugin.Setting {
+func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: "mark", Label: "Decrypted text prefix", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
-		{Key: "encrypt-outgoing", Label: "Encrypt outgoing messages", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
+		{Key: KeyMark, Label: "Decrypted text prefix", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
+		{Key: KeyEncryptOutgoing, Label: "Encrypt outgoing messages", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
 		{
-			Key:     "accept-keyx",
+			Key:     KeyAcceptKeyx,
 			Label:   "Accept incoming key exchange",
 			Help:    "Policy for unsolicited DH1080_INIT: new-cbc (new peers, CBC only), replace-cbc (allow re-keying, CBC only), any (allow replace and ECB), or off.",
 			Type:    plugin.SettingSelect,
@@ -77,11 +86,11 @@ func (*fish) Settings() []plugin.Setting {
 	}
 }
 
-func (f *fish) Init(ctx context.Context, host plugin.Host) error {
-	f.mu.Lock()
-	f.host.Set(host)
-	f.mu.Unlock()
-	go f.runExchanges(ctx)
+func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
+	p.mu.Lock()
+	p.host.Set(host)
+	p.mu.Unlock()
+	go p.runExchanges(ctx)
 	return nil
 }
 
@@ -122,17 +131,17 @@ func action(text string) (inner, left, right string) {
 	return text, "", ""
 }
 
-func (f *fish) cipher(key string) *blowfish.Cipher {
+func (p *Plugin) cipher(key string) *blowfish.Cipher {
 	if key == "" || len(key) > 56 {
 		return nil
 	}
-	return f.ciphers.Get(key, 64, func(key string) *blowfish.Cipher {
+	return p.ciphers.Get(key, 64, func(key string) *blowfish.Cipher {
 		block, _ := blowfish.NewCipher([]byte(key))
 		return block
 	})
 }
 
-func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	switch msg.Command {
 	case "NOTICE", "PRIVMSG", "TOPIC":
@@ -150,7 +159,7 @@ func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plu
 	target := messageTarget(ev, index-1)
 	channel := isChannel(target, ev.ChannelTypes)
 	text := msg.Params[index]
-	if msg.Command == "NOTICE" && f.onExchange(ev, target, channel, text) {
+	if msg.Command == "NOTICE" && p.onExchange(ev, target, channel, text) {
 		return plugin.Drop
 	}
 	if !channel && (msg.Command == "PRIVMSG" || msg.Command == "NOTICE") {
@@ -166,12 +175,12 @@ func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plu
 		return plugin.Continue
 	}
 	_, key := lookup(ev.Host, ev.User, ev.Network, target)
-	block := f.cipher(key)
+	block := p.cipher(key)
 	if block == nil {
 		return plugin.Continue
 	}
 	if plain, ok := decrypt(block, inner); ok {
-		mark := ev.Host.Setting(ev.User, ev.Network, "mark")
+		mark := ev.Host.Setting(ev.User, ev.Network, KeyMark)
 		mark = strings.Map(func(r rune) rune {
 			if r == '\r' || r == '\n' || r == 0 || r == '\x01' {
 				return -1
@@ -183,14 +192,14 @@ func (f *fish) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plu
 	return plugin.Continue
 }
 
-func (f *fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+func (p *Plugin) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	msg := ev.Msg
 	switch msg.Command {
 	case "NOTICE", "PRIVMSG", "TOPIC":
 	default:
 		return plugin.Continue
 	}
-	if len(msg.Params) != 2 || !ev.Host.SettingBool(ev.User, ev.Network, "encrypt-outgoing") {
+	if len(msg.Params) != 2 || !ev.Host.SettingBool(ev.User, ev.Network, KeyEncryptOutgoing) {
 		return plugin.Continue
 	}
 	if msg.Command == "TOPIC" && msg.Params[1] == "" {
@@ -205,7 +214,7 @@ func (f *fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin
 	if key == "" {
 		return plugin.Continue
 	}
-	block := f.cipher(key)
+	block := p.cipher(key)
 	if block == nil {
 		return plugin.Drop
 	}
@@ -258,14 +267,14 @@ func splitText(text string, limit int) []string {
 	return append(chunks, text)
 }
 
-func (f *fish) Commands() []plugin.Command {
+func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{{
 		Name: "fish", Usage: "setkey [-ecb] <target> <key> | delkey <target> | showkey <target> | list | keyx <nick>",
-		Desc: "Manage FiSH keys for this network.", Handler: f.command,
+		Desc: "Manage FiSH keys for this network.", Handler: p.command,
 	}}
 }
 
-func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []string) error {
+func (p *Plugin) command(ctx context.Context, cmd *plugin.CommandContext, args []string) error {
 	user, network := cmd.User, cmd.Network
 	if user == "" || network == "" {
 		return fmt.Errorf("FiSH commands require a network connection")
@@ -284,7 +293,7 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 		if len(args) != 2 || !validTarget(args[0]) {
 			return fmt.Errorf("usage: fish setkey [-ecb] <target> <key>")
 		}
-		msg, err := f.saveKey(ctx, host, user, network, args[0], mode, args[1])
+		msg, err := p.saveKey(ctx, host, user, network, args[0], mode, args[1])
 		if err != nil {
 			return err
 		}
@@ -294,7 +303,7 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 			return fmt.Errorf("usage: fish %s <target>", strings.ToLower(args[0]))
 		}
 		if strings.EqualFold(args[0], "delkey") {
-			msg, err := f.deleteKey(ctx, host, user, network, args[1])
+			msg, err := p.deleteKey(ctx, host, user, network, args[1])
 			if err != nil {
 				return err
 			}
@@ -327,7 +336,7 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 		if len(args) != 2 || !validTarget(args[1]) {
 			return fmt.Errorf("usage: fish keyx <nick>")
 		}
-		msg, err := f.startKeyExchange(user, network, args[1])
+		msg, err := p.startKeyExchange(user, network, args[1])
 		if err != nil {
 			return err
 		}
@@ -338,7 +347,7 @@ func (f *fish) command(ctx context.Context, cmd *plugin.CommandContext, args []s
 	return nil
 }
 
-func (f *fish) saveKey(ctx context.Context, host plugin.Host, user, network, target, mode, key string) (string, error) {
+func (p *Plugin) saveKey(ctx context.Context, host plugin.Host, user, network, target, mode, key string) (string, error) {
 	if !validTarget(target) {
 		return "", fmt.Errorf("invalid target %q", target)
 	}
@@ -357,7 +366,7 @@ func (f *fish) saveKey(ctx context.Context, host plugin.Host, user, network, tar
 	return "Saved FiSH " + strings.ToUpper(mode) + " key for " + target, nil
 }
 
-func (f *fish) deleteKey(ctx context.Context, host plugin.Host, user, network, target string) (string, error) {
+func (p *Plugin) deleteKey(ctx context.Context, host plugin.Host, user, network, target string) (string, error) {
 	if !validTarget(target) {
 		return "", fmt.Errorf("invalid target %q", target)
 	}
@@ -367,14 +376,14 @@ func (f *fish) deleteKey(ctx context.Context, host plugin.Host, user, network, t
 	return "Deleted FiSH key for " + target, nil
 }
 
-func (f *fish) startKeyExchange(user, network, nick string) (string, error) {
+func (p *Plugin) startKeyExchange(user, network, nick string) (string, error) {
 	if !validTarget(nick) {
 		return "", fmt.Errorf("invalid nick %q", nick)
 	}
 	if isChannel(nick, ircutil.DefaultChannelTypes) {
 		return "", fmt.Errorf("FiSH key exchange requires a nick")
 	}
-	if !f.queue(exchange{user: user, network: network, peer: nick, command: "start"}) {
+	if !p.queue(exchange{user: user, network: network, peer: nick, command: "start"}) {
 		return "", fmt.Errorf("FiSH exchange queue is full")
 	}
 	return "Queued FiSH key exchange with " + nick, nil
@@ -388,11 +397,11 @@ func maskKey(key string) string {
 	return fmt.Sprintf("set (%d %s)", len(key), unit)
 }
 
-func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
+func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, nil
 	}
-	host := f.host.Get()
+	host := p.host.Get()
 	if host == nil {
 		return nil, nil
 	}
@@ -409,7 +418,7 @@ func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel,
 		rows = append(rows, plugin.PanelRow{
 			Cells: []string{target, strings.ToUpper(mode), maskKey(key)},
 			Actions: []plugin.RowAction{{
-				Action: "delete-key",
+				Action: "remove",
 				Label:  "Delete",
 				Values: map[string]string{"target": target},
 			}},
@@ -424,10 +433,10 @@ func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel,
 	}}, nil
 }
 
-func (*fish) Actions() []plugin.Action {
+func (p *Plugin) Actions() []plugin.Action {
 	return []plugin.Action{
 		{
-			Key:   "set-key",
+			Key: "set", LegacyKey: "set-key",
 			Label: "Set key",
 			Help:  "Save a 1–56 byte FiSH key for a nick or channel.",
 			Scope: plugin.ScopeNetwork,
@@ -438,7 +447,7 @@ func (*fish) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:     "delete-key",
+			Key: "remove", LegacyKey: "delete-key",
 			Label:   "Delete key",
 			Help:    "Delete the FiSH key for a nick or channel.",
 			Scope:   plugin.ScopeNetwork,
@@ -449,7 +458,7 @@ func (*fish) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:   "key-exchange",
+			Key: "exchange", LegacyKey: "key-exchange",
 			Label: "Key exchange",
 			Help:  "Start a DH1080 key exchange (CBC) with a nick.",
 			Scope: plugin.ScopeNetwork,
@@ -460,26 +469,26 @@ func (*fish) Actions() []plugin.Action {
 	}
 }
 
-func (f *fish) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	host := f.host.Get()
+func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
+	host := p.host.Get()
 	if host == nil {
 		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
-	case "set-key":
-		msg, err := f.saveKey(ctx, host, req.User, req.Network, req.Values["target"], req.Values["mode"], req.Values["key"])
+	case "set":
+		msg, err := p.saveKey(ctx, host, req.User, req.Network, req.Values["target"], req.Values["mode"], req.Values["key"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "delete-key":
-		msg, err := f.deleteKey(ctx, host, req.User, req.Network, req.Values["target"])
+	case "remove":
+		msg, err := p.deleteKey(ctx, host, req.User, req.Network, req.Values["target"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "key-exchange":
-		msg, err := f.startKeyExchange(req.User, req.Network, req.Values["nick"])
+	case "exchange":
+		msg, err := p.startKeyExchange(req.User, req.Network, req.Values["nick"])
 		if err != nil {
 			return nil, err
 		}
@@ -495,7 +504,7 @@ func validTarget(target string) bool {
 
 func notify(host plugin.Host, user, network, text string) {
 	_ = host.SendToDownstreams(user, network, &irc.Message{
-		Prefix:  &irc.Prefix{Name: "BouncerServ", User: "BouncerServ", Host: "BouncerServ"},
+		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE", Params: []string{"*", text},
 	})
 }

@@ -179,7 +179,9 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   `Host.SettingInt(user, network, key, min, max)` or `Host.SettingList`.
   The getters use the stored value or the declared default. The integer
   getter clamps the result to the supplied bounds. Write with
-  `Host.SetSetting`. `secret` values are write-only for users.
+  `Host.SetSetting`. `secret` values are write-only for users. On a
+  renamed setting, `Setting.LegacyKey` preserves its storage key and
+  accepts the previous spelling on reads and writes.
 - **Storage.** `Host.Store()` is persistent key-value storage private to the
   plugin, per user and optionally per network (`network ""` is user-wide),
   stored in `PluginData` and deleted with the user or network. Passing both
@@ -318,10 +320,13 @@ plugins                         list plugins and whether they're on for you
 fish                            show fish: state, settings, keys, actions, commands
 plugin fish on|off|default      turn it on or off for all networks (-network for one)
 plugin fish set mark "[enc] "   change a setting (per-network ones use the current network)
-plugin fish run set-key target=#chan key=secret
+plugin fish run set target=#chan key=secret
 plugin watch seen bob           run one of the plugin's own commands
 server plugin load webhook allow-private-targets=true   (admins)
 ```
+
+Actions can declare a `LegacyKey` so older action URLs, open forms, and
+commands continue to run with the current action's input and confirmation rules.
 
 | Plugin | What it does |
 | --- | --- |

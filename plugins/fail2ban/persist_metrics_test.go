@@ -13,8 +13,8 @@ import (
 func TestPersistentBansAcrossRestartAndConfigChangeAndMetrics(t *testing.T) {
 	now := time.Date(2026, 12, 9, 6, 0, 0, 0, time.UTC)
 	newGuard := func() plugin.Plugin {
-		g := New().(*guard)
-		g.now = func() time.Time { return now }
+		g := New().(*Plugin)
+		g.nowFn = func() time.Time { return now }
 		return g
 	}
 

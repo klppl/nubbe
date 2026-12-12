@@ -26,7 +26,7 @@ Then each user configures it per network.
 | `username` | text | | Your Q account name. |
 | `password` | secret | | Your Q password (write-only, never shown back). |
 | `method` | `challenge` or `plain` | `challenge` | `challenge` uses CHALLENGEAUTH: only an HMAC of your password crosses the network. `plain` sends `AUTH <user> <password>` (only if a network blocks CHALLENGEAUTH). |
-| `hidehost` | bool | `true` | Set user mode `+x` after login and wait for the server to confirm the hidden host (numeric 396, or a 3 second timeout) before joining channels. |
+| `hide-host` | bool | `true` | Set user mode `+x` after login and wait for the server to confirm the hidden host (numeric 396, or a 3 second timeout) before joining channels. The previous key `hidehost` remains an alias. |
 
 Login only starts when both `username` and `password` are set.
 
@@ -62,7 +62,7 @@ On each network's plugin page (`ScopeNetwork`), `qauth` exposes:
    truncated to 10 characters, as Q does. HMAC-SHA-256 is preferred; HMAC-SHA-1
    and HMAC-MD5 are used if Q offers only those. LEGACY-MD5 is not supported.
 3. On `You are now logged in as <account>.`, `MODE <nick> +x` is sent (with
-   `hidehost`) and joins are released once the hidden host is confirmed.
+   `hide-host`) and joins are released once the hidden host is confirmed.
 
 On failure (wrong password, no reply within 15 seconds, no supported
 algorithm), joins are released and connected clients get a BouncerServ notice.

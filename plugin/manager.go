@@ -269,7 +269,13 @@ func (m *Manager) wrapCommandHandler(
 				err = fmt.Errorf("plugin %q command %q failed unexpectedly", entry.name, cmd.Name)
 			}
 		}()
-		return handler(ctx, cmdCtx, args)
+		if err := handler(ctx, cmdCtx, args); err != nil {
+			if strings.HasPrefix(err.Error(), entry.name+":") {
+				return err
+			}
+			return fmt.Errorf("%s: %w", entry.name, err)
+		}
+		return nil
 	}
 }
 

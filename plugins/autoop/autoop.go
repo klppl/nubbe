@@ -599,7 +599,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		rows = append(rows, plugin.PanelRow{
 			Cells: []string{r.Mask, modeLabel(r.Mode), strings.Join(r.Channels, ", ")},
 			Actions: []plugin.RowAction{{
-				Action: "remove-rule",
+				Action: "remove",
 				Label:  "Remove",
 				Values: map[string]string{"mask": r.Mask},
 			}},
@@ -616,10 +616,10 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 }
 
 // Actions implements plugin.ActionProvider.
-func (*Plugin) Actions() []plugin.Action {
+func (p *Plugin) Actions() []plugin.Action {
 	return []plugin.Action{
 		{
-			Key:   "add-rule",
+			Key: "add", LegacyKey: "add-rule",
 			Label: "Add rule",
 			Help:  "Grant +o or +v to a trusted nick!user@host mask on join (requires a specific host pattern).",
 			Scope: plugin.ScopeNetwork,
@@ -630,7 +630,7 @@ func (*Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:    "remove-rule",
+			Key: "remove", LegacyKey: "remove-rule",
 			Label:  "Remove rule",
 			Help:   "Remove an auto-op or auto-voice rule.",
 			Scope:  plugin.ScopeNetwork,
@@ -652,13 +652,13 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
-	case "add-rule":
+	case "add":
 		msg, err := p.addRule(ctx, h, req.User, req.Network, req.Values["mask"], req.Values["channels"], req.Values["mode"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "remove-rule":
+	case "remove":
 		msg, err := p.removeRule(ctx, h, req.User, req.Network, req.Values["mask"])
 		if err != nil {
 			return nil, err

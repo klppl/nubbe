@@ -46,10 +46,10 @@ const (
 
 // Setting keys.
 const (
-	keyUsername = "username"
-	keyPassword = "password"
-	keyMethod   = "method"
-	keyHidehost = "hidehost"
+	KeyUsername = "username"
+	KeyPassword = "password"
+	KeyMethod   = "method"
+	KeyHideHost = "hide-host"
 )
 
 func init() {
@@ -87,11 +87,11 @@ type Plugin struct {
 	plugin.NoopConnectionHook
 	mu       sync.Mutex
 	host     plugin.HostRef
-	sessions map[string]*session
+	sessions map[plugin.UserNetwork]*session
 
 	authTimeout time.Duration
 	hideTimeout time.Duration
-	now         func() time.Time
+	nowFn       func() time.Time
 }
 
 var (
@@ -109,10 +109,10 @@ var (
 // New returns a new qauth plugin.
 func New() plugin.Plugin {
 	return &Plugin{
-		sessions:    make(map[string]*session),
+		sessions:    make(map[plugin.UserNetwork]*session),
 		authTimeout: defaultAuthTimeout,
 		hideTimeout: defaultHideTimeout,
-		now:         time.Now,
+		nowFn:       time.Now,
 	}
 }
 
@@ -135,25 +135,23 @@ func (p *Plugin) Description() string {
 // Settings implements plugin.SettingsProvider.
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: keyUsername, Label: "Q account", Help: "Your Q account name", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
-		{Key: keyPassword, Label: "Q password", Help: "Your Q password", Type: plugin.SettingSecret, Scope: plugin.ScopeNetwork},
+		{Key: KeyUsername, Label: "Q account", Help: "Your Q account name", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
+		{Key: KeyPassword, Label: "Q password", Help: "Your Q password", Type: plugin.SettingSecret, Scope: plugin.ScopeNetwork},
 		{
-			Key: keyMethod, Label: "Method", Type: plugin.SettingSelect, Scope: plugin.ScopeNetwork,
+			Key: KeyMethod, Label: "Method", Type: plugin.SettingSelect, Scope: plugin.ScopeNetwork,
 			Options: []string{"challenge", "plain"}, Default: "challenge",
 			Help: "challenge (CHALLENGEAUTH) never sends your password; plain sends AUTH <user> <password>",
 		},
 		{
-			Key: keyHidehost, Label: "Hide host", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true",
+			Key: KeyHideHost, LegacyKey: "hidehost", Label: "Hide host", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true",
 			Help: "Set user mode +x after login, before joining channels",
 		},
 	}
 }
 
-func sessionKey(user, network string) string { return user + "\x00" + network }
-
 func credentials(h plugin.Host, user, network string) (username, password string, ok bool) {
-	username = h.Setting(user, network, keyUsername)
-	password = h.Setting(user, network, keyPassword)
+	username = h.Setting(user, network, KeyUsername)
+	password = h.Setting(user, network, KeyPassword)
 	return username, password, username != "" && password != ""
 }
 
@@ -163,10 +161,10 @@ func credentials(h plugin.Host, user, network string) (username, password string
 func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	s := &session{host: ev.Host, nick: ev.Nick}
 	p.mu.Lock()
-	if old := p.sessions[sessionKey(ev.User, ev.Network)]; old != nil {
+	if old := p.sessions[plugin.UserNetwork{User: ev.User, Network: ev.Network}]; old != nil {
 		old.stop()
 	}
-	p.sessions[sessionKey(ev.User, ev.Network)] = s
+	p.sessions[plugin.UserNetwork{User: ev.User, Network: ev.Network}] = s
 	p.mu.Unlock()
 
 	if ev.Resumed {
@@ -186,7 +184,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	key := sessionKey(ev.User, ev.Network)
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	if s := p.sessions[key]; s != nil {
 		s.stop()
 		delete(p.sessions, key)
@@ -246,9 +244,9 @@ func (p *Plugin) startLocked(user, network string, s *session, release func()) {
 	if release != nil {
 		s.release = release
 	}
-	s.lastAuth = p.now()
+	s.lastAuth = p.nowFn()
 	s.lastError = ""
-	if s.host.Setting(user, network, keyMethod) == "plain" {
+	if s.host.Setting(user, network, KeyMethod) == "plain" {
 		p.toQ(user, network, s, "AUTH "+username+" "+password)
 		p.setPhaseLocked(user, network, s, phaseAuth, p.authTimeout)
 	} else {
@@ -258,15 +256,15 @@ func (p *Plugin) startLocked(user, network string, s *session, release func()) {
 }
 
 func (p *Plugin) toQ(user, network string, s *session, text string) {
-	if err := s.echoes.Send(s.host, user, network, qTarget, text, p.now()); err != nil {
+	if err := s.echoes.Send(s.host, user, network, qTarget, text, p.nowFn()); err != nil {
 		s.host.Logger().Warn("qauth: failed to message Q", "user", user, "network", network, "err", err)
 	}
 }
 
 func (p *Plugin) loggedInLocked(user, network string, s *session, account string) {
 	s.account = account
-	s.lastResultAt = p.now()
-	if s.host.SettingBool(user, network, keyHidehost) && !s.hidden && s.nick != "" {
+	s.lastResultAt = p.nowFn()
+	if s.host.SettingBool(user, network, KeyHideHost) && !s.hidden && s.nick != "" {
 		msg := &irc.Message{Command: "MODE", Params: []string{s.nick, "+x"}}
 		if err := s.host.SendToUpstream(user, network, msg); err == nil {
 			p.setPhaseLocked(user, network, s, phaseHide, p.hideTimeout)
@@ -287,7 +285,7 @@ func (p *Plugin) finishLocked(user, network string, s *session) {
 func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	p.setPhaseLocked(user, network, s, phaseFailed, 0)
 	s.lastError = reason
-	s.lastResultAt = p.now()
+	s.lastResultAt = p.nowFn()
 	if s.release != nil {
 		s.release()
 		s.release = nil
@@ -324,7 +322,7 @@ func isQ(prefix *irc.Prefix) bool {
 }
 
 func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) *session {
-	key := sessionKey(user, network)
+	key := plugin.UserNetwork{User: user, Network: network}
 	if s := p.sessions[key]; s != nil {
 		if s.nick == "" && nick != "" {
 			s.nick = nick
@@ -408,7 +406,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	// echo-message copy of something we sent to Q: never let it reach
 	// clients or history (it may contain the password).
-	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, s.nick) && s.echoes.Consume(text, p.now()) {
+	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, s.nick) && s.echoes.Consume(text, p.nowFn()) {
 		return plugin.Drop
 	}
 
@@ -443,7 +441,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 		// Logged in some other way (e.g. by hand): just record it.
 		s.account = m[1]
-		s.lastResultAt = p.now()
+		s.lastResultAt = p.nowFn()
 		p.setPhaseLocked(ev.User, ev.Network, s, phaseDone, 0)
 		return plugin.Continue
 	}
@@ -466,7 +464,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		strings.Contains(lower, "need to be authed") ||
 		strings.Contains(lower, "please authenticate")
 	if asked {
-		if s.lastAuth.IsZero() || p.now().Sub(s.lastAuth) >= reauthInterval {
+		if s.lastAuth.IsZero() || p.nowFn().Sub(s.lastAuth) >= reauthInterval {
 			if _, _, ok := credentials(s.host, ev.User, ev.Network); ok {
 				p.startLocked(ev.User, ev.Network, s, nil)
 			}
@@ -514,19 +512,19 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 		return fmt.Errorf("usage: qauth status [-network <name>]")
 	}
 	h := cc.Host
-	username := h.Setting(cc.User, network, keyUsername)
+	username := h.Setting(cc.User, network, KeyUsername)
 	pw := "not set"
-	if h.Setting(cc.User, network, keyPassword) != "" {
+	if h.Setting(cc.User, network, KeyPassword) != "" {
 		pw = "set"
 	}
 	if username == "" {
 		username = "(none)"
 	}
 	cc.Reply(fmt.Sprintf("qauth on %s: account %s, password %s, method %s, hidehost %s",
-		network, username, pw, h.Setting(cc.User, network, keyMethod), h.Setting(cc.User, network, keyHidehost)))
+		network, username, pw, h.Setting(cc.User, network, KeyMethod), h.Setting(cc.User, network, KeyHideHost)))
 
 	p.mu.Lock()
-	s := p.sessions[sessionKey(cc.User, network)]
+	s := p.sessions[plugin.UserNetwork{User: cc.User, Network: network}]
 	connected := s != nil
 	if !connected {
 		_, connected = h.UpstreamNick(cc.User, network)
@@ -592,10 +590,10 @@ func (p *Plugin) cmdSet(ctx context.Context, cc *plugin.CommandContext, args []s
 	if len(args) != 2 {
 		return fmt.Errorf("usage: qauth set [-network <name>] <username> <password>")
 	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyUsername, args[0]); err != nil {
+	if err := cc.Host.SetSetting(ctx, cc.User, network, KeyUsername, args[0]); err != nil {
 		return err
 	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyPassword, args[1]); err != nil {
+	if err := cc.Host.SetSetting(ctx, cc.User, network, KeyPassword, args[1]); err != nil {
 		return err
 	}
 	cc.Reply(fmt.Sprintf("qauth: saved Q account %s for %s; it is used on the next connect (or run \"qauth auth\")", args[0], network))
@@ -610,13 +608,13 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 	if len(args) != 0 {
 		return fmt.Errorf("usage: qauth clear [-network <name>]")
 	}
-	for _, key := range []string{keyUsername, keyPassword} {
+	for _, key := range []string{KeyUsername, KeyPassword} {
 		if err := cc.Host.SetSetting(ctx, cc.User, network, key, ""); err != nil {
 			return err
 		}
 	}
 	p.mu.Lock()
-	if s := p.sessions[sessionKey(cc.User, network)]; s != nil {
+	if s := p.sessions[plugin.UserNetwork{User: cc.User, Network: network}]; s != nil {
 		s.echoes = nil
 	}
 	p.mu.Unlock()
@@ -633,11 +631,11 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if h == nil {
 		return nil, nil
 	}
-	configuredAccount := h.Setting(req.User, req.Network, keyUsername)
-	method := h.Setting(req.User, req.Network, keyMethod)
+	configuredAccount := h.Setting(req.User, req.Network, KeyUsername)
+	method := h.Setting(req.User, req.Network, KeyMethod)
 
 	p.mu.Lock()
-	s := p.sessions[sessionKey(req.User, req.Network)]
+	s := p.sessions[plugin.UserNetwork{User: req.User, Network: req.Network}]
 	connected := s != nil
 	if !connected {
 		_, connected = h.UpstreamNick(req.User, req.Network)

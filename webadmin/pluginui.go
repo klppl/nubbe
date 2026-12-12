@@ -286,7 +286,9 @@ func (s *server) runPluginAction(w http.ResponseWriter, r *http.Request, user st
 		s.finishPluginAction(w, r, back, "", err)
 		return
 	}
-	i := slices.IndexFunc(ui.Actions, func(a adminapi.PluginAction) bool { return a.Key == key })
+	i := slices.IndexFunc(ui.Actions, func(a adminapi.PluginAction) bool {
+		return a.MatchesKey(key)
+	})
 	if i < 0 {
 		s.renderError(w, r, http.StatusNotFound, "Unknown plugin action.")
 		return
@@ -318,7 +320,7 @@ func (s *server) runPluginAction(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 
-	msg, err := s.svc.RunPluginAction(ctx, user, networkID, plugin, key, values)
+	msg, err := s.svc.RunPluginAction(ctx, user, networkID, plugin, action.Key, values)
 	if err == nil && msg == "" {
 		msg = actionLabel(action) + ": done."
 	}

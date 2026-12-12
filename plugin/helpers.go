@@ -19,6 +19,12 @@ func (NoopConnectionHook) OnDownstreamDisconnected(context.Context, *ConnEvent) 
 
 const BouncerServ = "BouncerServ"
 
+// UserNetwork identifies one user's network. An empty Network means the
+// user-wide scope.
+type UserNetwork struct {
+	User, Network string
+}
+
 // BouncerServPrefix returns a fresh prefix for service-generated messages.
 func BouncerServPrefix() *irc.Prefix {
 	return &irc.Prefix{Name: BouncerServ, User: BouncerServ, Host: BouncerServ}

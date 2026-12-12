@@ -522,10 +522,10 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 }
 
 // Actions implements plugin.ActionProvider.
-func (*Plugin) Actions() []plugin.Action {
+func (p *Plugin) Actions() []plugin.Action {
 	return []plugin.Action{
 		{
-			Key:   "add-rule",
+			Key: "add", LegacyKey: "add-rule",
 			Label: "Add highlight rule",
 			Help:  "Add a personal keyword or regular expression (validates regular expressions before saving).",
 			Scope: plugin.ScopeUser,
@@ -535,7 +535,7 @@ func (*Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:     "clear-inbox",
+			Key: "clear", LegacyKey: "clear-inbox",
 			Label:   "Clear inbox",
 			Help:    "Remove all recorded highlights from your inbox.",
 			Scope:   plugin.ScopeUser,
@@ -565,7 +565,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
-	case "add-rule":
+	case "add":
 		kind := req.Values["kind"]
 		pattern := req.Values["pattern"]
 		added, err := p.addRule(ctx, h, req.User, kind, pattern)
@@ -576,7 +576,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 			return &plugin.ActionResult{Message: fmt.Sprintf("Highlight %s %q is already configured", kind, pattern)}, nil
 		}
 		return &plugin.ActionResult{Message: fmt.Sprintf("Added highlight %s %q", kind, pattern)}, nil
-	case "clear-inbox":
+	case "clear":
 		removed, err := p.clearInbox(ctx, h, req.User, "")
 		if err != nil {
 			return nil, err

@@ -28,8 +28,8 @@ const pluginName = "watch"
 
 // Setting keys.
 const (
-	keyNicks  = "nicks"
-	keyNotify = "notify"
+	KeyNicks  = "nicks"
+	KeyNotify = "notify"
 )
 
 // seenPrefix prefixes the Store keys of last-seen records.
@@ -78,12 +78,12 @@ type Plugin struct {
 	mu        sync.Mutex
 	host      plugin.HostRef
 	cache     map[cacheKey]*entry
-	lists     map[string]listCache // user\x00network -> parsed nicks setting
+	lists     map[plugin.UserNetwork]listCache // user\x00network -> parsed nicks setting
 	kick      chan flushRequest
 
 	writeInterval time.Duration
 	flushInterval time.Duration
-	now           func() time.Time
+	nowFn         func() time.Time
 }
 
 type flushRequest struct {
@@ -108,11 +108,11 @@ var (
 func New() plugin.Plugin {
 	return &Plugin{
 		cache:         make(map[cacheKey]*entry),
-		lists:         make(map[string]listCache),
+		lists:         make(map[plugin.UserNetwork]listCache),
 		kick:          make(chan flushRequest, 64),
 		writeInterval: defaultWriteInterval,
 		flushInterval: defaultFlushInterval,
-		now:           time.Now,
+		nowFn:         time.Now,
 	}
 }
 
@@ -127,8 +127,8 @@ func (p *Plugin) Description() string {
 // Settings implements plugin.SettingsProvider.
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: keyNicks, Label: "Watched nicks", Help: "One nick per line", Type: plugin.SettingList, Scope: plugin.ScopeNetwork},
-		{Key: keyNotify, Label: "Notify", Help: "Tell your clients when a watched nick joins, parts, quits or changes nick", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
+		{Key: KeyNicks, Label: "Watched nicks", Help: "One nick per line", Type: plugin.SettingList, Scope: plugin.ScopeNetwork},
+		{Key: KeyNotify, Label: "Notify", Help: "Tell your clients when a watched nick joins, parts, quits or changes nick", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
 	}
 }
 
@@ -148,14 +148,14 @@ func (p *Plugin) writer(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			// Best effort: the database is closed only after users stop.
-			p.flush(func(cacheKey) bool { return true }, true, false, "")
+			p.flush(func(cacheKey) bool { return true }, true, false, plugin.UserNetwork{})
 			return
 		case <-ticker.C:
-			p.flush(func(cacheKey) bool { return true }, false, false, "")
+			p.flush(func(cacheKey) bool { return true }, false, false, plugin.UserNetwork{})
 		case req := <-p.kick:
-			evictListKey := ""
+			var evictListKey plugin.UserNetwork
 			if req.evict && req.user != "" {
-				evictListKey = req.user + "\x00" + req.network
+				evictListKey = plugin.UserNetwork{User: req.user, Network: req.network}
 			}
 			p.flush(func(k cacheKey) bool {
 				return req.user == "" || (k.user == req.user && k.network == req.network)
@@ -168,10 +168,10 @@ func (p *Plugin) writer(ctx context.Context) {
 // writeInterval (or all of them with force). When evict is true, clean cache
 // entries matching filter (and evictListKey, if non-empty) are evicted after
 // flushing.
-func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListKey string) {
+func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListKey plugin.UserNetwork) {
 	p.mu.Lock()
 	host := p.host.Get()
-	now := p.now()
+	now := p.nowFn()
 	var keys []cacheKey
 	for k, e := range p.cache {
 		if !e.dirty || !filter(k) || (!force && now.Sub(e.lastWrite) < p.writeInterval) {
@@ -224,7 +224,7 @@ func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListK
 				delete(p.cache, k)
 			}
 		}
-		if evictListKey != "" {
+		if evictListKey != (plugin.UserNetwork{}) {
 			delete(p.lists, evictListKey)
 		}
 		p.mu.Unlock()
@@ -250,7 +250,7 @@ func splitNicks(raw string) []string {
 
 // watched returns the casemapped set of watched nicks. Called with p.mu held.
 func (p *Plugin) watchedLocked(raw, user, network string) map[string]bool {
-	key := user + "\x00" + network
+	key := plugin.UserNetwork{User: user, Network: network}
 	if lc, ok := p.lists[key]; ok && lc.raw == raw {
 		return lc.set
 	}
@@ -284,19 +284,19 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return ""
 	}
 
-	raw := ev.Host.Setting(ev.User, ev.Network, keyNicks)
+	raw := ev.Host.Setting(ev.User, ev.Network, KeyNicks)
 	if raw == "" {
 		return plugin.Continue
 	}
 	notify := msg.Command != "PRIVMSG" && msg.Command != "NOTICE" &&
-		ev.Host.SettingBool(ev.User, ev.Network, keyNotify)
+		ev.Host.SettingBool(ev.User, ev.Network, KeyNotify)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	set := p.watchedLocked(raw, ev.User, ev.Network)
 	if len(set) == 0 {
 		return plugin.Continue
 	}
-	now := p.now().Unix()
+	now := p.nowFn().Unix()
 	var notice string
 
 	switch msg.Command {
@@ -379,7 +379,7 @@ func (p *Plugin) seenLocked(user, network string, rec record) {
 	e.rec = rec
 	e.dirty = true
 	e.gen++
-	if p.now().Sub(e.lastWrite) >= p.writeInterval {
+	if p.nowFn().Sub(e.lastWrite) >= p.writeInterval {
 		p.request(flushRequest{user: user, network: network})
 	}
 }
@@ -413,7 +413,7 @@ func (p *Plugin) lookup(h plugin.Host, user, network, nick string) (record, bool
 
 func (p *Plugin) describeWhen(rec record) string {
 	t := time.Unix(rec.Time, 0)
-	ago := p.now().Sub(t).Round(time.Second)
+	ago := p.nowFn().Sub(t).Round(time.Second)
 	if ago < 0 {
 		ago = 0
 	}
@@ -484,7 +484,7 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 	if len(args) != 0 {
 		return fmt.Errorf("usage: watch list [-network <name>]")
 	}
-	nicks := cc.Host.SettingList(cc.User, network, keyNicks)
+	nicks := cc.Host.SettingList(cc.User, network, KeyNicks)
 	if len(nicks) == 0 {
 		cc.Reply("watch: not watching anyone on " + network + " (use \"watch add <nick>\")")
 		return nil
@@ -503,7 +503,7 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network string, candidates []string, strict bool) ([]string, error) {
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	nicks := h.SettingList(user, network, keyNicks)
+	nicks := h.SettingList(user, network, KeyNicks)
 	have := make(map[string]bool, len(nicks))
 	for _, n := range nicks {
 		have[ircutil.Fold(n)] = true
@@ -530,7 +530,7 @@ func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network stri
 	if len(added) == 0 {
 		return nil, nil
 	}
-	if err := h.SetSetting(ctx, user, network, keyNicks, strings.Join(nicks, "\n")); err != nil {
+	if err := h.SetSetting(ctx, user, network, KeyNicks, strings.Join(nicks, "\n")); err != nil {
 		return nil, err
 	}
 	return added, nil
@@ -546,7 +546,7 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 		}
 	}
 	var keep, removed []string
-	for _, n := range h.SettingList(user, network, keyNicks) {
+	for _, n := range h.SettingList(user, network, KeyNicks) {
 		if del[ircutil.Fold(n)] {
 			removed = append(removed, n)
 		} else {
@@ -556,7 +556,7 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 	if len(removed) == 0 {
 		return nil, nil
 	}
-	if err := h.SetSetting(ctx, user, network, keyNicks, strings.Join(keep, "\n")); err != nil {
+	if err := h.SetSetting(ctx, user, network, KeyNicks, strings.Join(keep, "\n")); err != nil {
 		return nil, err
 	}
 	for _, n := range removed {
@@ -628,7 +628,7 @@ func (p *Plugin) cmdSeen(_ context.Context, cc *plugin.CommandContext, args []st
 		return nil
 	}
 	watched := false
-	for _, n := range cc.Host.SettingList(cc.User, network, keyNicks) {
+	for _, n := range cc.Host.SettingList(cc.User, network, KeyNicks) {
 		if ircutil.Fold(n) == ircutil.Fold(nick) {
 			watched = true
 		}
@@ -650,7 +650,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if h == nil {
 		return nil, nil
 	}
-	nicks := h.SettingList(req.User, req.Network, keyNicks)
+	nicks := h.SettingList(req.User, req.Network, KeyNicks)
 	rows := make([]plugin.PanelRow, 0, len(nicks))
 	for _, n := range nicks {
 		lastSeen := "Never"
@@ -681,7 +681,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 func (p *Plugin) Actions() []plugin.Action {
 	return []plugin.Action{
 		{
-			Key:   "watch",
+			Key: "add", LegacyKey: "watch",
 			Label: "Watch nick",
 			Help:  "Add one or more nicks to watch on this network.",
 			Scope: plugin.ScopeNetwork,
@@ -709,7 +709,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
-	case "watch":
+	case "add":
 		candidates := splitNicks(req.Values["nicks"])
 		if len(candidates) == 0 {
 			return nil, fmt.Errorf("at least one nick is required")

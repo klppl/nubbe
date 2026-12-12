@@ -21,6 +21,11 @@ import (
 )
 
 const (
+	KeyNewIPOnly        = "new-ip-only"
+	KeyNotifyDisconnect = "notify-disconnect"
+)
+
+const (
 	pluginName  = "clientnotify"
 	storeKeyIPs = "known_ips"
 	maxKnownIPs = 50
@@ -190,7 +195,7 @@ func (p *Plugin) Description() string {
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
 		{
-			Key:     "new-ip-only",
+			Key:     KeyNewIPOnly,
 			Label:   "New IPs only",
 			Help:    "Only notify when a client connects from an IP not in the last 50 known IPs.",
 			Type:    plugin.SettingBool,
@@ -198,7 +203,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "true",
 		},
 		{
-			Key:     "notify-disconnect",
+			Key:     KeyNotifyDisconnect,
 			Label:   "Notify on disconnect",
 			Help:    "Also notify remaining connected clients when a client disconnects.",
 			Type:    plugin.SettingBool,
@@ -370,7 +375,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:     "forget-all",
+			Key: "clear", LegacyKey: "forget-all",
 			Label:   "Forget all",
 			Help:    "Clear all known client IP addresses.",
 			Scope:   plugin.ScopeUser,
@@ -393,7 +398,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "forget-all":
+	case "clear":
 		if err := p.clearKnownIPs(ctx, h.Store(), req.User); err != nil {
 			return nil, err
 		}
@@ -416,7 +421,7 @@ func (p *Plugin) OnDownstreamConnected(ctx context.Context, ev *plugin.ConnEvent
 		isNew = p.recordIP(ev.Host.Store(), ev.User, ip)
 	}
 
-	newIPOnly := ev.Host.SettingBool(ev.User, ev.Network, "new-ip-only")
+	newIPOnly := ev.Host.SettingBool(ev.User, ev.Network, KeyNewIPOnly)
 	if newIPOnly && !isNew {
 		return
 	}
@@ -435,7 +440,7 @@ func (p *Plugin) OnDownstreamDisconnected(_ context.Context, ev *plugin.ConnEven
 	if ev == nil || ev.Host == nil || ev.User == "" {
 		return
 	}
-	if !ev.Host.SettingBool(ev.User, ev.Network, "notify-disconnect") {
+	if !ev.Host.SettingBool(ev.User, ev.Network, KeyNotifyDisconnect) {
 		return
 	}
 	displayIP := normalizeIP(ev.RemoteIP)

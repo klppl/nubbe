@@ -571,7 +571,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 }
 
 // Actions implements plugin.ActionProvider.
-func (*Plugin) Actions() []plugin.Action {
+func (p *Plugin) Actions() []plugin.Action {
 	return []plugin.Action{
 		{
 			Key:   "reattach",

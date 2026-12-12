@@ -9,13 +9,14 @@ import (
 )
 
 type PluginSetting struct {
-	Key     string   `json:"key"`
-	Label   string   `json:"label,omitempty"`
-	Help    string   `json:"help,omitempty"`
-	Type    string   `json:"type"`
-	Scope   string   `json:"scope"`
-	Options []string `json:"options,omitempty"`
-	Default string   `json:"default,omitempty"`
+	Key       string   `json:"key"`
+	LegacyKey string   `json:"legacy_key,omitempty"`
+	Label     string   `json:"label,omitempty"`
+	Help      string   `json:"help,omitempty"`
+	Type      string   `json:"type"`
+	Scope     string   `json:"scope"`
+	Options   []string `json:"options,omitempty"`
+	Default   string   `json:"default,omitempty"`
 }
 
 // UserPluginSetting is a setting with its stored value. Value is always empty

@@ -39,7 +39,7 @@ func newPluginUITestEnv(t *testing.T) *testEnv {
 			Panels: []adminapi.PluginPanel{panel, {Key: "empty", Title: "Nothing here", Columns: []string{"x"}, Empty: "No entries yet."}},
 			Actions: []adminapi.PluginAction{
 				{Key: "ban", Label: "Ban", Help: "Ban an address.", Fields: fields},
-				{Key: "unban", Label: "Unban", Confirm: "Really unban?", Danger: true, Fields: []adminapi.PluginSetting{{Key: "ip"}, {Key: "token", Type: "secret"}}},
+				{Key: "unban", LegacyKey: "remove-ban", Label: "Unban", Confirm: "Really unban?", Danger: true, Fields: []adminapi.PluginSetting{{Key: "ip"}, {Key: "token", Type: "secret"}}},
 			},
 			Run: func(username string, networkID int64, action string, values map[string]string) (string, error) {
 				if values["ip"] == "bad" {
@@ -165,7 +165,7 @@ func TestPluginUIWeb(t *testing.T) {
 	if len(env.svc.PluginActionRuns()) != 1 {
 		t.Fatal("action ran before confirmation")
 	}
-	do(sess, http.MethodPost, "/users/alice/plugins/auth/actions/unban", form(csrf, "field.ip", "192.0.2.1", "confirm", "yes"), http.StatusSeeOther)
+	do(sess, http.MethodPost, "/users/alice/plugins/auth/actions/remove-ban", form(csrf, "field.ip", "192.0.2.1", "confirm", "yes"), http.StatusSeeOther)
 	if runs := env.svc.PluginActionRuns(); len(runs) != 2 || runs[1].Action != "unban" {
 		t.Fatalf("runs after confirm = %+v", runs)
 	}

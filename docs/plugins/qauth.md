@@ -19,7 +19,7 @@ Admin: `/msg *nubbe server plugin load qauth` or *Server → Plugins*. Then it's
 | `username` | network |  | Q account. |
 | `password` | network |  | Q password (never shown). |
 | `method` | network | `challenge` | `challenge`, or `plain` if a network blocks it. |
-| `hidehost` | network | `true` | Set +x and wait for the hidden host before joining. |
+| `hide-host` | network | `true` | Set +x and wait for the hidden host before joining. The previous key `hidehost` remains an alias. |
 
 ## Commands
 

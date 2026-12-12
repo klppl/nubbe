@@ -21,6 +21,12 @@ import (
 )
 
 const (
+	KeyMessage        = "message"
+	KeyDefaultMessage = "default-message"
+	KeyOnlyDetached   = "only-detached"
+)
+
+const (
 	pluginName        = "autoreply"
 	defaultRateLimit  = 5
 	defaultRateWindow = time.Minute
@@ -62,11 +68,6 @@ func init() {
 	plugin.Register(New)
 }
 
-type userNet struct {
-	user    string
-	network string
-}
-
 type repliedEntry struct {
 	nick string
 	at   time.Time
@@ -83,8 +84,8 @@ type Plugin struct {
 
 	mu sync.Mutex
 
-	replied map[userNet]map[string]repliedEntry
-	sentAt  map[userNet][]time.Time
+	replied map[plugin.UserNetwork]map[string]repliedEntry
+	sentAt  map[plugin.UserNetwork][]time.Time
 }
 
 var (
@@ -105,8 +106,8 @@ func New() plugin.Plugin {
 		maxReplied: maxRepliedPerNet,
 		nowFn:      time.Now,
 
-		replied: make(map[userNet]map[string]repliedEntry),
-		sentAt:  make(map[userNet][]time.Time),
+		replied: make(map[plugin.UserNetwork]map[string]repliedEntry),
+		sentAt:  make(map[plugin.UserNetwork][]time.Time),
 	}
 }
 
@@ -122,21 +123,21 @@ func (p *Plugin) Description() string {
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
 		{
-			Key:   "message",
+			Key:   KeyMessage,
 			Label: "Auto-reply message (network)",
 			Help:  "NOTICE text sent once per sender on private messages for this network (overrides default-message).",
 			Type:  plugin.SettingText,
 			Scope: plugin.ScopeNetwork,
 		},
 		{
-			Key:   "default-message",
+			Key:   KeyDefaultMessage,
 			Label: "Default auto-reply message",
 			Help:  "Fallback NOTICE text used on networks where 'message' is empty (leave empty to disable).",
 			Type:  plugin.SettingText,
 			Scope: plugin.ScopeUser,
 		},
 		{
-			Key:     "only-detached",
+			Key:     KeyOnlyDetached,
 			Label:   "Only when detached",
 			Help:    "Only send auto-replies while no client is connected to the network.",
 			Type:    plugin.SettingBool,
@@ -151,7 +152,7 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 	if ev == nil || ev.User == "" || ev.Network == "" {
 		return
 	}
-	key := userNet{ev.User, ev.Network}
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	p.mu.Lock()
 
 	delete(p.replied, key)
@@ -170,7 +171,7 @@ func (p *Plugin) OnDownstreamConnected(_ context.Context, ev *plugin.ConnEvent) 
 
 func (p *Plugin) resetReplied(user, network string) {
 	p.mu.Lock()
-	delete(p.replied, userNet{user, network})
+	delete(p.replied, plugin.UserNetwork{User: user, Network: network})
 	p.mu.Unlock()
 }
 
@@ -207,7 +208,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 
-	key := userNet{ev.User, ev.Network}
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	curNick := ev.CurrentNick()
 
 	if curNick == "" {
@@ -223,16 +224,16 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	// Check detached requirement.
-	if ev.Host.SettingBool(ev.User, ev.Network, "only-detached") {
+	if ev.Host.SettingBool(ev.User, ev.Network, KeyOnlyDetached) {
 		if ev.Host.ClientCount(ev.User, ev.Network) > 0 {
 			return plugin.Continue
 		}
 	}
 
 	// Resolve effective reply message: network setting, else user fallback.
-	replyText := strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, "message"))
+	replyText := strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, KeyMessage))
 	if replyText == "" {
-		replyText = strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, "default-message"))
+		replyText = strings.TrimSpace(ev.Host.Setting(ev.User, ev.Network, KeyDefaultMessage))
 	}
 	if replyText == "" {
 		return plugin.Continue
@@ -294,7 +295,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	return plugin.Continue
 }
 
-func (p *Plugin) allowRateLocked(key userNet, now time.Time) bool {
+func (p *Plugin) allowRateLocked(key plugin.UserNetwork, now time.Time) bool {
 	if p.rateLimit <= 0 {
 		return false
 	}
@@ -332,7 +333,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		return nil, nil
 	}
 	p.mu.Lock()
-	seen := p.replied[userNet{req.User, req.Network}]
+	seen := p.replied[plugin.UserNetwork{User: req.User, Network: req.Network}]
 	entries := make([]repliedEntry, 0, len(seen))
 	for _, e := range seen {
 		entries = append(entries, e)

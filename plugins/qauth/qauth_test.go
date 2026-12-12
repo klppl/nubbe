@@ -141,8 +141,8 @@ func TestNoCredentialsNoHold(t *testing.T) {
 
 func TestChallengeFlowWithHidehost(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	holds, outstanding := env.Connected(user, network, "alice")
 	if holds != 1 || outstanding() != 1 {
@@ -211,10 +211,10 @@ func TestChallengeFlowWithHidehost(t *testing.T) {
 
 func TestPlainWithoutHidehost(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyMethod, "plain")
-	set(t, env, keyHidehost, "false")
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyMethod, "plain")
+	set(t, env, KeyHideHost, "false")
 
 	_, outstanding := env.Connected(user, network, "alice")
 	got := lines(env.Backend.Sent())
@@ -236,8 +236,8 @@ func TestPlainWithoutHidehost(t *testing.T) {
 
 func TestFailureReleasesAndNotifies(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Backend.Sent()
 
@@ -261,8 +261,8 @@ func TestFailureReleasesAndNotifies(t *testing.T) {
 
 func TestNoSupportedAlgorithm(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Backend.Sent()
 	env.Upstream(user, network, qPrefix+" NOTICE alice :CHALLENGE abc LEGACY-MD5")
@@ -288,8 +288,8 @@ func waitFor(t *testing.T, cond func() bool) {
 func TestTimeouts(t *testing.T) {
 	env, p := newEnv(t)
 	p.authTimeout = 20 * time.Millisecond
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	// No reply from Q at all.
 	_, outstanding := env.Connected(user, network, "alice")
@@ -313,8 +313,8 @@ func TestTimeouts(t *testing.T) {
 
 func TestDisconnectReleases(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Manager.UpstreamDisconnected(context.Background(), &plugin.ConnEvent{User: user, Network: network})
 	if outstanding() != 0 {
@@ -324,10 +324,10 @@ func TestDisconnectReleases(t *testing.T) {
 
 func TestReauthWhenAsked(t *testing.T) {
 	env, p := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	now := time.Unix(1000, 0)
-	p.now = func() time.Time { return now }
+	p.nowFn = func() time.Time { return now }
 
 	env.Connected(user, network, "alice")
 	env.Upstream(user, network, qPrefix+" NOTICE alice :CHALLENGE abc HMAC-SHA-256")
@@ -349,8 +349,8 @@ func TestReauthWhenAsked(t *testing.T) {
 
 func TestSpoofedQIgnored(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Backend.Sent()
 	if m := env.Upstream(user, network, ":Q!evil@evil.example NOTICE alice :CHALLENGE abc HMAC-SHA-256"); m == nil {
@@ -378,10 +378,10 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 	assertNoSecret(t, replies...)
-	if got := env.Host.Setting(user, network, keyUsername); got != account {
+	if got := env.Host.Setting(user, network, KeyUsername); got != account {
 		t.Fatalf("username = %q", got)
 	}
-	if got := env.Host.Setting(user, network, keyPassword); got != secret {
+	if got := env.Host.Setting(user, network, KeyPassword); got != secret {
 		t.Fatal("password not stored")
 	}
 	if _, err := env.Command(user, "", false, "qauth", "set", "-network", "nope", account, secret); err == nil {
@@ -412,7 +412,7 @@ func TestCommands(t *testing.T) {
 	if _, err := env.Command(user, network, false, "qauth", "clear"); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if env.Host.Setting(user, network, keyUsername) != "" || env.Host.Setting(user, network, keyPassword) != "" {
+	if env.Host.Setting(user, network, KeyUsername) != "" || env.Host.Setting(user, network, KeyPassword) != "" {
 		t.Fatal("credentials not cleared")
 	}
 }
@@ -426,7 +426,7 @@ func TestRegistered(t *testing.T) {
 func TestPanelsAndActions(t *testing.T) {
 	env, p := newEnv(t)
 	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
-	p.now = func() time.Time { return now }
+	p.nowFn = func() time.Time { return now }
 	ctx := context.Background()
 	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
 
@@ -449,8 +449,8 @@ func TestPanelsAndActions(t *testing.T) {
 		t.Fatal("login without credentials succeeded")
 	}
 
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	// Login action fails while disconnected.
 	if _, err := env.Manager.RunAction(ctx, pluginName, "login", netReq); err == nil {
@@ -507,8 +507,8 @@ func TestPanelsAndActions(t *testing.T) {
 
 func TestResumedDoesNotLogIn(t *testing.T) {
 	env, p := newEnv(t)
-	set(t, env, keyUsername, "alice")
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, "alice")
+	set(t, env, KeyPassword, secret)
 
 	if holds := env.Resumed(user, network, "alice"); holds != 0 {
 		t.Fatalf("holds = %d, want 0", holds)
@@ -517,7 +517,7 @@ func TestResumedDoesNotLogIn(t *testing.T) {
 		t.Fatalf("unexpected sends: %v", lines(sent))
 	}
 	p.mu.Lock()
-	s := p.sessions[sessionKey(user, network)]
+	s := p.sessions[plugin.UserNetwork{User: user, Network: network}]
 	p.mu.Unlock()
 	if s == nil || s.phase != phaseIdle || s.nick != "alice" {
 		t.Fatalf("session = %+v, want idle and tracking the nick", s)
@@ -527,8 +527,8 @@ func TestResumedDoesNotLogIn(t *testing.T) {
 func TestLiveLoadedWithoutReconnect(t *testing.T) {
 	env, _ := newEnv(t)
 	ctx := context.Background()
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	// Simulate an already-connected upstream without OnUpstreamConnected.
 	env.Backend.UpstreamNicks[user+"/"+network] = "alice"
@@ -561,8 +561,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 	// Login action on a fresh plugin instance also works without reconnect.
 	env2, _ := newEnv(t)
-	set(t, env2, keyUsername, account)
-	set(t, env2, keyPassword, secret)
+	set(t, env2, KeyUsername, account)
+	set(t, env2, KeyPassword, secret)
 	env2.Backend.UpstreamNicks[user+"/"+network] = "alice"
 	if _, err := env2.Manager.RunAction(ctx, pluginName, "login", netReq); err != nil {
 		t.Fatalf("login action: %v", err)
@@ -573,8 +573,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 	// Upstream Q notice on a fresh instance creates session and triggers re-auth.
 	env3, _ := newEnv(t)
-	set(t, env3, keyUsername, account)
-	set(t, env3, keyPassword, secret)
+	set(t, env3, KeyUsername, account)
+	set(t, env3, KeyPassword, secret)
 	env3.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
 		User:    user,
 		Network: network,
@@ -588,8 +588,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 func TestModeCombinedStringsAndOutsidePhaseHide(t *testing.T) {
 	env, p := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Upstream(user, network, qPrefix+" NOTICE alice :CHALLENGE abc HMAC-SHA-256")
@@ -608,7 +608,7 @@ func TestModeCombinedStringsAndOutsidePhaseHide(t *testing.T) {
 		t.Fatal("-i+x failed to release joins")
 	}
 	p.mu.Lock()
-	hidden := p.sessions[sessionKey(user, network)].hidden
+	hidden := p.sessions[plugin.UserNetwork{User: user, Network: network}].hidden
 	p.mu.Unlock()
 	if !hidden {
 		t.Fatal("s.hidden = false after -i+x")
@@ -617,7 +617,7 @@ func TestModeCombinedStringsAndOutsidePhaseHide(t *testing.T) {
 	// Removing -x outside phaseHide updates s.hidden to false.
 	env.Upstream(user, network, ":alice!a@host MODE alice :-x")
 	p.mu.Lock()
-	hidden = p.sessions[sessionKey(user, network)].hidden
+	hidden = p.sessions[plugin.UserNetwork{User: user, Network: network}].hidden
 	p.mu.Unlock()
 	if hidden {
 		t.Fatal("s.hidden remained true after -x outside phaseHide")
@@ -626,8 +626,8 @@ func TestModeCombinedStringsAndOutsidePhaseHide(t *testing.T) {
 
 func TestHelpAuthenticateDoesNotTriggerReauth(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 
 	// Connected via resume (phaseIdle, not phaseDone).
 	env.Resumed(user, network, "alice")
@@ -649,10 +649,10 @@ func TestHelpAuthenticateDoesNotTriggerReauth(t *testing.T) {
 func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	env, p := newEnv(t)
 	now := time.Unix(2000, 0)
-	p.now = func() time.Time { return now }
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyMethod, "plain")
+	p.nowFn = func() time.Time { return now }
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyMethod, "plain")
 
 	env.Connected(user, network, "alice")
 	env.Backend.Sent()
@@ -663,7 +663,7 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		}
 	}
 	p.mu.Lock()
-	count := len(p.sessions[sessionKey(user, network)].echoes)
+	count := len(p.sessions[plugin.UserNetwork{User: user, Network: network}].echoes)
 	p.mu.Unlock()
 	if count > services.MaxEchoes {
 		t.Fatalf("echoes count = %d, exceeds cap %d", count, services.MaxEchoes)
@@ -673,15 +673,15 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		t.Fatalf("clear: %v", err)
 	}
 	p.mu.Lock()
-	count = len(p.sessions[sessionKey(user, network)].echoes)
+	count = len(p.sessions[plugin.UserNetwork{User: user, Network: network}].echoes)
 	p.mu.Unlock()
 	if count != 0 {
 		t.Fatalf("echoes not cleared on qauth clear: %d", count)
 	}
 
 	// Entries expire after services.EchoTTL.
-	set(t, env, keyUsername, account)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyUsername, account)
+	set(t, env, KeyPassword, secret)
 	if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
 		t.Fatal(err)
 	}

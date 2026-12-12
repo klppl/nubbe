@@ -41,13 +41,24 @@ const EnabledKey = "enabled"
 // Setting declares a user-editable plugin setting. Settings are shown in the
 // web admin UI and managed with the BouncerServ "plugin" command.
 type Setting struct {
-	Key     string
-	Label   string
-	Help    string
-	Type    SettingType
-	Scope   Scope
-	Options []string // for SettingSelect
-	Default string
+	Key string
+	// LegacyKey is a previous public spelling and the existing storage key
+	// for a renamed setting. Both public spellings address the same value.
+	LegacyKey string
+	Label     string
+	Help      string
+	Type      SettingType
+	Scope     Scope
+	Options   []string // for SettingSelect
+	Default   string
+}
+
+// StorageKey returns the backing key for this setting.
+func (s Setting) StorageKey() string {
+	if s.LegacyKey != "" {
+		return s.LegacyKey
+	}
+	return s.Key
 }
 
 // SettingsProvider is implemented by plugins that declare user settings.

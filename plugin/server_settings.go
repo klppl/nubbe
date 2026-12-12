@@ -28,7 +28,7 @@ func newPluginEntry(reg *Registry, pc PluginConfig, configure bool) (*pluginEntr
 	if configure {
 		if c, ok := p.(Configurable); ok {
 			if err := c.Configure(cloneConfig(pc.Config)); err != nil {
-				return nil, fmt.Errorf("plugin: configuring %q: %w", pc.Name, err)
+				return nil, fmt.Errorf("%s: %w", pc.Name, err)
 			}
 		} else if len(pc.Config) > 0 {
 			return nil, fmt.Errorf("plugin: %q does not accept configuration", pc.Name)

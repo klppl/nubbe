@@ -641,6 +641,11 @@ character.
 	network, per-network settings, data and actions use that network unless
 	*-network* is given.
 
+	The _nickserv_ setting *keep-nick* also accepts *keepnick*. The
+	_qauth_ setting *hide-host* also accepts *hidehost*. Both spellings
+	address the same stored setting. Earlier plugin action keys still
+	work in requests from open forms and scripts.
+
 *network create* *-addr* <addr> [options...]
 	Connect to a new network at _addr_. _-addr_ is mandatory.
 

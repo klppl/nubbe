@@ -273,7 +273,7 @@ func TestPanelsAndActions(t *testing.T) {
 	}
 	var forgetAll *plugin.Action
 	for i := range actions {
-		if actions[i].Key == "forget-all" {
+		if actions[i].Key == "clear" {
 			forgetAll = &actions[i]
 		}
 	}

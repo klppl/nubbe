@@ -424,7 +424,7 @@ func (ctx *serviceContext) pluginHasAction(name, action string, net *network) bo
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(ui.Actions, func(a adminapi.PluginAction) bool { return a.Key == action })
+	return slices.ContainsFunc(ui.Actions, func(a adminapi.PluginAction) bool { return a.MatchesKey(action) })
 }
 
 // runOwnPluginCommand runs one of the plugin's BouncerServ commands.

@@ -28,13 +28,19 @@ type PluginPanel struct {
 // PluginAction is an action exposed by a plugin (see plugin.Action). Fields
 // reuse PluginSetting; their Scope is empty.
 type PluginAction struct {
-	Key     string
-	Label   string
-	Help    string
-	Scope   string // user, network or server
-	Fields  []PluginSetting
-	Confirm string
-	Danger  bool
+	Key       string
+	LegacyKey string
+	Label     string
+	Help      string
+	Scope     string // user, network or server
+	Fields    []PluginSetting
+	Confirm   string
+	Danger    bool
+}
+
+// MatchesKey reports whether key names this action in a current or older form.
+func (a PluginAction) MatchesKey(key string) bool {
+	return a.Key == key || (a.LegacyKey != "" && a.LegacyKey == key)
 }
 
 // PluginUI holds the panels and actions of one plugin for one scope.

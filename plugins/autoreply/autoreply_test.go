@@ -343,7 +343,7 @@ func TestDedupCapEvictsOldestAndStillDeduplicatesNewSenders(t *testing.T) {
 	}
 
 	inst.mu.Lock()
-	seen := inst.replied[userNet{"alice", "libera"}]
+	seen := inst.replied[plugin.UserNetwork{User: "alice", Network: "libera"}]
 	_, hasS1 := seen["s1"]
 	_, hasS4 := seen["s4"]
 	size := len(seen)
@@ -355,8 +355,8 @@ func TestDedupCapEvictsOldestAndStillDeduplicatesNewSenders(t *testing.T) {
 	// Disconnecting clears the reply and rate-limit state.
 	env.Manager.UpstreamDisconnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera"})
 	inst.mu.Lock()
-	_, hasSentAt := inst.sentAt[userNet{"alice", "libera"}]
-	_, hasReplied := inst.replied[userNet{"alice", "libera"}]
+	_, hasSentAt := inst.sentAt[plugin.UserNetwork{User: "alice", Network: "libera"}]
+	_, hasReplied := inst.replied[plugin.UserNetwork{User: "alice", Network: "libera"}]
 	inst.mu.Unlock()
 	if hasSentAt || hasReplied {
 		t.Fatalf("disconnect leaked state: sentAt=%v replied=%v", hasSentAt, hasReplied)

@@ -23,6 +23,10 @@ import (
 )
 
 const (
+	KeyServerKeyword = "keyword"
+)
+
+const (
 	pluginName = "highlight"
 
 	KeyKeywords        = "keywords"
@@ -112,14 +116,14 @@ func (p *Plugin) Description() string {
 }
 
 // ServerSettings declares server-wide options accepted by Configure.
-func (*Plugin) ServerSettings() []plugin.Setting {
+func (p *Plugin) ServerSettings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: "keyword", Label: "Keywords", Type: plugin.SettingList, Default: "", Help: "Server-wide keywords applied to every user."},
+		{Key: KeyServerKeyword, Label: "Keywords", Type: plugin.SettingList, Default: "", Help: "Server-wide keywords applied to every user."},
 	}
 }
 
 // Settings declares per-user and per-network highlight settings.
-func (*Plugin) Settings() []plugin.Setting {
+func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
 		{
 			Key:   KeyKeywords,
@@ -188,12 +192,12 @@ func (*Plugin) Settings() []plugin.Setting {
 func (p *Plugin) Configure(cfg map[string][]string) error {
 	p.keywords = nil
 	for key, vals := range cfg {
-		if key != "keyword" {
-			return fmt.Errorf("highlight: unknown config key %q", key)
+		if key != KeyServerKeyword {
+			return fmt.Errorf("unknown config key %q", key)
 		}
 		for _, v := range vals {
 			if strings.TrimSpace(v) == "" {
-				return fmt.Errorf("highlight: empty keyword")
+				return fmt.Errorf("empty keyword")
 			}
 			p.keywords = append(p.keywords, keyword{
 				raw:   v,

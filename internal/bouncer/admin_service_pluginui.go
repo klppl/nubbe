@@ -129,12 +129,13 @@ func pluginPanelToAPI(p plugin.Panel) adminapi.PluginPanel {
 
 func pluginActionToAPI(a plugin.Action) adminapi.PluginAction {
 	out := adminapi.PluginAction{
-		Key:     a.Key,
-		Label:   a.Label,
-		Help:    a.Help,
-		Scope:   string(a.Scope),
-		Confirm: a.Confirm,
-		Danger:  a.Danger,
+		Key:       a.Key,
+		LegacyKey: a.LegacyKey,
+		Label:     a.Label,
+		Help:      a.Help,
+		Scope:     string(a.Scope),
+		Confirm:   a.Confirm,
+		Danger:    a.Danger,
 	}
 	for _, f := range a.Fields {
 		st := pluginSettingFromDecl(f)

@@ -39,12 +39,12 @@ const (
 
 // Setting keys.
 const (
-	keyPassword = "password"
-	keyAccount  = "account"
-	keyService  = "service"
-	keyGhost    = "ghost"
-	keyKeepnick = "keepnick"
-	keyNick     = "nick"
+	KeyPassword = "password"
+	KeyAccount  = "account"
+	KeyService  = "service"
+	KeyGhost    = "ghost"
+	KeyKeepNick = "keep-nick"
+	KeyNick     = "nick"
 )
 
 // storeNick is the Store key of the learned desired nick.
@@ -86,11 +86,11 @@ type Plugin struct {
 	plugin.NoopConnectionHook
 	mu       sync.Mutex
 	host     plugin.HostRef
-	sessions map[string]*session
+	sessions map[plugin.UserNetwork]*session
 
 	identifyTimeout time.Duration
 	ghostDelay      time.Duration
-	now             func() time.Time
+	nowFn           func() time.Time
 }
 
 var (
@@ -109,10 +109,10 @@ var (
 // New returns a new nickserv plugin.
 func New() plugin.Plugin {
 	return &Plugin{
-		sessions:        make(map[string]*session),
+		sessions:        make(map[plugin.UserNetwork]*session),
 		identifyTimeout: defaultIdentifyTimeout,
 		ghostDelay:      defaultGhostDelay,
-		now:             time.Now,
+		nowFn:           time.Now,
 	}
 }
 
@@ -135,16 +135,14 @@ func (p *Plugin) Description() string {
 // Settings implements plugin.SettingsProvider.
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: keyPassword, Label: "Password", Help: "NickServ password. Prefer SASL if the network supports it", Type: plugin.SettingSecret, Scope: plugin.ScopeNetwork},
-		{Key: keyAccount, Label: "Account", Help: "Services account (default: your desired nick)", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
-		{Key: keyService, Label: "Service nick", Help: "Nick of the services bot", Type: plugin.SettingText, Scope: plugin.ScopeNetwork, Default: "NickServ"},
-		{Key: keyGhost, Label: "Ghost", Help: "On connect, GHOST your desired nick if someone holds it and switch to it", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
-		{Key: keyKeepnick, Label: "Keep nick", Help: "Reclaim your desired nick as soon as its holder quits or changes nick", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
-		{Key: keyNick, Label: "Desired nick", Help: "Default: learned from your first connection and from /nick", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
+		{Key: KeyPassword, Label: "Password", Help: "NickServ password. Prefer SASL if the network supports it", Type: plugin.SettingSecret, Scope: plugin.ScopeNetwork},
+		{Key: KeyAccount, Label: "Account", Help: "Services account (default: your desired nick)", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
+		{Key: KeyService, Label: "Service nick", Help: "Nick of the services bot", Type: plugin.SettingText, Scope: plugin.ScopeNetwork, Default: "NickServ"},
+		{Key: KeyGhost, Label: "Ghost", Help: "On connect, GHOST your desired nick if someone holds it and switch to it", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
+		{Key: KeyKeepNick, LegacyKey: "keepnick", Label: "Keep nick", Help: "Reclaim your desired nick as soon as its holder quits or changes nick", Type: plugin.SettingBool, Scope: plugin.ScopeNetwork, Default: "true"},
+		{Key: KeyNick, Label: "Desired nick", Help: "Default: learned from your first connection and from /nick", Type: plugin.SettingText, Scope: plugin.ScopeNetwork},
 	}
 }
-
-func sessionKey(user, network string) string { return user + "\x00" + network }
 
 func nickEqual(a, b string) bool { return ircutil.Fold(a) == ircutil.Fold(b) }
 
@@ -174,7 +172,7 @@ func storeAsync(h plugin.Host, user, network, key, value string) {
 // desiredNick returns the nick the user wants on the network: the "nick"
 // setting, else the learned one. If none was learned yet, current is learned.
 func desiredNick(h plugin.Host, user, network, current string) string {
-	if n := h.Setting(user, network, keyNick); n != "" {
+	if n := h.Setting(user, network, KeyNick); n != "" {
 		return n
 	}
 	if n, ok := h.Store().Get(user, network, storeNick); ok && n != "" {
@@ -187,7 +185,7 @@ func desiredNick(h plugin.Host, user, network, current string) string {
 }
 
 func (s *session) account(user, network string) string {
-	if a := s.host.Setting(user, network, keyAccount); a != "" {
+	if a := s.host.Setting(user, network, KeyAccount); a != "" {
 		return a
 	}
 	return s.desired
@@ -202,7 +200,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 		desired: desiredNick(ev.Host, ev.User, ev.Network, ev.Nick),
 	}
 	// A session resumed by nubbe-engine is still identified: only track it
-	hasPassword := !ev.Resumed && ev.Host.Setting(ev.User, ev.Network, keyPassword) != ""
+	hasPassword := !ev.Resumed && ev.Host.Setting(ev.User, ev.Network, KeyPassword) != ""
 	var release func()
 	if hasPassword {
 		release = ev.HoldJoins()
@@ -210,7 +208,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	key := sessionKey(ev.User, ev.Network)
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	if old := p.sessions[key]; old != nil {
 		old.stop()
 	}
@@ -220,7 +218,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	}
 	s.release = release
 	p.identifyLocked(ev.User, ev.Network, s)
-	if s.phase != phaseFailed && s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.SettingBool(ev.User, ev.Network, keyGhost) {
+	if s.phase != phaseFailed && s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.SettingBool(ev.User, ev.Network, KeyGhost) {
 		p.ghostLocked(ev.User, ev.Network, s)
 	}
 }
@@ -229,7 +227,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	key := sessionKey(ev.User, ev.Network)
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	if s := p.sessions[key]; s != nil {
 		s.stop()
 		delete(p.sessions, key)
@@ -247,23 +245,23 @@ func (s *session) stop() {
 }
 
 func (p *Plugin) toService(user, network string, s *session, text string) bool {
-	service := s.host.Setting(user, network, keyService)
+	service := s.host.Setting(user, network, KeyService)
 	if !validServiceNick(service) {
 		s.host.Logger().Warn("nickserv: refusing to send credentials to invalid service nick", "user", user, "network", network, "service", service)
 		return false
 	}
-	if err := s.echoes.Send(s.host, user, network, service, text, p.now()); err != nil {
+	if err := s.echoes.Send(s.host, user, network, service, text, p.nowFn()); err != nil {
 		s.host.Logger().Warn("nickserv: failed to message services", "user", user, "network", network, "err", err)
 	}
 	return true
 }
 
 func (p *Plugin) identifyLocked(user, network string, s *session) {
-	password := s.host.Setting(user, network, keyPassword)
+	password := s.host.Setting(user, network, KeyPassword)
 	if password == "" {
 		return
 	}
-	service := s.host.Setting(user, network, keyService)
+	service := s.host.Setting(user, network, KeyService)
 	if !validServiceNick(service) {
 		p.failLocked(user, network, s, fmt.Sprintf("invalid service nick %q", service))
 		return
@@ -305,7 +303,7 @@ func (p *Plugin) releaseIfReadyLocked(s *session) {
 
 func (p *Plugin) endIdentifyLocked(s *session, ph phase) {
 	s.phase = ph
-	s.lastResultAt = p.now()
+	s.lastResultAt = p.nowFn()
 	s.gen++
 	if s.timer != nil {
 		s.timer.Stop()
@@ -338,7 +336,7 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 // ghostLocked asks services to disconnect whoever holds the desired nick,
 // then switches to it once services confirm or after ghostDelay.
 func (p *Plugin) ghostLocked(user, network string, s *session) {
-	password := s.host.Setting(user, network, keyPassword)
+	password := s.host.Setting(user, network, KeyPassword)
 	if !p.toService(user, network, s, "GHOST "+s.desired+" "+password) {
 		return
 	}
@@ -352,7 +350,7 @@ func (p *Plugin) ghostLocked(user, network string, s *session) {
 	s.ghostTimer = time.AfterFunc(p.ghostDelay, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.sessions[sessionKey(user, network)] == s && s.ghostGen == ghostGen {
+		if p.sessions[plugin.UserNetwork{User: user, Network: network}] == s && s.ghostGen == ghostGen {
 			s.ghostTimer = nil
 			if s.desired == desired {
 				p.reclaimLocked(user, network, s, true)
@@ -368,7 +366,7 @@ func (p *Plugin) reclaimLocked(user, network string, s *session, force bool) {
 	if s.desired == "" || nickEqual(s.nick, s.desired) {
 		return
 	}
-	now := p.now()
+	now := p.nowFn()
 	if !force && !s.lastReclaim.IsZero() && now.Sub(s.lastReclaim) < reclaimInterval {
 		return
 	}
@@ -411,7 +409,7 @@ func containsAny(s string, subs []string) bool {
 }
 
 func (p *Plugin) ensureSessionLocked(h plugin.Host, user, network, nick string) *session {
-	key := sessionKey(user, network)
+	key := plugin.UserNetwork{User: user, Network: network}
 	if s := p.sessions[key]; s != nil {
 		if s.nick == "" && nick != "" {
 			s.nick = nick
@@ -446,7 +444,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if s == nil {
 		return plugin.Continue
 	}
-	keepnick := func() bool { return s.host.SettingBool(ev.User, ev.Network, keyKeepnick) }
+	keepnick := func() bool { return s.host.SettingBool(ev.User, ev.Network, KeyKeepNick) }
 
 	switch msg.Command {
 	case "NICK":
@@ -457,7 +455,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			s.nick = msg.Params[0]
 			if s.pendingNick != "" && nickEqual(s.nick, s.pendingNick) {
 				s.pendingNick = ""
-				if s.host.Setting(ev.User, ev.Network, keyNick) == "" {
+				if s.host.Setting(ev.User, ev.Network, KeyNick) == "" {
 					s.desired = s.nick
 					if cur, _ := s.host.Store().Get(ev.User, ev.Network, storeNick); cur != s.nick {
 						storeAsync(s.host, ev.User, ev.Network, storeNick, s.nick)
@@ -492,7 +490,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			p.endIdentifyLocked(s, phaseIdentified)
 		} else if s.phase != phaseIdentified {
 			s.phase = phaseIdentified
-			s.lastResultAt = p.now()
+			s.lastResultAt = p.nowFn()
 		}
 		return plugin.Continue
 	case "PRIVMSG", "NOTICE":
@@ -505,11 +503,11 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	text := msg.Params[1]
 
 	// echo-message copy of something we sent: it contains the password.
-	if nickEqual(msg.Prefix.Name, s.nick) && s.echoes.Consume(text, p.now()) {
+	if nickEqual(msg.Prefix.Name, s.nick) && s.echoes.Consume(text, p.nowFn()) {
 		return plugin.Drop
 	}
 
-	if !nickEqual(msg.Prefix.Name, s.host.Setting(ev.User, ev.Network, keyService)) {
+	if !nickEqual(msg.Prefix.Name, s.host.Setting(ev.User, ev.Network, KeyService)) {
 		return plugin.Continue
 	}
 	lower := strings.ToLower(text)
@@ -519,7 +517,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 			p.endIdentifyLocked(s, phaseIdentified)
 		} else {
 			s.phase = phaseIdentified
-			s.lastResultAt = p.now()
+			s.lastResultAt = p.nowFn()
 		}
 	case s.phase == phaseIdentifying && containsAny(lower, failureMarkers):
 		p.failLocked(ev.User, ev.Network, s, strings.TrimSpace(text))
@@ -530,7 +528,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		p.reclaimLocked(ev.User, ev.Network, s, true)
 		s.ghostGen++
 		ghostGen := s.ghostGen
-		key := sessionKey(ev.User, ev.Network)
+		key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 		s.ghostTimer = time.AfterFunc(p.ghostDelay, func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -551,7 +549,7 @@ func (p *Plugin) OnDownstreamMessage(_ context.Context, ev *plugin.MessageEvent)
 	if msg.Command != "NICK" || len(msg.Params) == 0 || ev.Network == "" || msg.Params[0] == "" {
 		return plugin.Continue
 	}
-	if ev.Host.Setting(ev.User, ev.Network, keyNick) != "" {
+	if ev.Host.Setting(ev.User, ev.Network, KeyNick) != "" {
 		return plugin.Continue
 	}
 	nick := msg.Params[0]
@@ -583,12 +581,12 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	}
 	h := cc.Host
 	pw := "not set"
-	if h.Setting(cc.User, network, keyPassword) != "" {
+	if h.Setting(cc.User, network, KeyPassword) != "" {
 		pw = "set"
 	}
 
 	p.mu.Lock()
-	s := p.sessions[sessionKey(cc.User, network)]
+	s := p.sessions[plugin.UserNetwork{User: cc.User, Network: network}]
 	liveNick := ""
 	connected := s != nil
 	if !connected {
@@ -596,7 +594,7 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	} else {
 		liveNick = s.nick
 	}
-	desired := h.Setting(cc.User, network, keyNick)
+	desired := h.Setting(cc.User, network, KeyNick)
 	if desired == "" && s != nil {
 		desired = s.desired
 	}
@@ -606,7 +604,7 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	if desired == "" {
 		desired = liveNick
 	}
-	account := h.Setting(cc.User, network, keyAccount)
+	account := h.Setting(cc.User, network, KeyAccount)
 	if account == "" {
 		account = desired
 	}
@@ -635,17 +633,17 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 		account = "(unknown)"
 	}
 	cc.Reply(fmt.Sprintf("nickserv on %s: password %s, account %s, service %s, desired nick %s, ghost %s, keepnick %s",
-		network, pw, account, h.Setting(cc.User, network, keyService), desired,
-		h.Setting(cc.User, network, keyGhost), h.Setting(cc.User, network, keyKeepnick)))
+		network, pw, account, h.Setting(cc.User, network, KeyService), desired,
+		h.Setting(cc.User, network, KeyGhost), h.Setting(cc.User, network, KeyKeepNick)))
 	cc.Reply("state: " + state)
 	return nil
 }
 
 func (p *Plugin) identifyNow(h plugin.Host, user, network string) (string, error) {
-	if h.Setting(user, network, keyPassword) == "" {
+	if h.Setting(user, network, KeyPassword) == "" {
 		return "", fmt.Errorf("no password saved for %s: set the password first", network)
 	}
-	if service := h.Setting(user, network, keyService); !validServiceNick(service) {
+	if service := h.Setting(user, network, KeyService); !validServiceNick(service) {
 		return "", fmt.Errorf("invalid service nick %q: must be a single nick without spaces, commas, or channel prefixes", service)
 	}
 	p.mu.Lock()
@@ -665,7 +663,7 @@ func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error)
 	if s == nil {
 		return "", fmt.Errorf("%s is not connected", network)
 	}
-	if n := h.Setting(user, network, keyNick); n != "" {
+	if n := h.Setting(user, network, KeyNick); n != "" {
 		s.desired = n
 	} else if s.desired == "" {
 		if learned, ok := h.Store().Get(user, network, storeNick); ok && learned != "" {
@@ -678,8 +676,8 @@ func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error)
 	if nickEqual(s.nick, s.desired) {
 		return "Already using desired nick " + s.nick, nil
 	}
-	if h.SettingBool(user, network, keyGhost) && h.Setting(user, network, keyPassword) != "" {
-		if service := h.Setting(user, network, keyService); !validServiceNick(service) {
+	if h.SettingBool(user, network, KeyGhost) && h.Setting(user, network, KeyPassword) != "" {
+		if service := h.Setting(user, network, KeyService); !validServiceNick(service) {
 			return "", fmt.Errorf("invalid service nick %q: must be a single nick without spaces, commas, or channel prefixes", service)
 		}
 		p.ghostLocked(user, network, s)
@@ -713,7 +711,7 @@ func (p *Plugin) cmdSet(ctx context.Context, cc *plugin.CommandContext, args []s
 	if len(args) != 1 {
 		return fmt.Errorf("usage: nickserv set [-network <name>] <password>")
 	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyPassword, args[0]); err != nil {
+	if err := cc.Host.SetSetting(ctx, cc.User, network, KeyPassword, args[0]); err != nil {
 		return err
 	}
 	cc.Reply("nickserv: saved the password for " + network + "; it is used on the next connect (or run \"nickserv identify\")")
@@ -728,11 +726,11 @@ func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args [
 	if len(args) != 0 {
 		return fmt.Errorf("usage: nickserv clear [-network <name>]")
 	}
-	if err := cc.Host.SetSetting(ctx, cc.User, network, keyPassword, ""); err != nil {
+	if err := cc.Host.SetSetting(ctx, cc.User, network, KeyPassword, ""); err != nil {
 		return err
 	}
 	p.mu.Lock()
-	if s := p.sessions[sessionKey(cc.User, network)]; s != nil {
+	if s := p.sessions[plugin.UserNetwork{User: cc.User, Network: network}]; s != nil {
 		s.echoes = nil
 	}
 	p.mu.Unlock()
@@ -751,7 +749,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	}
 
 	p.mu.Lock()
-	s := p.sessions[sessionKey(req.User, req.Network)]
+	s := p.sessions[plugin.UserNetwork{User: req.User, Network: req.Network}]
 	liveNick := ""
 	connected := s != nil
 	if !connected {
@@ -759,7 +757,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	} else {
 		liveNick = s.nick
 	}
-	desired := h.Setting(req.User, req.Network, keyNick)
+	desired := h.Setting(req.User, req.Network, KeyNick)
 	if desired == "" && s != nil {
 		desired = s.desired
 	}
@@ -769,7 +767,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if desired == "" {
 		desired = liveNick
 	}
-	account := h.Setting(req.User, req.Network, keyAccount)
+	account := h.Setting(req.User, req.Network, KeyAccount)
 	if account == "" {
 		account = desired
 	}

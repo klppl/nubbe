@@ -30,13 +30,14 @@ type PluginPanel struct {
 // PluginAction is an action of a plugin. Fields reuse PluginSetting with an
 // empty scope; secret fields never carry a default.
 type PluginAction struct {
-	Key     string          `json:"key"`
-	Label   string          `json:"label,omitempty"`
-	Help    string          `json:"help,omitempty"`
-	Scope   string          `json:"scope"`
-	Fields  []PluginSetting `json:"fields"`
-	Confirm string          `json:"confirm,omitempty"`
-	Danger  bool            `json:"danger,omitempty"`
+	Key       string          `json:"key"`
+	LegacyKey string          `json:"legacy_key,omitempty"`
+	Label     string          `json:"label,omitempty"`
+	Help      string          `json:"help,omitempty"`
+	Scope     string          `json:"scope"`
+	Fields    []PluginSetting `json:"fields"`
+	Confirm   string          `json:"confirm,omitempty"`
+	Danger    bool            `json:"danger,omitempty"`
 }
 
 // PluginUI is the body of GET .../plugins/{name}/ui.
@@ -70,7 +71,7 @@ func FromPluginUI(ui adminapi.PluginUI) PluginUI {
 		out.Panels = append(out.Panels, dp)
 	}
 	for _, a := range ui.Actions {
-		da := PluginAction{Key: a.Key, Label: a.Label, Help: a.Help, Scope: a.Scope, Fields: []PluginSetting{}, Confirm: a.Confirm, Danger: a.Danger}
+		da := PluginAction{Key: a.Key, LegacyKey: a.LegacyKey, Label: a.Label, Help: a.Help, Scope: a.Scope, Fields: []PluginSetting{}, Confirm: a.Confirm, Danger: a.Danger}
 		for _, f := range a.Fields {
 			ps := PluginSetting(f)
 			ps.Options = slices.Clone(ps.Options)
@@ -98,7 +99,7 @@ func (ui PluginUI) toAPI() *adminapi.PluginUI {
 		out.Panels = append(out.Panels, ap)
 	}
 	for _, a := range ui.Actions {
-		aa := adminapi.PluginAction{Key: a.Key, Label: a.Label, Help: a.Help, Scope: a.Scope, Confirm: a.Confirm, Danger: a.Danger}
+		aa := adminapi.PluginAction{Key: a.Key, LegacyKey: a.LegacyKey, Label: a.Label, Help: a.Help, Scope: a.Scope, Confirm: a.Confirm, Danger: a.Danger}
 		for _, f := range a.Fields {
 			ps := adminapi.PluginSetting(f)
 			ps.Options = slices.Clone(ps.Options)

@@ -42,7 +42,7 @@ func newEnv(t *testing.T) (*plugintest.Env, *Plugin, *clock) {
 		p = New().(*Plugin)
 		p.writeInterval = time.Hour
 		p.flushInterval = time.Hour
-		p.now = clk.Now
+		p.nowFn = clk.Now
 		return p
 	}, nil)
 	env.Backend.NetworkNames[user] = []string{network}
@@ -101,7 +101,7 @@ func TestAddListDel(t *testing.T) {
 		t.Fatalf("watch add invalid nick: err = %v, want invalid nick error", err)
 	}
 	cmd(t, env, "watch", "add", "Bob", "carol", "bob")
-	if got := env.Host.Setting(user, network, keyNicks); got != "Bob\ncarol" {
+	if got := env.Host.Setting(user, network, KeyNicks); got != "Bob\ncarol" {
 		t.Fatalf("nicks = %q", got)
 	}
 	if s := cmd(t, env, "watch", "add", "BOB"); !strings.Contains(s, "nothing to add") {
@@ -112,7 +112,7 @@ func TestAddListDel(t *testing.T) {
 		t.Fatalf("list = %q", s)
 	}
 	cmd(t, env, "watch", "del", "bob")
-	if got := env.Host.Setting(user, network, keyNicks); got != "carol" {
+	if got := env.Host.Setting(user, network, KeyNicks); got != "carol" {
 		t.Fatalf("nicks = %q", got)
 	}
 	if _, err := env.Command(user, "", false, "watch", "list"); err == nil {
@@ -182,7 +182,7 @@ func TestEventsAndNotices(t *testing.T) {
 	}
 
 	// notify off: still recorded, no notice.
-	if err := env.Host.SetSetting(context.Background(), user, network, keyNotify, "false"); err != nil {
+	if err := env.Host.SetSetting(context.Background(), user, network, KeyNotify, "false"); err != nil {
 		t.Fatal(err)
 	}
 	env.Upstream(user, network, ":bob!b@host JOIN #quiet")
@@ -308,7 +308,7 @@ func TestPanelsAndActions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("remove action: %v", err)
 	}
-	if got := env.Host.Setting(user, network, keyNicks); got != "carol" {
+	if got := env.Host.Setting(user, network, KeyNicks); got != "carol" {
 		t.Fatalf("nicks after remove = %q, want carol", got)
 	}
 	if _, ok := stored(t, env, "bob"); ok {
@@ -396,7 +396,7 @@ func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
 		p = New().(*Plugin)
 		p.writeInterval = time.Hour
 		p.flushInterval = time.Hour
-		p.now = clk.Now
+		p.nowFn = clk.Now
 		return p
 	})
 	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: pluginName}}, plugin.Options{Registry: reg})
@@ -410,7 +410,7 @@ func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := mgr.HostFor(pluginName)
-	if err := host.SetSetting(ctx, user, network, keyNicks, "bob"); err != nil {
+	if err := host.SetSetting(ctx, user, network, KeyNicks, "bob"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -418,11 +418,11 @@ func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
 	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{
 		User: user, Network: network, Msg: irc.MustParseMessage(":bob!b@host JOIN #a"),
 	})
-	p.flush(func(cacheKey) bool { return true }, true, false, "")
+	p.flush(func(cacheKey) bool { return true }, true, false, plugin.UserNetwork{})
 	if _, ok := host.Store().Get(user, network, seenPrefix+"bob"); ok {
 		t.Fatal("unexpected stored value after failed flush")
 	}
-	p.flush(func(cacheKey) bool { return true }, true, false, "")
+	p.flush(func(cacheKey) bool { return true }, true, false, plugin.UserNetwork{})
 	if _, ok := host.Store().Get(user, network, seenPrefix+"bob"); !ok {
 		t.Fatal("dirty flag was lost after failed flush; retry did not persist")
 	}
@@ -435,7 +435,7 @@ func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
 	blockSet.Store(true)
 	flushDone := make(chan struct{})
 	go func() {
-		p.flush(func(cacheKey) bool { return true }, true, false, "")
+		p.flush(func(cacheKey) bool { return true }, true, false, plugin.UserNetwork{})
 		close(flushDone)
 	}()
 	<-enteredSet
@@ -472,7 +472,7 @@ func TestConcurrentWatchListEdits(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	got := splitNicks(env.Host.Setting(user, network, keyNicks))
+	got := splitNicks(env.Host.Setting(user, network, KeyNicks))
 	if len(got) != n {
 		t.Fatalf("concurrent addNicks lost entries: got %d (%v), want %d", len(got), got, n)
 	}

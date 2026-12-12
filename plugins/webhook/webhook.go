@@ -31,6 +31,20 @@ import (
 )
 
 const (
+	KeyURL                 = "url"
+	KeyFormat              = "format"
+	KeyWhen                = "when"
+	KeyHighlights          = "highlights"
+	KeyPrivate             = "private"
+	KeyKeywords            = "keywords"
+	KeyQuietHours          = "quiet-hours"
+	KeyQuietTimezone       = "quiet-timezone"
+	KeyNetworkURL          = "network-url"
+	KeyNetworkFormat       = "network-format"
+	KeyAllowPrivateTargets = "allow-private-targets"
+)
+
+const (
 	pluginName = "webhook"
 
 	defaultQueueSize            = 256
@@ -202,14 +216,14 @@ func (p *Plugin) Description() string {
 func (p *Plugin) Settings() []plugin.Setting {
 	return []plugin.Setting{
 		{
-			Key:   "url",
+			Key:   KeyURL,
 			Label: "Webhook URL",
 			Help:  "Target http:// or https:// URL for push notifications (write-only).",
 			Type:  plugin.SettingSecret,
 			Scope: plugin.ScopeUser,
 		},
 		{
-			Key:     "format",
+			Key:     KeyFormat,
 			Label:   "Payload format",
 			Help:    "Outbound request format: discord, slack, ntfy, or generic JSON.",
 			Type:    plugin.SettingSelect,
@@ -218,7 +232,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "generic",
 		},
 		{
-			Key:     "when",
+			Key:     KeyWhen,
 			Label:   "When to notify",
 			Help:    "Send notifications only when detached (no clients connected to the network) or always.",
 			Type:    plugin.SettingSelect,
@@ -227,7 +241,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "detached",
 		},
 		{
-			Key:     "highlights",
+			Key:     KeyHighlights,
 			Label:   "Notify on highlights",
 			Help:    "Notify when your current nick or a keyword is mentioned in a channel.",
 			Type:    plugin.SettingBool,
@@ -235,7 +249,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "true",
 		},
 		{
-			Key:     "private",
+			Key:     KeyPrivate,
 			Label:   "Notify on private messages",
 			Help:    "Notify on private PRIVMSG and NOTICE messages sent to your nick.",
 			Type:    plugin.SettingBool,
@@ -243,21 +257,21 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "true",
 		},
 		{
-			Key:   "keywords",
+			Key:   KeyKeywords,
 			Label: "Extra highlight keywords",
 			Help:  "Extra words or phrases to trigger highlights (one per line, case-insensitive, word boundary).",
 			Type:  plugin.SettingList,
 			Scope: plugin.ScopeUser,
 		},
 		{
-			Key:   "quiet-hours",
+			Key:   KeyQuietHours,
 			Label: "Quiet hours",
 			Help:  "Mute notifications during a daily window in 24-hour HH:MM-HH:MM format (for example 22:00-08:00; empty disables).",
 			Type:  plugin.SettingText,
 			Scope: plugin.ScopeUser,
 		},
 		{
-			Key:     "quiet-timezone",
+			Key:     KeyQuietTimezone,
 			Label:   "Quiet hours time zone",
 			Help:    "IANA time zone for quiet hours (for example UTC, Europe/Stockholm, America/New_York).",
 			Type:    plugin.SettingText,
@@ -265,14 +279,14 @@ func (p *Plugin) Settings() []plugin.Setting {
 			Default: "UTC",
 		},
 		{
-			Key:   "network-url",
+			Key:   KeyNetworkURL,
 			Label: "Network webhook URL override",
 			Help:  "Optional http:// or https:// URL for this network instead of your default webhook URL (write-only).",
 			Type:  plugin.SettingSecret,
 			Scope: plugin.ScopeNetwork,
 		},
 		{
-			Key:     "network-format",
+			Key:     KeyNetworkFormat,
 			Label:   "Network payload format override",
 			Help:    "Payload format override for this network (default inherits your user-wide format).",
 			Type:    plugin.SettingSelect,
@@ -284,9 +298,9 @@ func (p *Plugin) Settings() []plugin.Setting {
 }
 
 // Configure parses server-wide options from the plugin config block.
-func (*Plugin) ServerSettings() []plugin.Setting {
+func (p *Plugin) ServerSettings() []plugin.Setting {
 	return []plugin.Setting{
-		{Key: "allow-private-targets", Label: "Allow private targets", Type: plugin.SettingBool, Default: "false", Help: ""},
+		{Key: KeyAllowPrivateTargets, Label: "Allow private targets", Type: plugin.SettingBool, Default: "false", Help: ""},
 	}
 }
 
@@ -294,17 +308,17 @@ func (p *Plugin) Configure(cfg map[string][]string) error {
 	p.allowPrivate = false
 	for key, vals := range cfg {
 		switch key {
-		case "allow-private-targets":
+		case KeyAllowPrivateTargets:
 			if len(vals) != 1 {
-				return fmt.Errorf("webhook: allow-private-targets expects exactly one boolean value")
+				return fmt.Errorf("allow-private-targets expects exactly one boolean value")
 			}
 			v, err := strconv.ParseBool(strings.TrimSpace(vals[0]))
 			if err != nil {
-				return fmt.Errorf("webhook: invalid allow-private-targets %q: %w", vals[0], err)
+				return fmt.Errorf("invalid allow-private-targets %q: %w", vals[0], err)
 			}
 			p.allowPrivate = v
 		default:
-			return fmt.Errorf("webhook: unknown config key %q", key)
+			return fmt.Errorf("unknown config key %q", key)
 		}
 	}
 	return nil
@@ -536,7 +550,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			Scope: plugin.ScopeUser,
 		},
 		{
-			Key:   "set-header",
+			Key: "set", LegacyKey: "set-header",
 			Label: "Set custom HTTP header",
 			Help:  "Add or update a write-only HTTP header sent on every webhook request (for example Authorization).",
 			Scope: plugin.ScopeUser,
@@ -546,7 +560,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:    "del-header",
+			Key: "unset", LegacyKey: "del-header",
 			Label:  "Remove custom HTTP header",
 			Help:   "Remove a custom HTTP header.",
 			Scope:  plugin.ScopeUser,
@@ -565,7 +579,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:   "set-route",
+			Key: "add", LegacyKey: "set-route",
 			Label: "Set channel route",
 			Help:  "Route a channel (or glob like #ops-*) on this network to a dedicated webhook URL.",
 			Scope: plugin.ScopeNetwork,
@@ -577,7 +591,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:    "del-route",
+			Key: "remove", LegacyKey: "del-route",
 			Label:  "Remove channel route",
 			Help:   "Remove a per-channel webhook route on this network.",
 			Scope:  plugin.ScopeNetwork,
@@ -587,7 +601,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:   "set-header",
+			Key: "set", LegacyKey: "set-header",
 			Label: "Set network HTTP header",
 			Help:  "Add or override a write-only HTTP header for notifications on this network.",
 			Scope: plugin.ScopeNetwork,
@@ -597,7 +611,7 @@ func (p *Plugin) Actions() []plugin.Action {
 			},
 		},
 		{
-			Key:    "del-header",
+			Key: "unset", LegacyKey: "del-header",
 			Label:  "Remove network HTTP header",
 			Help:   "Remove a network-scoped custom HTTP header.",
 			Scope:  plugin.ScopeNetwork,
@@ -627,19 +641,19 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: fmt.Sprintf("Test notification delivered (HTTP %d)", status)}, nil
-	case "set-header":
+	case "set":
 		msg, err := p.setCustomHeader(ctx, h, req.User, network, req.Values["name"], req.Values["value"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "del-header":
+	case "unset":
 		msg, err := p.delCustomHeader(ctx, h, req.User, network, req.Values["name"])
 		if err != nil {
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "set-route":
+	case "add":
 		if req.Scope != plugin.ScopeNetwork {
 			return nil, plugin.ErrUnknownAction
 		}
@@ -656,7 +670,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 			return nil, err
 		}
 		return &plugin.ActionResult{Message: msg}, nil
-	case "del-route":
+	case "remove":
 		if req.Scope != plugin.ScopeNetwork {
 			return nil, plugin.ErrUnknownAction
 		}
@@ -858,7 +872,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	// Check attachment and quiet-hours conditions early.
-	when := ev.Host.Setting(ev.User, ev.Network, "when")
+	when := ev.Host.Setting(ev.User, ev.Network, KeyWhen)
 	if when != "always" && ev.Host.ClientCount(ev.User, ev.Network) > 0 {
 		return plugin.Continue
 	}
@@ -872,18 +886,18 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	isPrivate := curNick != "" && strings.EqualFold(target, curNick)
 	var kind string
 	if isPrivate {
-		if !ev.Host.SettingBool(ev.User, ev.Network, "private") {
+		if !ev.Host.SettingBool(ev.User, ev.Network, KeyPrivate) {
 			return plugin.Continue
 		}
 		kind = "private"
 	} else {
-		if !ev.Host.SettingBool(ev.User, ev.Network, "highlights") {
+		if !ev.Host.SettingBool(ev.User, ev.Network, KeyHighlights) {
 			return plugin.Continue
 		}
 		clean := ircutil.StripFormat(text)
 		matched := curNick != "" && ircutil.ContainsWordFold(clean, curNick)
 		if !matched {
-			for _, kw := range ev.Host.SettingList(ev.User, ev.Network, "keywords") {
+			for _, kw := range ev.Host.SettingList(ev.User, ev.Network, KeyKeywords) {
 				if ircutil.ContainsWordFold(clean, kw) {
 					matched = true
 					break

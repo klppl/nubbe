@@ -73,13 +73,14 @@ func userPluginInfo(manager *plugin.Manager, name string) (plugin.Info, error) {
 
 func pluginSettingFromDecl(st plugin.Setting) adminapi.PluginSetting {
 	return adminapi.PluginSetting{
-		Key:     st.Key,
-		Label:   st.Label,
-		Help:    st.Help,
-		Type:    string(st.Type),
-		Scope:   string(st.Scope),
-		Options: slices.Clone(st.Options),
-		Default: st.Default,
+		Key:       st.Key,
+		LegacyKey: st.LegacyKey,
+		Label:     st.Label,
+		Help:      st.Help,
+		Type:      string(st.Type),
+		Scope:     string(st.Scope),
+		Options:   slices.Clone(st.Options),
+		Default:   st.Default,
 	}
 }
 
@@ -131,7 +132,7 @@ func (s *adminService) ListUserPlugins(ctx context.Context, username string, net
 				continue
 			}
 			ups := adminapi.UserPluginSetting{PluginSetting: pluginSettingFromDecl(st)}
-			v, ok := data.get(info.Name, plugin.KindSetting, username, network, st.Key)
+			v, ok := data.get(info.Name, plugin.KindSetting, username, network, st.StorageKey())
 			ups.IsSet = ok
 			if st.Type != plugin.SettingSecret {
 				ups.Value = v
@@ -180,8 +181,11 @@ func (s *adminService) SetUserPluginSettings(ctx context.Context, username strin
 	scope := settingScope(networkID)
 	type write struct{ key, value string }
 	writes := make([]write, 0, len(values))
+	seen := make(map[string]bool, len(values))
 	for _, key := range slices.Sorted(maps.Keys(values)) {
-		i := slices.IndexFunc(info.Settings, func(st plugin.Setting) bool { return st.Key == key })
+		i := slices.IndexFunc(info.Settings, func(st plugin.Setting) bool {
+			return st.Key == key || st.StorageKey() == key
+		})
 		if i < 0 {
 			return adminapi.InvalidError(fmt.Sprintf("plugin %q has no setting %q", name, key))
 		}
@@ -195,7 +199,12 @@ func (s *adminService) SetUserPluginSettings(ctx context.Context, username strin
 		if err != nil {
 			return adminapi.InvalidError(err.Error())
 		}
-		writes = append(writes, write{key, v})
+		st := info.Settings[i]
+		if seen[st.StorageKey()] {
+			return adminapi.InvalidError(fmt.Sprintf("setting %q was provided more than once", st.Key))
+		}
+		seen[st.StorageKey()] = true
+		writes = append(writes, write{st.StorageKey(), v})
 	}
 
 	data := s.srv.pluginData

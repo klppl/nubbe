@@ -21,10 +21,12 @@ var ErrUnknownAction = errors.New("unknown action")
 // Action declares something a user (or admin) can trigger from the UI, e.g.
 // "unban an IP" or "log in now".
 type Action struct {
-	Key   string
-	Label string
-	Help  string
-	Scope Scope // user, network or server
+	Key string
+	// LegacyKey is a previous key accepted for an already rendered form.
+	LegacyKey string
+	Label     string
+	Help      string
+	Scope     Scope // user, network or server
 	// Fields are the form inputs; Setting.Scope is ignored for fields.
 	Fields []Setting
 	// Confirm, if set, is shown before running the action.
@@ -177,7 +179,7 @@ func (m *Manager) RunAction(ctx context.Context, name, key string, req UIRequest
 	}
 	var action *Action
 	for _, a := range e.actionsFor(req.Scope) {
-		if a.Key == key {
+		if a.Key == key || (a.LegacyKey != "" && a.LegacyKey == key) {
 			action = &a
 			break
 		}
@@ -212,7 +214,7 @@ func (m *Manager) RunAction(ctx context.Context, name, key string, req UIRequest
 			res, err = nil, fmt.Errorf("plugin %q action %q failed unexpectedly", name, key)
 		}
 	}()
-	res, err = e.plugin.(ActionProvider).RunAction(ctx, key, &req)
+	res, err = e.plugin.(ActionProvider).RunAction(ctx, action.Key, &req)
 	if err == nil && res == nil {
 		res = &ActionResult{}
 	}
@@ -245,6 +247,13 @@ func validateActions(e *pluginEntry) error {
 			return fmt.Errorf("action %q declared twice", a.Key)
 		}
 		seen[id] = true
+		if alias := a.LegacyKey; alias != "" {
+			aliasID := string(scope) + "/" + alias
+			if strings.ContainsAny(alias, " \t\r\n/") || seen[aliasID] {
+				return fmt.Errorf("invalid or duplicate legacy action key %q", alias)
+			}
+			seen[aliasID] = true
+		}
 		switch scope {
 		case ScopeUser, ScopeNetwork, ScopeServer:
 		default:

@@ -77,7 +77,7 @@ const (
 	maxRateBuckets           = 1024
 )
 
-type peerRateKey struct {
+type peerKey struct {
 	user, network, target string
 }
 
@@ -86,7 +86,6 @@ type exchange struct {
 	command, public, mode string
 }
 
-type exchangeID struct{ user, network, target string }
 type pendingExchange struct {
 	secret, public *big.Int
 	expires        time.Time
@@ -102,7 +101,7 @@ func exchangeCommand(text string) string {
 	}
 }
 
-func (f *fish) onExchange(ev *plugin.MessageEvent, target string, channel bool, text string) bool {
+func (p *Plugin) onExchange(ev *plugin.MessageEvent, target string, channel bool, text string) bool {
 	command := exchangeCommand(text)
 	if command == "" || channel || ev.Msg.Prefix == nil {
 		return false
@@ -119,14 +118,14 @@ func (f *fish) onExchange(ev *plugin.MessageEvent, target string, channel bool, 
 	if strings.HasSuffix(command, "_CBC") || len(args) == 3 {
 		mode = "cbc"
 	}
-	if !f.allowIncoming(ev.User, ev.Network, peer) {
+	if !p.allowIncoming(ev.User, ev.Network, peer) {
 		if ev.Host != nil && ev.Host.Logger() != nil {
 			ev.Host.Logger().Debug("fish: rate-limited incoming key exchange",
 				"user", ev.User, "network", ev.Network, "peer", peer)
 		}
 		return true
 	}
-	if !f.queue(exchange{
+	if !p.queue(exchange{
 		user: ev.User, network: ev.Network, peer: peer,
 		command: strings.TrimSuffix(command, "_CBC"), public: args[1], mode: mode,
 	}) {
@@ -135,9 +134,9 @@ func (f *fish) onExchange(ev *plugin.MessageEvent, target string, channel bool, 
 	return true
 }
 
-func (f *fish) now() time.Time {
-	if f.nowFn != nil {
-		return f.nowFn()
+func (p *Plugin) now() time.Time {
+	if p.nowFn != nil {
+		return p.nowFn()
 	}
 	return time.Now()
 }
@@ -153,106 +152,106 @@ func pruneTimes(ts []time.Time, cutoff time.Time) []time.Time {
 	return append([]time.Time(nil), ts[i:]...)
 }
 
-func (f *fish) allowIncoming(user, network, peer string) bool {
-	userLimit := f.incomingUserLimit
+func (p *Plugin) allowIncoming(user, network, peer string) bool {
+	userLimit := p.incomingUserLimit
 	if userLimit <= 0 {
 		userLimit = defaultIncomingUserLimit
 	}
-	peerLimit := f.incomingPeerLimit
+	peerLimit := p.incomingPeerLimit
 	if peerLimit <= 0 {
 		peerLimit = defaultIncomingPeerLimit
 	}
-	window := f.incomingWindow
+	window := p.incomingWindow
 	if window <= 0 {
 		window = defaultIncomingWindow
 	}
 
-	now := f.now()
+	now := p.now()
 	cutoff := now.Add(-window)
-	pk := peerRateKey{user: user, network: network, target: targetKey(peer)}
+	pk := peerKey{user: user, network: network, target: targetKey(peer)}
 
-	f.rateMu.Lock()
-	defer f.rateMu.Unlock()
+	p.rateMu.Lock()
+	defer p.rateMu.Unlock()
 
-	if f.userRates == nil {
-		f.userRates = make(map[string][]time.Time)
+	if p.userRates == nil {
+		p.userRates = make(map[string][]time.Time)
 	}
-	if f.peerRates == nil {
-		f.peerRates = make(map[peerRateKey][]time.Time)
+	if p.peerRates == nil {
+		p.peerRates = make(map[peerKey][]time.Time)
 	}
 
-	uTimes := pruneTimes(f.userRates[user], cutoff)
+	uTimes := pruneTimes(p.userRates[user], cutoff)
 	if len(uTimes) >= userLimit {
-		f.userRates[user] = uTimes
+		p.userRates[user] = uTimes
 		return false
 	}
 
-	pTimes := pruneTimes(f.peerRates[pk], cutoff)
+	pTimes := pruneTimes(p.peerRates[pk], cutoff)
 	if len(pTimes) >= peerLimit {
-		f.peerRates[pk] = pTimes
+		p.peerRates[pk] = pTimes
 		return false
 	}
 
-	if _, exists := f.userRates[user]; !exists && len(f.userRates) >= maxRateBuckets {
-		for k, ts := range f.userRates {
+	if _, exists := p.userRates[user]; !exists && len(p.userRates) >= maxRateBuckets {
+		for k, ts := range p.userRates {
 			if pruned := pruneTimes(ts, cutoff); len(pruned) == 0 {
-				delete(f.userRates, k)
+				delete(p.userRates, k)
 			} else {
-				f.userRates[k] = pruned
+				p.userRates[k] = pruned
 			}
 		}
-		if len(f.userRates) >= maxRateBuckets {
+		if len(p.userRates) >= maxRateBuckets {
 			return false
 		}
 	}
-	if _, exists := f.peerRates[pk]; !exists && len(f.peerRates) >= maxRateBuckets {
-		for k, ts := range f.peerRates {
+	if _, exists := p.peerRates[pk]; !exists && len(p.peerRates) >= maxRateBuckets {
+		for k, ts := range p.peerRates {
 			if pruned := pruneTimes(ts, cutoff); len(pruned) == 0 {
-				delete(f.peerRates, k)
+				delete(p.peerRates, k)
 			} else {
-				f.peerRates[k] = pruned
+				p.peerRates[k] = pruned
 			}
 		}
-		if len(f.peerRates) >= maxRateBuckets {
+		if len(p.peerRates) >= maxRateBuckets {
 			return false
 		}
 	}
 
-	f.userRates[user] = append(uTimes, now)
-	f.peerRates[pk] = append(pTimes, now)
+	p.userRates[user] = append(uTimes, now)
+	p.peerRates[pk] = append(pTimes, now)
 	return true
 }
 
-func (f *fish) queue(req exchange) bool {
+func (p *Plugin) queue(req exchange) bool {
 	select {
-	case f.exchanges <- req:
+	case p.exchanges <- req:
 		return true
 	default:
 		return false
 	}
 }
 
-func (f *fish) runExchanges(ctx context.Context) {
-	pending := make(map[exchangeID]pendingExchange)
+func (p *Plugin) runExchanges(ctx context.Context) {
+	pending := make(map[peerKey]pendingExchange)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case req := <-f.exchanges:
+		case req := <-p.exchanges:
 			now := time.Now()
 			for id, entry := range pending {
 				if !now.Before(entry.expires) {
 					delete(pending, id)
 				}
 			}
-			f.handleExchange(ctx, req, pending, now)
+			p.handleExchange(ctx, req, pending, now)
 		}
 	}
 }
 
-func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exchangeID]pendingExchange, now time.Time) {
-	host := f.host.Get()
-	id := exchangeID{req.user, req.network, targetKey(req.peer)}
+func (p *Plugin) handleExchange(ctx context.Context, req exchange, pending map[peerKey]pendingExchange, now time.Time) {
+	host := p.host.Get()
+	id := peerKey{req.user, req.network, targetKey(req.peer)}
 	notifyPeer := func(text string) { notify(host, req.user, req.network, text) }
 	if !host.Enabled(req.user, req.network) {
 		return
@@ -287,7 +286,7 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 		return
 	}
 
-	policy := host.Setting(req.user, req.network, "accept-keyx")
+	policy := host.Setting(req.user, req.network, KeyAcceptKeyx)
 	if policy == "" {
 		policy = "new-cbc"
 	}

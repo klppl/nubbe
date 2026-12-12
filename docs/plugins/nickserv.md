@@ -23,7 +23,7 @@ If the network supports SASL, use that instead: `/msg *nubbe sasl set-plain <acc
 | `account` | network | your nick | Account to identify as. |
 | `nick` | network | learned | The nick you want. |
 | `ghost` | network | `true` | Ghost whoever uses your nick on connect. |
-| `keepnick` | network | `true` | Reclaim your nick when it frees up. |
+| `keep-nick` | network | `true` | Reclaim your nick when it frees up. The previous key `keepnick` remains an alias. |
 | `service` | network | `NickServ` | Services bot nick. |
 
 ## Commands

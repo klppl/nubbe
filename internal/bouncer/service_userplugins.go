@@ -263,7 +263,7 @@ func pluginSettingDecl(srv *Server, name, key string) (plugin.Setting, error) {
 			continue
 		}
 		for _, st := range info.Settings {
-			if st.Key == key {
+			if st.Key == key || st.StorageKey() == key {
 				return st, nil
 			}
 		}
@@ -494,7 +494,7 @@ func handleServicePluginRun(ctx *serviceContext, params []string) error {
 			return pluginServiceError(err, "failed to run %s %s", name, key)
 		}
 		for _, a := range ui.Actions {
-			if a.Key == key && a.Confirm != "" {
+			if a.MatchesKey(key) && a.Confirm != "" {
 				return fmt.Errorf("%s (add -yes to run %s %s)", a.Confirm, name, key)
 			}
 		}

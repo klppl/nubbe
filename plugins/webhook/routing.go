@@ -213,16 +213,16 @@ func (p *Plugin) resolveDestination(host plugin.Host, user, network, target stri
 		return resolvedDestination{}
 	}
 	dest := resolvedDestination{
-		url:    strings.TrimSpace(host.Setting(user, "", "url")),
-		format: host.Setting(user, "", "format"),
+		url:    strings.TrimSpace(host.Setting(user, "", KeyURL)),
+		format: host.Setting(user, "", KeyFormat),
 	}
 	headers := loadCustomHeaders(host, user, "")
 
 	if network != "" {
-		if netURL := strings.TrimSpace(host.Setting(user, network, "network-url")); netURL != "" {
+		if netURL := strings.TrimSpace(host.Setting(user, network, KeyNetworkURL)); netURL != "" {
 			dest.url = netURL
 		}
-		if netFmt := host.Setting(user, network, "network-format"); netFmt != "" && netFmt != "default" {
+		if netFmt := host.Setting(user, network, KeyNetworkFormat); netFmt != "" && netFmt != "default" {
 			dest.format = netFmt
 		}
 		if netHeaders := loadCustomHeaders(host, user, network); len(netHeaders) > 0 {
@@ -330,11 +330,11 @@ func inQuietHours(host plugin.Host, user string, at time.Time) bool {
 	if host == nil || user == "" {
 		return false
 	}
-	startMin, endMin, enabled, err := parseQuietWindow(host.Setting(user, "", "quiet-hours"))
+	startMin, endMin, enabled, err := parseQuietWindow(host.Setting(user, "", KeyQuietHours))
 	if err != nil || !enabled {
 		return false
 	}
-	loc, err := loadTimezone(host.Setting(user, "", "quiet-timezone"))
+	loc, err := loadTimezone(host.Setting(user, "", KeyQuietTimezone))
 	if err != nil {
 		loc = time.UTC
 	}
@@ -624,8 +624,8 @@ func (p *Plugin) delCustomHeader(ctx context.Context, host plugin.Host, user, ne
 
 func (p *Plugin) handleQuietCommand(ctx context.Context, cmdCtx *plugin.CommandContext, args []string) error {
 	if len(args) == 0 {
-		win := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", "quiet-hours"))
-		tz := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", "quiet-timezone"))
+		win := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", KeyQuietHours))
+		tz := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", KeyQuietTimezone))
 		if tz == "" {
 			tz = "UTC"
 		}
@@ -641,7 +641,7 @@ func (p *Plugin) handleQuietCommand(ctx context.Context, cmdCtx *plugin.CommandC
 		return nil
 	}
 	if len(args) == 1 && strings.EqualFold(args[0], "off") {
-		if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", "quiet-hours", ""); err != nil {
+		if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", KeyQuietHours, ""); err != nil {
 			return err
 		}
 		cmdCtx.Reply("disabled quiet hours")
@@ -653,20 +653,20 @@ func (p *Plugin) handleQuietCommand(ctx context.Context, cmdCtx *plugin.CommandC
 	if _, _, _, err := parseQuietWindow(args[0]); err != nil {
 		return err
 	}
-	tz := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", "quiet-timezone"))
+	tz := strings.TrimSpace(cmdCtx.Host.Setting(cmdCtx.User, "", KeyQuietTimezone))
 	if len(args) == 2 {
 		if _, err := loadTimezone(args[1]); err != nil {
 			return err
 		}
 		tz = strings.TrimSpace(args[1])
-		if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", "quiet-timezone", tz); err != nil {
+		if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", KeyQuietTimezone, tz); err != nil {
 			return err
 		}
 	}
 	if tz == "" {
 		tz = "UTC"
 	}
-	if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", "quiet-hours", strings.TrimSpace(args[0])); err != nil {
+	if err := cmdCtx.Host.SetSetting(ctx, cmdCtx.User, "", KeyQuietHours, strings.TrimSpace(args[0])); err != nil {
 		return err
 	}
 	cmdCtx.Reply(fmt.Sprintf("set quiet hours to %s (%s)", strings.TrimSpace(args[0]), tz))
@@ -689,7 +689,7 @@ func buildHeadersPanel(host plugin.Host, user, network string) plugin.Panel {
 		rows = append(rows, plugin.PanelRow{
 			Cells: []string{name, "(set)"},
 			Actions: []plugin.RowAction{{
-				Action: "del-header",
+				Action: "unset",
 				Label:  "Remove",
 				Values: map[string]string{"name": name},
 			}},
@@ -722,7 +722,7 @@ func buildRoutesPanel(host plugin.Host, user, network string) plugin.Panel {
 		rows = append(rows, plugin.PanelRow{
 			Cells: []string{r.Channel, redactURLForUI(r.URL), f, formatHeaderNames(r.Headers)},
 			Actions: []plugin.RowAction{{
-				Action: "del-route",
+				Action: "remove",
 				Label:  "Remove",
 				Values: map[string]string{"channel": r.Channel},
 			}},

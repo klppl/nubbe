@@ -241,9 +241,9 @@ func (p *Plugin) removeTimedRules(ctx context.Context, host plugin.Host, user st
 func (p *Plugin) trackExpiringScope(user, network string) {
 	p.mu.Lock()
 	if p.expiring == nil {
-		p.expiring = make(map[nickKey]struct{})
+		p.expiring = make(map[plugin.UserNetwork]struct{})
 	}
-	p.expiring[nickKey{user, network}] = struct{}{}
+	p.expiring[plugin.UserNetwork{User: user, Network: network}] = struct{}{}
 	p.mu.Unlock()
 }
 
@@ -271,23 +271,23 @@ func (p *Plugin) pruneExpiredRules(ctx context.Context) {
 	}
 	// Collect candidate (user, network) scopes from tracked expiring scopes and
 	// active silence connections.
-	scopes := make(map[nickKey]struct{})
+	scopes := make(map[plugin.UserNetwork]struct{})
 	p.mu.Lock()
 	for k := range p.expiring {
 		scopes[k] = struct{}{}
 	}
 	for k := range p.silence {
 		scopes[k] = struct{}{}
-		scopes[nickKey{k.user, ""}] = struct{}{}
+		scopes[plugin.UserNetwork{User: k.User, Network: ""}] = struct{}{}
 	}
 	p.mu.Unlock()
 
 	now := p.now()
-	var syncTargets []nickKey
+	var syncTargets []plugin.UserNetwork
 
 	for sc := range scopes {
 		expiredAny := false
-		err := storedRules.Update(ctx, h.Store(), sc.user, sc.network, func(rules *[]timedRule) error {
+		err := storedRules.Update(ctx, h.Store(), sc.User, sc.Network, func(rules *[]timedRule) error {
 			before := len(*rules)
 			*rules = slices.DeleteFunc(*rules, func(r timedRule) bool { return r.expired(now) })
 			expiredAny = before != len(*rules)
@@ -308,18 +308,18 @@ func (p *Plugin) pruneExpiredRules(ctx context.Context) {
 			continue
 		}
 		if expiredAny {
-			if sc.network != "" {
+			if sc.Network != "" {
 				syncTargets = append(syncTargets, sc)
 			} else {
-				for _, net := range h.Networks(sc.user) {
-					syncTargets = append(syncTargets, nickKey{sc.user, net})
+				for _, net := range h.Networks(sc.User) {
+					syncTargets = append(syncTargets, plugin.UserNetwork{User: sc.User, Network: net})
 				}
 			}
 		}
 	}
 
 	for _, nk := range syncTargets {
-		p.syncSilence(h, nk.user, nk.network)
+		p.syncSilence(h, nk.User, nk.Network)
 	}
 }
 
@@ -454,10 +454,10 @@ func (p *Plugin) handleISUPPORT(ev *plugin.MessageEvent) {
 		return
 	}
 
-	key := nickKey{ev.User, ev.Network}
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	p.mu.Lock()
 	if p.silence == nil {
-		p.silence = make(map[nickKey]*silenceState)
+		p.silence = make(map[plugin.UserNetwork]*silenceState)
 	}
 	if negated || !supported {
 		delete(p.silence, key)
@@ -486,7 +486,7 @@ func (p *Plugin) syncSilence(host plugin.Host, user, network string) {
 		return
 	}
 
-	key := nickKey{user, network}
+	key := plugin.UserNetwork{User: user, Network: network}
 	p.mu.Lock()
 	st := p.silence[key]
 	if st == nil || !st.supported {

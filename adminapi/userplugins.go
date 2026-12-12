@@ -5,13 +5,14 @@ import "context"
 // PluginSetting describes a setting declared by a plugin (see
 // plugin.Setting).
 type PluginSetting struct {
-	Key     string
-	Label   string
-	Help    string
-	Type    string // text, number, bool, select, secret, list
-	Scope   string // user or network
-	Options []string
-	Default string
+	Key       string
+	LegacyKey string
+	Label     string
+	Help      string
+	Type      string // text, number, bool, select, secret, list
+	Scope     string // user or network
+	Options   []string
+	Default   string
 }
 
 // UserPluginSetting is a setting with its value for one user (and network).

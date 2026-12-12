@@ -47,10 +47,6 @@ func init() {
 	plugin.Register(New)
 }
 
-type nickKey struct {
-	user, network string
-}
-
 // Plugin implements the ignore list. A single instance serves every user.
 type Plugin struct {
 	plugin.NoopConnectionHook
@@ -67,9 +63,9 @@ type Plugin struct {
 	compiled   lru.Cache[string, []mask]
 	timedRules lru.Cache[string, []compiledRule]
 	// silence tracks RPL_ISUPPORT SILENCE capability and synced masks per connection.
-	silence map[nickKey]*silenceState
+	silence map[plugin.UserNetwork]*silenceState
 	// expiring tracks (user, network) scopes that currently have timed rules.
-	expiring map[nickKey]struct{}
+	expiring map[plugin.UserNetwork]struct{}
 }
 
 var (
@@ -90,8 +86,8 @@ func New() plugin.Plugin {
 		nowFn:          time.Now,
 		expiryInterval: defaultExpiryInterval,
 
-		silence:  make(map[nickKey]*silenceState),
-		expiring: make(map[nickKey]struct{}),
+		silence:  make(map[plugin.UserNetwork]*silenceState),
+		expiring: make(map[plugin.UserNetwork]struct{}),
 	}
 }
 
@@ -103,10 +99,10 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
 	p.host.Set(host)
 	if p.silence == nil {
-		p.silence = make(map[nickKey]*silenceState)
+		p.silence = make(map[plugin.UserNetwork]*silenceState)
 	}
 	if p.expiring == nil {
-		p.expiring = make(map[nickKey]struct{})
+		p.expiring = make(map[plugin.UserNetwork]struct{})
 	}
 	p.mu.Unlock()
 
@@ -149,7 +145,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 
 // OnUpstreamDisconnected forgets the network's SILENCE state.
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
-	key := nickKey{ev.User, ev.Network}
+	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	p.mu.Lock()
 
 	delete(p.silence, key)
@@ -647,7 +643,7 @@ func (p *Plugin) Actions() []plugin.Action {
 		}
 		actions = append(actions,
 			plugin.Action{
-				Key:   "ignore",
+				Key: "add", LegacyKey: "ignore",
 				Label: "Ignore",
 				Help:  help,
 				Scope: scope,
@@ -684,7 +680,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
-	case "ignore":
+	case "add":
 		masks := ircutil.SplitList(req.Values["masks"])
 		channel := strings.TrimSpace(req.Values["channel"])
 		var dur time.Duration

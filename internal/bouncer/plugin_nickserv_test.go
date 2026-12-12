@@ -7,8 +7,62 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/database"
-	_ "github.com/klppl/nubbe/plugins/nickserv"
+	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugins/nickserv"
+	"github.com/klppl/nubbe/plugins/qauth"
 )
+
+func TestPluginRenamedSettings(t *testing.T) {
+	ctx := context.Background()
+	db := createTempSqliteDB(t)
+	user := createTestUser(t, db)
+	network, upstream := createTestUpstream(t, db, user)
+	defer upstream.Close()
+	srv := NewServer(db)
+	mgr, err := plugin.NewManager([]plugin.PluginConfig{{Name: "nickserv"}, {Name: "qauth"}}, plugin.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetPlugins(mgr)
+	svc := srv.AdminService()
+	for _, tt := range []struct{ name, key, legacy string }{
+		{"nickserv", nickserv.KeyKeepNick, "keepnick"},
+		{"qauth", qauth.KeyHideHost, "hidehost"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := db.StorePluginData(ctx, user.ID, &database.PluginData{
+				Plugin: tt.name, NetworkID: network.ID, Kind: plugin.KindSetting, Key: tt.legacy, Value: "false",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			srv.pluginData.invalidate(user.Username)
+			host := mgr.HostFor(tt.name)
+			if host.SettingBool(user.Username, network.GetName(), tt.key) {
+				t.Fatal("canonical name ignored existing legacy value")
+			}
+			plugins, err := svc.ListUserPlugins(ctx, user.Username, network.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := findSetting(t, findPlugin(t, plugins, tt.name), tt.key)
+			if !st.IsSet || st.Value != "false" || st.LegacyKey != tt.legacy {
+				t.Fatalf("listed setting = %+v", st)
+			}
+			if err := svc.SetUserPluginSettings(ctx, user.Username, network.ID, tt.name, map[string]string{tt.legacy: "true"}); err != nil {
+				t.Fatal(err)
+			}
+			if !host.SettingBool(user.Username, network.GetName(), tt.key) {
+				t.Fatal("legacy name failed to update canonical setting")
+			}
+			if err := host.SetSetting(ctx, user.Username, network.GetName(), tt.key, "false"); err != nil {
+				t.Fatal(err)
+			}
+			if host.SettingBool(user.Username, network.GetName(), tt.legacy) {
+				t.Fatal("legacy name failed to read update through canonical spelling")
+			}
+		})
+	}
+}
 
 // TestServer_pluginNickServ registers on a fallback nick: the plugin must
 // identify before channels are joined, ghost the desired nick and take it

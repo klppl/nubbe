@@ -13,9 +13,9 @@ import (
 )
 
 func TestAuth(t *testing.T) {
-	var g *guard
+	var g *Plugin
 	env := plugintest.New(t, func() plugin.Plugin {
-		g = New().(*guard)
+		g = New().(*Plugin)
 		return g
 	}, map[string][]string{
 		"count": {"3"}, "timeout": {"5m"}, "window": {"4m"},
@@ -23,7 +23,7 @@ func TestAuth(t *testing.T) {
 	})
 	ctx := context.Background()
 	now := time.Now()
-	g.now = func() time.Time { return now }
+	g.nowFn = func() time.Time { return now }
 	fail := func(ip string) {
 		env.Manager.AuthResult(ctx, &plugin.AuthEvent{RemoteIP: ip, Err: errors.New("bad credentials")})
 	}
@@ -77,10 +77,10 @@ func TestAuth(t *testing.T) {
 }
 
 func TestTrackingCap(t *testing.T) {
-	g := New().(*guard)
+	g := New().(*Plugin)
 	ctx := context.Background()
 	now := time.Now()
-	g.now = func() time.Time { return now }
+	g.nowFn = func() time.Time { return now }
 	ev := &plugin.AuthEvent{Err: errors.New("bad credentials")}
 	for i := 0; i < maxTracked+10; i++ {
 		now = now.Add(time.Millisecond)
@@ -104,9 +104,9 @@ func TestTrackingCap(t *testing.T) {
 }
 
 func TestPanelsAndActions(t *testing.T) {
-	var g *guard
+	var g *Plugin
 	env := plugintest.New(t, func() plugin.Plugin {
-		g = New().(*guard)
+		g = New().(*Plugin)
 		return g
 	}, map[string][]string{
 		"count": {"3"}, "timeout": {"10m"}, "window": {"5m"},
@@ -114,7 +114,7 @@ func TestPanelsAndActions(t *testing.T) {
 	})
 	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	g.now = func() time.Time { return now }
+	g.nowFn = func() time.Time { return now }
 
 	// Non-admin server request rejected.
 	if _, _, err := env.Manager.PluginUI(ctx, "fail2ban", plugin.UIRequest{Scope: plugin.ScopeServer}); err == nil {
@@ -226,7 +226,7 @@ func TestServerSettings(t *testing.T) {
 }
 
 func TestIPv6BanUsesPrefix(t *testing.T) {
-	g := New().(*guard)
+	g := New().(*Plugin)
 	g.count = 1
 	ctx := context.Background()
 	g.OnAuthResult(ctx, &plugin.AuthEvent{RemoteIP: "2001:db8::1", Err: errors.New("bad credentials")})

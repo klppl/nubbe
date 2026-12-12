@@ -16,7 +16,7 @@ On every (re)connect, `nickserv` holds channel joins, sends
 services confirm (`900 RPL_LOGGEDIN`, or a notice such as "You are now
 identified") or after 10 seconds. If the bouncer had to register on a fallback
 nick (e.g. `nick_`) because your nick was taken, it ghosts the holder and
-switches back. With `keepnick`, it reclaims your nick as soon as the holder
+switches back. With `keep-nick`, it reclaims your nick as soon as the holder
 quits or changes nick, like ZNC's keepnick module.
 
 ```scfg
@@ -31,7 +31,7 @@ plugin nickserv
 | `account` | text | desired nick | Account name for `IDENTIFY <account> <password>`. |
 | `service` | text | `NickServ` | Nick of the services bot. |
 | `ghost` | bool | `true` | On connect, if you're not on your desired nick, send `GHOST <nick> <password>`, then `NICK <nick>` once services confirm (or after 2 seconds). |
-| `keepnick` | bool | `true` | Send `NICK <nick>` when the holder of your desired nick quits or changes nick (rate-limited to once per 5 seconds). |
+| `keep-nick` | bool | `true` | Send `NICK <nick>` when the holder of your desired nick quits or changes nick (rate-limited to once per 5 seconds). The previous key `keepnick` remains an alias. |
 | `nick` | text | learned | Your desired nick (see below). |
 
 ### Desired nick
@@ -67,7 +67,7 @@ On each network's plugin page (`ScopeNetwork`), `nickserv` exposes:
 ## Caveats
 
 - The bouncer core already tries to regain your nick: with MONITOR when the
-  server supports it, otherwise periodically. `keepnick` adds an immediate
+  server supports it, otherwise periodically. `keep-nick` adds an immediate
   attempt when the holder's QUIT or NICK is visible (you share a channel).
 - `GHOST` works with Atheme and Anope. Networks using other services may need
   `ghost` turned off.

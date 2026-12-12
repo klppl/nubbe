@@ -83,7 +83,7 @@ func TestNoPasswordNoHoldLearnsNick(t *testing.T) {
 
 func TestIdentifyHoldsUntilLoggedIn(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyPassword, secret)
 
 	holds, outstanding := env.Connected(user, network, "alice")
 	if holds != 1 {
@@ -106,9 +106,9 @@ func TestIdentifyHoldsUntilLoggedIn(t *testing.T) {
 
 func TestIdentifyNoticeAndCustomService(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyAccount, "acct")
-	set(t, env, keyService, "NS")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyAccount, "acct")
+	set(t, env, KeyService, "NS")
 
 	_, outstanding := env.Connected(user, network, "alice")
 	if got := lines(env.Backend.Sent()); !slices.Equal(got, []string{"up PRIVMSG NS :IDENTIFY acct " + secret}) {
@@ -129,7 +129,7 @@ func TestIdentifyNoticeAndCustomService(t *testing.T) {
 
 func TestIdentifyFailure(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	env.Backend.Sent()
 	env.Upstream(user, network, ns+" NOTICE alice :Invalid password for alice.")
@@ -148,7 +148,7 @@ func TestIdentifyFailure(t *testing.T) {
 func TestIdentifyTimeout(t *testing.T) {
 	env, p := newEnv(t)
 	p.identifyTimeout = 20 * time.Millisecond
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyPassword, secret)
 	_, outstanding := env.Connected(user, network, "alice")
 	waitFor(t, func() bool { return outstanding() == 0 })
 	sent := env.Backend.Sent()
@@ -159,8 +159,8 @@ func TestIdentifyTimeout(t *testing.T) {
 
 func TestGhostOnFallbackNick(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
 
 	env.Connected(user, network, "alice_")
 	got := lines(env.Backend.Sent())
@@ -180,8 +180,8 @@ func TestGhostOnFallbackNick(t *testing.T) {
 func TestGhostDelayFallback(t *testing.T) {
 	env, p := newEnv(t)
 	p.ghostDelay = 20 * time.Millisecond
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
 	env.Connected(user, network, "alice_")
 	env.Backend.Sent()
 	var got []string
@@ -196,9 +196,9 @@ func TestGhostDelayFallback(t *testing.T) {
 
 func TestGhostDisabled(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
-	set(t, env, keyGhost, "false")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
+	set(t, env, KeyGhost, "false")
 	env.Connected(user, network, "alice_")
 	if got := lines(env.Backend.Sent()); len(got) != 1 {
 		t.Fatalf("sent = %v", got)
@@ -208,8 +208,8 @@ func TestGhostDisabled(t *testing.T) {
 func TestKeepnick(t *testing.T) {
 	env, p := newEnv(t)
 	now := time.Unix(1000, 0)
-	p.now = func() time.Time { return now }
-	set(t, env, keyNick, "alice")
+	p.nowFn = func() time.Time { return now }
+	set(t, env, KeyNick, "alice")
 
 	env.Connected(user, network, "alice_")
 	if sent := env.Backend.Sent(); len(sent) != 0 {
@@ -242,7 +242,7 @@ func TestKeepnick(t *testing.T) {
 	}
 
 	// keepnick off.
-	set(t, env, keyKeepnick, "false")
+	set(t, env, KeyKeepNick, "false")
 	env.Upstream(user, network, ":alice!a@host NICK other")
 	now = now.Add(time.Minute)
 	env.Upstream(user, network, ":alice!x@host QUIT :bye")
@@ -281,7 +281,7 @@ func TestDesiredNickLearning(t *testing.T) {
 	waitFor(t, func() bool { return learned(env) == "alicia" })
 
 	// The explicit setting wins and stops learning.
-	set(t, env, keyNick, "al")
+	set(t, env, KeyNick, "al")
 	env.Downstream(user, network, "NICK other")
 	env.Upstream(user, network, ":alicia!a@host NICK other")
 	time.Sleep(20 * time.Millisecond)
@@ -302,7 +302,7 @@ func TestCommands(t *testing.T) {
 	if strings.Contains(strings.Join(replies, "\n"), secret) {
 		t.Fatal("password echoed")
 	}
-	if env.Host.Setting(user, network, keyPassword) != secret {
+	if env.Host.Setting(user, network, KeyPassword) != secret {
 		t.Fatal("password not stored")
 	}
 	if _, err := env.Command(user, network, false, "nickserv", "identify"); err == nil {
@@ -330,7 +330,7 @@ func TestCommands(t *testing.T) {
 	if _, err := env.Command(user, network, false, "nickserv", "clear"); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if env.Host.Setting(user, network, keyPassword) != "" {
+	if env.Host.Setting(user, network, KeyPassword) != "" {
 		t.Fatal("password not cleared")
 	}
 }
@@ -344,7 +344,7 @@ func TestRegistered(t *testing.T) {
 func TestPanelsAndActions(t *testing.T) {
 	env, p := newEnv(t)
 	now := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
-	p.now = func() time.Time { return now }
+	p.nowFn = func() time.Time { return now }
 	ctx := context.Background()
 	netReq := plugin.UIRequest{Scope: plugin.ScopeNetwork, User: user, Network: network}
 
@@ -370,15 +370,15 @@ func TestPanelsAndActions(t *testing.T) {
 		t.Fatal("regain while disconnected succeeded")
 	}
 
-	set(t, env, keyAccount, "aliceacct")
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
+	set(t, env, KeyAccount, "aliceacct")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
 	if _, err := env.Manager.RunAction(ctx, pluginName, "identify", netReq); err == nil {
 		t.Fatal("identify while disconnected succeeded")
 	}
 
 	// Connect on fallback nick.
-	set(t, env, keyGhost, "false")
+	set(t, env, KeyGhost, "false")
 	env.Connected(user, network, "alice_")
 	env.Backend.Sent()
 
@@ -415,7 +415,7 @@ func TestPanelsAndActions(t *testing.T) {
 	}
 
 	// Regain nick with ghost enabled sends GHOST.
-	set(t, env, keyGhost, "true")
+	set(t, env, KeyGhost, "true")
 	res, err = env.Manager.RunAction(ctx, pluginName, "regain", netReq)
 	if err != nil || !strings.Contains(res.Message, "GHOST") {
 		t.Fatalf("regain(ghost) = %v, %v", res, err)
@@ -454,9 +454,9 @@ func TestPanelsAndActions(t *testing.T) {
 
 func TestResumedDoesNotIdentify(t *testing.T) {
 	env, p := newEnv(t)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyGhost, "true")
-	set(t, env, keyNick, "alice")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyGhost, "true")
+	set(t, env, KeyNick, "alice")
 
 	// Even on a fallback nick, a resumed session is left alone
 	if holds := env.Resumed(user, network, "alice_"); holds != 0 {
@@ -466,7 +466,7 @@ func TestResumedDoesNotIdentify(t *testing.T) {
 		t.Fatalf("unexpected sends: %v", lines(sent))
 	}
 	p.mu.Lock()
-	s := p.sessions[sessionKey(user, network)]
+	s := p.sessions[plugin.UserNetwork{User: user, Network: network}]
 	p.mu.Unlock()
 	if s == nil || s.phase != phaseIdle || s.nick != "alice_" || s.release != nil {
 		t.Fatalf("session = %+v, want idle and tracking the nick", s)
@@ -476,9 +476,9 @@ func TestResumedDoesNotIdentify(t *testing.T) {
 func TestLiveLoadedWithoutReconnect(t *testing.T) {
 	env, _ := newEnv(t)
 	ctx := context.Background()
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
-	set(t, env, keyKeepnick, "true")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
+	set(t, env, KeyKeepNick, "true")
 
 	// Simulate an already-connected upstream without OnUpstreamConnected.
 	env.Backend.UpstreamNicks[user+"/"+network] = "alice_"
@@ -511,8 +511,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 	// Regain action must work on a fresh plugin instance without prior commands.
 	env2, _ := newEnv(t)
-	set(t, env2, keyNick, "alice")
-	set(t, env2, keyKeepnick, "true")
+	set(t, env2, KeyNick, "alice")
+	set(t, env2, KeyKeepNick, "true")
 	env2.Backend.UpstreamNicks[user+"/"+network] = "alice_"
 	if _, err := env2.Manager.RunAction(ctx, pluginName, "regain", netReq); err != nil {
 		t.Fatalf("regain action: %v", err)
@@ -523,8 +523,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 	// Keepnick on QUIT works on a fresh plugin instance without prior commands.
 	env3, _ := newEnv(t)
-	set(t, env3, keyNick, "alice")
-	set(t, env3, keyKeepnick, "true")
+	set(t, env3, KeyNick, "alice")
+	set(t, env3, KeyKeepNick, "true")
 	env3.Manager.UpstreamMessage(ctx, &plugin.MessageEvent{
 		User:    user,
 		Network: network,
@@ -538,8 +538,8 @@ func TestLiveLoadedWithoutReconnect(t *testing.T) {
 
 func TestGhostHoldsJoinsUntilNickRegained(t *testing.T) {
 	env, _ := newEnv(t)
-	set(t, env, keyPassword, secret)
-	set(t, env, keyNick, "alice")
+	set(t, env, KeyPassword, secret)
+	set(t, env, KeyNick, "alice")
 
 	holds, outstanding := env.Connected(user, network, "alice_")
 	if holds != 1 || outstanding() != 1 {
@@ -572,8 +572,8 @@ func TestGhostHoldsJoinsUntilNickRegained(t *testing.T) {
 func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	env, p := newEnv(t)
 	now := time.Unix(2000, 0)
-	p.now = func() time.Time { return now }
-	set(t, env, keyPassword, secret)
+	p.nowFn = func() time.Time { return now }
+	set(t, env, KeyPassword, secret)
 
 	env.Connected(user, network, "alice")
 	env.Backend.Sent()
@@ -585,7 +585,7 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		}
 	}
 	p.mu.Lock()
-	count := len(p.sessions[sessionKey(user, network)].echoes)
+	count := len(p.sessions[plugin.UserNetwork{User: user, Network: network}].echoes)
 	p.mu.Unlock()
 	if count > services.MaxEchoes {
 		t.Fatalf("echoes count = %d, exceeds cap %d", count, services.MaxEchoes)
@@ -596,14 +596,14 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		t.Fatalf("clear: %v", err)
 	}
 	p.mu.Lock()
-	count = len(p.sessions[sessionKey(user, network)].echoes)
+	count = len(p.sessions[plugin.UserNetwork{User: user, Network: network}].echoes)
 	p.mu.Unlock()
 	if count != 0 {
 		t.Fatalf("echoes not cleared on nickserv clear: %d", count)
 	}
 
 	// Entries expire after services.EchoTTL.
-	set(t, env, keyPassword, secret)
+	set(t, env, KeyPassword, secret)
 	if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
 		t.Fatal(err)
 	}
@@ -617,8 +617,8 @@ func TestServiceSettingValidation(t *testing.T) {
 	for _, badService := range []string{"#general", "&local", "+modeless", "!chan", "NickServ,#leaks", "NickServ extra"} {
 		t.Run(badService, func(t *testing.T) {
 			env, _ := newEnv(t)
-			set(t, env, keyPassword, secret)
-			set(t, env, keyService, badService)
+			set(t, env, KeyPassword, secret)
+			set(t, env, KeyService, badService)
 
 			_, outstanding := env.Connected(user, network, "alice")
 			if outstanding() != 0 {
