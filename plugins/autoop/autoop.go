@@ -21,6 +21,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const (
@@ -189,13 +190,13 @@ func (p *Plugin) ownNick(ev *plugin.MessageEvent) string {
 
 func (p *Plugin) isOp(user, network, channel string) bool {
 	p.mu.Lock()
-	ok := p.ops[chanKey{user, network, fold(channel)}]
+	ok := p.ops[chanKey{user, network, ircutil.FoldUTF8(channel)}]
 	p.mu.Unlock()
 	return ok
 }
 
 func (p *Plugin) setOp(user, network, channel string, isOp bool) {
-	ck := chanKey{user, network, fold(channel)}
+	ck := chanKey{user, network, ircutil.FoldUTF8(channel)}
 	p.mu.Lock()
 	if isOp {
 		p.ops[ck] = true
@@ -276,7 +277,7 @@ func (p *Plugin) handleNamReply(ev *plugin.MessageEvent, channel, names string) 
 func (p *Plugin) handleMode(ev *plugin.MessageEvent, target, modeStr string, args []string) {
 	chanTypes := ev.ChannelTypes
 	if chanTypes == "" {
-		chanTypes = "#&!+"
+		chanTypes = ircutil.DefaultChannelTypes
 	}
 	if target == "" || !strings.ContainsRune(chanTypes, rune(target[0])) {
 		return
@@ -342,15 +343,15 @@ func (p *Plugin) handleJoin(ev *plugin.MessageEvent) {
 		return
 	}
 
-	full := fold(joinNick + "!" + msg.Prefix.User + "@" + msg.Prefix.Host)
-	foldedChan := fold(channel)
+	full := ircutil.FoldUTF8(joinNick + "!" + msg.Prefix.User + "@" + msg.Prefix.Host)
+	foldedChan := ircutil.FoldUTF8(channel)
 	grantOp := false
 	grantVoice := false
 	for _, r := range rules {
 		if !channelMatchesAny(r.Channels, foldedChan) {
 			continue
 		}
-		if globMatch(fold(r.Mask), full) {
+		if ircutil.GlobMatch(ircutil.FoldUTF8(r.Mask), full) {
 			if r.Mode == "o" {
 				grantOp = true
 			} else if r.Mode == "v" {
@@ -462,7 +463,7 @@ func parseChannels(raw string) ([]string, error) {
 		if ch == "" {
 			continue
 		}
-		if ch != "*" && !strings.ContainsRune("#&!+", rune(ch[0])) {
+		if ch != "*" && !strings.ContainsRune(ircutil.DefaultChannelTypes, rune(ch[0])) {
 			return nil, fmt.Errorf("invalid channel %q (expected #channel or *)", ch)
 		}
 		if !slices.ContainsFunc(out, func(existing string) bool { return foldEqual(existing, ch) }) {
@@ -775,55 +776,13 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 
 func channelMatchesAny(patterns []string, foldedChan string) bool {
 	for _, pat := range patterns {
-		if pat == "*" || globMatch(fold(pat), foldedChan) {
+		if pat == "*" || ircutil.GlobMatch(ircutil.FoldUTF8(pat), foldedChan) {
 			return true
 		}
 	}
 	return false
 }
 
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
-}
-
-func fold(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		case r == '[':
-			return '{'
-		case r == ']':
-			return '}'
-		case r == '\\':
-			return '|'
-		case r == '~':
-			return '^'
-		}
-		return r
-	}, s)
-}
-
 func foldEqual(a, b string) bool {
-	return fold(a) == fold(b)
+	return ircutil.FoldUTF8(a) == ircutil.FoldUTF8(b)
 }
