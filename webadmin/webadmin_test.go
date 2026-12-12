@@ -536,7 +536,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		"realname":                 {"Bob EF"},
 		"pass":                     {"supersecret"},
 		"connect_commands":         {"MODE %nick% +i\nPRIVMSG NickServ :IDENTIFY bob cmdsecret\n"},
-		"certfp":                   {"AABBCC"},
+		"certfp":                   {"ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"},
 		"tls_insecure_skip_verify": {"on"},
 		"proxy":                    {"socks5://tor:torpass@127.0.0.1:9050"},
 		"auto_away":                {"on"},

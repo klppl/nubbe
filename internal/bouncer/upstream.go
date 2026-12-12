@@ -134,7 +134,14 @@ type upstreamBatch struct {
 	Params []string
 	Outer  *upstreamBatch // if not-nil, this batch is nested in Outer
 	Label  string
+
+	seq uint64 // order of creation, to drop the oldest batch
 }
+
+// maxUpstreamBatches caps the batches an upstream server can keep open at
+// once. Past it the oldest open batch is dropped, which stops a server from
+// growing the map without bound.
+const maxUpstreamBatches = 64
 
 type upstreamUser struct {
 	Nickname string
@@ -234,6 +241,7 @@ type upstreamConn struct {
 	caps        xirc.CapRegistry
 	batches     map[string]upstreamBatch
 	multiline   map[string]*upstreamMultiline // draft/multiline batches being received
+	batchSeq    uint64
 	away        bool
 	account     string
 	nextLabelID uint64
@@ -764,10 +772,7 @@ func (uc *upstreamConn) abortPendingCommands() {
 					Params:  []string{dc.nick, "SASL authentication aborted"},
 				})
 			case "REGISTER", "VERIFY":
-				dc.SendMessage(ctx, &irc.Message{
-					Command: "FAIL",
-					Params:  []string{pendingCmd.msg.Command, "TEMPORARILY_UNAVAILABLE", pendingCmd.msg.Params[0], "Command aborted"},
-				})
+				dc.SendMessage(ctx, failReply(pendingCmd.msg.Command, "TEMPORARILY_UNAVAILABLE", pendingCmd.msg.Params[0], "Command aborted"))
 			default:
 				panic(fmt.Errorf("Unsupported pending command %q", pendingCmd.msg.Command))
 			}
@@ -1049,18 +1054,16 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		sendWebPush := !self && !detached && isText && (highlight || directMessage) && !uc.isMultilineContinuation(batchName, msgBatch)
 
 		sourceCM := uc.network.casemap(msg.Prefix.Name)
-		mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
+		flags, err := uc.network.targetFlags(ctx, sourceCM)
 		if err != nil {
 			uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 		}
-		if mt != nil {
-			if mt.Muted || mt.Blocked {
-				sendWebPush = false
-			}
-			if mt.Blocked {
-				// Used by uc.produce
-				ctx = context.WithValue(ctx, contextSourceBlockedKey, true)
-			}
+		if flags.muted || flags.blocked {
+			sendWebPush = false
+		}
+		if flags.blocked {
+			// Used by uc.produce
+			ctx = context.WithValue(ctx, contextSourceBlockedKey, true)
 		}
 
 		if sendWebPush {
@@ -1451,6 +1454,8 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			if label == "" && msgBatch != nil {
 				label = msgBatch.Label
 			}
+			uc.dropOldestBatchIfFull()
+			uc.batchSeq++
 			uc.batches[tag] = upstreamBatch{
 				Name:   tag,
 				Tags:   msg.Tags.Copy(),
@@ -1458,6 +1463,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 				Params: msg.Params[2:],
 				Outer:  msgBatch,
 				Label:  label,
+				seq:    uc.batchSeq,
 			}
 			if batchType == multilineBatchType {
 				// Answered when the batch ends (endMultiline).
@@ -1611,7 +1617,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			Username: msg.Prefix.User,
 			Hostname: msg.Prefix.Host,
 		}
-		if uc.caps.IsEnabled("away-notify") {
+		if uc.caps.IsEnabled(capAwayNotify) {
 			// we have enough info to build the user flags in a best-effort manner:
 			// - the H/G flag is set to Here first, will be replaced by Gone later if the user is AWAY
 			uu.Flags = "H"
@@ -2075,17 +2081,15 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			}
 
 			sourceCM := uc.network.casemap(msg.Prefix.Name)
-			mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
+			flags, err := uc.network.targetFlags(ctx, sourceCM)
 			if err != nil {
 				uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 			}
-			if mt != nil && mt.Blocked {
-				blocked = true
-			}
+			blocked = flags.blocked
 		}
 
 		uc.forEachDownstream(func(dc *downstreamConn) {
-			if !weAreInvited && !dc.caps.IsEnabled("invite-notify") {
+			if !weAreInvited && !dc.caps.IsEnabled(capInviteNotify) {
 				return
 			}
 			if blocked && !dc.metadataSubs["soju.im/blocked"] {
@@ -2394,9 +2398,9 @@ func (uc *upstreamConn) requestCaps(ctx context.Context, skipSASL bool) {
 	}
 
 	echoMessage := uc.caps.IsAvailable("labeled-response")
-	if !uc.caps.IsEnabled("echo-message") && echoMessage {
+	if !uc.caps.IsEnabled(capEchoMessage) && echoMessage {
 		requestCaps = append(requestCaps, "echo-message")
-	} else if uc.caps.IsEnabled("echo-message") && !echoMessage {
+	} else if uc.caps.IsEnabled(capEchoMessage) && !echoMessage {
 		requestCaps = append(requestCaps, "-echo-message")
 	}
 
@@ -2583,7 +2587,7 @@ func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
 }
 
 func (uc *upstreamConn) sendRawUpstream(ctx context.Context, msg *irc.Message) {
-	if !uc.caps.IsEnabled("message-tags") {
+	if !uc.caps.IsEnabled(capMessageTags) {
 		msg = msg.Copy()
 		msg.Tags = nil
 	}
@@ -2608,7 +2612,7 @@ func (uc *upstreamConn) SendMessageLabeled(ctx context.Context, downstreamID uin
 		label = labelCtx.label
 		labelCtx.label = ""
 	}
-	if uc.caps.IsEnabled("labeled-response") {
+	if uc.caps.IsEnabled(capLabeledResponse) {
 		if msg.Tags == nil {
 			msg.Tags = make(irc.Tags)
 		}
@@ -2703,7 +2707,7 @@ func (uc *upstreamConn) produce(ctx context.Context, target string, msg *irc.Mes
 			return
 		}
 		echo := dc.id == originID && msg.Prefix != nil && uc.isOurNick(msg.Prefix.Name)
-		if !detached && (!echo || dc.caps.IsEnabled("echo-message")) {
+		if !detached && (!echo || dc.caps.IsEnabled(capEchoMessage)) {
 			dc.sendMessageWithID(ctx, msg, msgID)
 		} else {
 			dc.advanceMessageWithID(ctx, msg, msgID)
@@ -3047,10 +3051,10 @@ func (uc *upstreamConn) getCachedWHO(mask, fields string) (l []*upstreamUser, ok
 	// TODO: Avoid storing fields we cannot keep up to date, instead of storing them
 	//       then failing here. eg if we don't have account-notify, avoid storing the ACCOUNT
 	//       in the first place.
-	if strings.IndexByte(fields, 'a') >= 0 && !uc.caps.IsEnabled("account-notify") {
+	if strings.IndexByte(fields, 'a') >= 0 && !uc.caps.IsEnabled(capAccountNotify) {
 		return nil, false
 	}
-	if strings.IndexByte(fields, 'f') >= 0 && !uc.caps.IsEnabled("away-notify") {
+	if strings.IndexByte(fields, 'f') >= 0 && !uc.caps.IsEnabled(capAwayNotify) {
 		return nil, false
 	}
 
@@ -3144,4 +3148,23 @@ func resolveIPAddr(ctx context.Context, host string) (*net.IPAddr, error) {
 
 	i := rand.Intn(len(ipAddrs))
 	return &ipAddrs[i], nil
+}
+
+// dropOldestBatchIfFull makes room for a new batch when the server keeps
+// maxUpstreamBatches open, by forgetting the oldest one. Messages that still
+// refer to it are then rejected like those of an unknown batch.
+func (uc *upstreamConn) dropOldestBatchIfFull() {
+	if len(uc.batches) < maxUpstreamBatches {
+		return
+	}
+	var oldest *upstreamBatch
+	for _, b := range uc.batches {
+		if oldest == nil || b.seq < oldest.seq {
+			b := b
+			oldest = &b
+		}
+	}
+	uc.logger.Warn("too many open batches, dropping the oldest", "batch", oldest.Name, "type", oldest.Type, "max", maxUpstreamBatches)
+	delete(uc.batches, oldest.Name)
+	delete(uc.multiline, oldest.Name)
 }

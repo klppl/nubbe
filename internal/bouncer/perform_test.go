@@ -17,13 +17,13 @@ import (
 
 func TestExpandPerformCommand(t *testing.T) {
 	u := &user{User: database.User{Username: "alice", Nick: "al", Realname: "Alice Example"}}
-	net := &network{
+	n := &network{
 		Network: database.Network{Name: "libera", Username: "al_ident"},
 		user:    u,
 	}
 	uc := &upstreamConn{
 		user:    u,
-		network: net,
+		network: n,
 		nick:    "al_live",
 	}
 

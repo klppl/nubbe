@@ -65,10 +65,7 @@ func newNeedMoreParamsError(cmd string) ircError {
 }
 
 func newChatHistoryError(subcommand string, target string) ircError {
-	return ircError{&irc.Message{
-		Command: "FAIL",
-		Params:  []string{"CHATHISTORY", "MESSAGE_ERROR", subcommand, target, "Messages could not be retrieved"},
-	}}
+	return ircError{failReply("CHATHISTORY", "MESSAGE_ERROR", subcommand, target, "Messages could not be retrieved")}
 }
 
 // authErrorReason returns the user-friendly reason of an authentication
@@ -84,10 +81,7 @@ func authErrorReason(err error) string {
 func parseBouncerNetID(subcommand, s string) (int64, error) {
 	id, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || id <= 0 {
-		return 0, ircError{&irc.Message{
-			Command: "FAIL",
-			Params:  []string{"BOUNCER", "INVALID_NETID", subcommand, s, "Invalid network ID"},
-		}}
+		return 0, ircError{failReply("BOUNCER", "INVALID_NETID", subcommand, s, "Invalid network ID")}
 	}
 	return id, nil
 }
@@ -183,20 +177,14 @@ func updateNetworkAttrs(record *database.Network, attrs irc.Tags, subcommand str
 		case "pass":
 			record.Pass = s
 		default:
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "UNKNOWN_ATTRIBUTE", subcommand, k, "Unknown attribute"},
-			}}
+			return ircError{failReply("BOUNCER", "UNKNOWN_ATTRIBUTE", subcommand, k, "Unknown attribute")}
 		}
 	}
 
 	if updateAddr {
 		record.Addr = networkAddrFromAttrs(addrAttrs)
 		if record.Addr == "" {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "NEED_ATTRIBUTE", subcommand, "host", "Missing required host attribute"},
-			}}
+			return ircError{failReply("BOUNCER", "NEED_ATTRIBUTE", subcommand, "host", "Missing required host attribute")}
 		}
 	}
 
@@ -484,16 +472,16 @@ func (dc *downstreamConn) upstreamForCommand(cmd string) (*upstreamConn, error) 
 	return dc.network.conn, nil
 }
 
-func isOurNick(net *network, nick string) bool {
+func isOurNick(n *network, nick string) bool {
 	// TODO: this doesn't account for nick changes
-	if net.conn != nil {
-		return net.conn.isOurNick(nick)
+	if n.conn != nil {
+		return n.conn.isOurNick(nick)
 	}
 	// We're not currently connected to the upstream connection, so we don't
 	// know whether this name is our nickname. Best-effort: use the network's
 	// configured nickname and hope it was the one being used when we were
 	// connected.
-	return net.casemap(nick) == net.casemap(database.GetNick(&net.user.User, &net.Network))
+	return n.casemap(nick) == n.casemap(database.GetNick(&n.user.User, &n.Network))
 }
 
 func (dc *downstreamConn) ReadMessage() (*irc.Message, error) {
@@ -559,7 +547,7 @@ func (dc *downstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
 			return
 		}
 	}
-	if !dc.caps.IsEnabled("message-tags") {
+	if !dc.caps.IsEnabled(capMessageTags) {
 		if msg.Command == "TAGMSG" {
 			return
 		}
@@ -568,47 +556,47 @@ func (dc *downstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
 			supported := false
 			switch name {
 			case "time":
-				supported = dc.caps.IsEnabled("server-time")
+				supported = dc.caps.IsEnabled(capServerTime)
 			case "account":
-				supported = dc.caps.IsEnabled("account-tag")
+				supported = dc.caps.IsEnabled(capAccountTag)
 			case "batch":
-				supported = dc.caps.IsEnabled("batch")
+				supported = dc.caps.IsEnabled(capBatch)
 			}
 			if !supported {
 				delete(msg.Tags, name)
 			}
 		}
 	}
-	if !dc.caps.IsEnabled("batch") && msg.Tags["batch"] != "" {
+	if !dc.caps.IsEnabled(capBatch) && msg.Tags["batch"] != "" {
 		msg = msg.Copy()
 		delete(msg.Tags, "batch")
 	}
-	if msg.Command == "JOIN" && !dc.caps.IsEnabled("extended-join") {
+	if msg.Command == "JOIN" && !dc.caps.IsEnabled(capExtendedJoin) {
 		msg = msg.Copy()
 		msg.Params = msg.Params[:1]
 	}
-	if msg.Command == "SETNAME" && !dc.caps.IsEnabled("setname") {
+	if msg.Command == "SETNAME" && !dc.caps.IsEnabled(capSetname) {
 		return
 	}
-	if msg.Command == "CHGHOST" && !dc.caps.IsEnabled("chghost") {
+	if msg.Command == "CHGHOST" && !dc.caps.IsEnabled(capChghost) {
 		return
 	}
-	if msg.Command == "AWAY" && !dc.caps.IsEnabled("away-notify") {
+	if msg.Command == "AWAY" && !dc.caps.IsEnabled(capAwayNotify) {
 		return
 	}
-	if msg.Command == "ACCOUNT" && !dc.caps.IsEnabled("account-notify") {
+	if msg.Command == "ACCOUNT" && !dc.caps.IsEnabled(capAccountNotify) {
 		return
 	}
-	if msg.Command == "MARKREAD" && !dc.caps.IsEnabled("draft/read-marker") {
+	if msg.Command == "MARKREAD" && !dc.caps.IsEnabled(capDraftReadMarker) {
 		return
 	}
-	if msg.Command == "READ" && !dc.caps.IsEnabled("soju.im/read") {
+	if msg.Command == "READ" && !dc.caps.IsEnabled(capSojuRead) {
 		return
 	}
-	if msg.Command == "METADATA" && !dc.caps.IsEnabled("draft/metadata-2") {
+	if msg.Command == "METADATA" && !dc.caps.IsEnabled(capDraftMetadata2) {
 		return
 	}
-	if msg.Command == "REDACT" && !dc.caps.IsEnabled("draft/message-redaction") {
+	if msg.Command == "REDACT" && !dc.caps.IsEnabled(capDraftMessageRedaction) {
 		return
 	}
 	if msg.Prefix != nil && msg.Prefix.Name == "*" {
@@ -672,7 +660,7 @@ func (dc *downstreamConn) SendBatch(ctx context.Context, typ string, params []st
 	dc.lastBatchRef++
 	ref := fmt.Sprintf("%v", dc.lastBatchRef)
 
-	if dc.caps.IsEnabled("batch") {
+	if dc.caps.IsEnabled(capBatch) {
 		dc.SendMessage(ctx, &irc.Message{
 			Tags:    tags,
 			Command: "BATCH",
@@ -682,7 +670,7 @@ func (dc *downstreamConn) SendBatch(ctx context.Context, typ string, params []st
 
 	f(ref)
 
-	if dc.caps.IsEnabled("batch") {
+	if dc.caps.IsEnabled(capBatch) {
 		dc.SendMessage(ctx, &irc.Message{
 			Command: "BATCH",
 			Params:  []string{"-" + ref},
@@ -694,7 +682,7 @@ func (dc *downstreamConn) SendBatch(ctx context.Context, typ string, params []st
 func (dc *downstreamConn) sendMessageWithID(ctx context.Context, msg *irc.Message, id string) {
 	dc.SendMessage(ctx, msg)
 
-	if id == "" || !dc.messageSupportsBacklog(msg) || dc.caps.IsEnabled("draft/chathistory") {
+	if id == "" || !dc.messageSupportsBacklog(msg) || dc.caps.IsEnabled(capDraftChathistory) {
 		return
 	}
 
@@ -705,7 +693,7 @@ func (dc *downstreamConn) sendMessageWithID(ctx context.Context, msg *irc.Messag
 // sending a message. This is useful e.g. for self-messages when echo-message
 // isn't enabled.
 func (dc *downstreamConn) advanceMessageWithID(ctx context.Context, msg *irc.Message, id string) {
-	if id == "" || !dc.messageSupportsBacklog(msg) || dc.caps.IsEnabled("draft/chathistory") {
+	if id == "" || !dc.messageSupportsBacklog(msg) || dc.caps.IsEnabled(capDraftChathistory) {
 		return
 	}
 
@@ -714,13 +702,13 @@ func (dc *downstreamConn) advanceMessageWithID(ctx context.Context, msg *irc.Mes
 
 // ackMsgID acknowledges that a message has been received.
 func (dc *downstreamConn) ackMsgID(id string) {
-	netID, entity, err := msgstore.ParseMsgID(id, nil)
+	networkID, entity, err := msgstore.ParseMsgID(id, nil)
 	if err != nil {
 		dc.logger.Error("failed to ACK message ID", "id", id, "err", err)
 		return
 	}
 
-	network := dc.user.getNetworkByID(netID)
+	network := dc.user.getNetworkByID(networkID)
 	if network == nil {
 		return
 	}
@@ -753,7 +741,7 @@ func (dc *downstreamConn) handleMessage(ctx context.Context, msg *irc.Message) e
 	defer cancel()
 
 	var labelCtx *downstreamLabelContext
-	if label, ok := msg.Tags["label"]; ok && dc.caps.IsEnabled("labeled-response") {
+	if label, ok := msg.Tags["label"]; ok && dc.caps.IsEnabled(capLabeledResponse) {
 		labelCtx = &downstreamLabelContext{label: label}
 		ctx = downstreamLabelContextWith(ctx, dc.id, labelCtx)
 	}
@@ -763,7 +751,7 @@ func (dc *downstreamConn) handleMessage(ctx context.Context, msg *irc.Message) e
 		dc.conn.Shutdown(ctx)
 		// TODO: stop handling commands
 	case "ISUPPORT":
-		if !dc.caps.IsEnabled("draft/extended-isupport") {
+		if !dc.caps.IsEnabled(capDraftExtendedIsupport) {
 			return newUnknownCommandError(msg.Command)
 		}
 		isupport := dc.buildIsupport()
@@ -915,10 +903,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 				attempted, _, _ = unmarshalUsername(dc.registration.username)
 			}
 			dc.srv.dispatchAuthResult(ctx, dc.conn.RemoteAddr(), attempted, credentials.mechanism, err)
-			dc.endSASL(ctx, &irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, authErrorReason(err)},
-			})
+			dc.endSASL(ctx, dc.saslFail(authErrorReason(err)))
 			dc.registration.saslFailures++
 			if !dc.srv.dispatchConnectionAttempt(ctx, dc.conn.RemoteAddr()) {
 				return dc.rejectRegistration(ctx, "Connection refused")
@@ -956,10 +941,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 			}
 
 			if dc.registration.authUsername == "" {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"BOUNCER", "ACCOUNT_REQUIRED", "BIND", "Authentication needed to bind to bouncer network"},
-				}}
+				return ircError{failReply("BOUNCER", "ACCOUNT_REQUIRED", "BIND", "Authentication needed to bind to bouncer network")}
 			}
 
 			id, err := parseBouncerNetID(subcommand, idStr)
@@ -969,10 +951,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 
 			dc.registration.networkID = id
 		default:
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand"},
-			}}
+			return ircError{failReply("BOUNCER", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand")}
 		}
 	case "AWAY":
 		if len(msg.Params) > 0 {
@@ -990,10 +969,7 @@ func (dc *downstreamConn) handleMessageUnregistered(ctx context.Context, msg *ir
 		if handled, err := dc.handleMetadataSub(ctx, msg); handled {
 			return err
 		}
-		return ircError{&irc.Message{
-			Command: "FAIL",
-			Params:  []string{"METADATA", "INVALID_PARAMS", subcommand, "Unknown command"},
-		}}
+		return ircError{failReply("METADATA", "INVALID_PARAMS", subcommand, "Unknown command")}
 	default:
 		dc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
 		return newUnknownCommandError(msg.Command)
@@ -1145,17 +1121,11 @@ func (dc *downstreamConn) handleAuthenticate(ctx context.Context, msg *irc.Messa
 		}
 	}()
 
-	if !dc.caps.IsEnabled("sasl") {
-		return nil, ircError{&irc.Message{
-			Command: irc.ERR_SASLFAIL,
-			Params:  []string{dc.nick, "AUTHENTICATE requires the \"sasl\" capability to be enabled"},
-		}}
+	if !dc.caps.IsEnabled(capSASL) {
+		return nil, ircError{dc.saslFail("AUTHENTICATE requires the \"sasl\" capability to be enabled")}
 	}
 	if len(msg.Params) == 0 {
-		return nil, ircError{&irc.Message{
-			Command: irc.ERR_SASLFAIL,
-			Params:  []string{dc.nick, "Missing AUTHENTICATE argument"},
-		}}
+		return nil, ircError{dc.saslFail("Missing AUTHENTICATE argument")}
 	}
 	if msg.Params[0] == "*" {
 		return nil, ircError{&irc.Message{
@@ -1192,10 +1162,7 @@ func (dc *downstreamConn) handleAuthenticate(ctx context.Context, msg *irc.Messa
 				return nil
 			})
 		default:
-			return nil, ircError{&irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Unsupported SASL mechanism"},
-			}}
+			return nil, ircError{dc.saslFail("Unsupported SASL mechanism")}
 		}
 
 		dc.sasl = &downstreamSASL{server: server, mechanism: mech}
@@ -1206,10 +1173,7 @@ func (dc *downstreamConn) handleAuthenticate(ctx context.Context, msg *irc.Messa
 		}
 
 		if dc.sasl.pendingResp.Len()+len(chunk) > 10*1024 {
-			return nil, ircError{&irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Response too long"},
-			}}
+			return nil, ircError{dc.saslFail("Response too long")}
 		}
 
 		dc.sasl.pendingResp.WriteString(chunk)
@@ -1220,10 +1184,7 @@ func (dc *downstreamConn) handleAuthenticate(ctx context.Context, msg *irc.Messa
 
 		resp, err = base64.StdEncoding.DecodeString(dc.sasl.pendingResp.String())
 		if err != nil {
-			return nil, ircError{&irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Invalid base64-encoded response"},
-			}}
+			return nil, ircError{dc.saslFail("Invalid base64-encoded response")}
 		}
 
 		dc.sasl.pendingResp.Reset()
@@ -1271,7 +1232,7 @@ func (dc *downstreamConn) setSupportedCap(ctx context.Context, name, value strin
 	changed := !hasPrev || prevValue != value
 	dc.caps.Available[name] = value
 
-	if !dc.caps.IsEnabled("cap-notify") || !changed {
+	if !dc.caps.IsEnabled(capCapNotify) || !changed {
 		return
 	}
 
@@ -1291,7 +1252,7 @@ func (dc *downstreamConn) unsetSupportedCap(ctx context.Context, name string) {
 	hasPrev := dc.caps.IsAvailable(name)
 	dc.caps.Del(name)
 
-	if !dc.caps.IsEnabled("cap-notify") || !hasPrev {
+	if !dc.caps.IsEnabled(capCapNotify) || !hasPrev {
 		return
 	}
 
@@ -1329,7 +1290,7 @@ func (dc *downstreamConn) updateSupportedCaps(ctx context.Context) {
 		dc.unsetSupportedCap(ctx, "sasl")
 	}
 
-	if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled("draft/account-registration") {
+	if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled(capDraftAccountRegistration) {
 		// Strip "before-connect", because we require downstreams to be fully
 		// connected before attempting account registration.
 		values := strings.Split(uc.caps.Available["draft/account-registration"], ",")
@@ -1384,7 +1345,7 @@ func (dc *downstreamConn) buildIsupport() map[string]*string {
 				isupport["MSGREFTYPES"] = newString("timestamp")
 			}
 		}
-		if dc.caps.IsEnabled("soju.im/webpush") {
+		if dc.caps.IsEnabled(capSojuWebpush) {
 			isupport["VAPID"] = newString(dc.srv.webPush.VAPIDKeys.Public)
 		}
 		if srvConfig.FileUploader != nil {
@@ -1395,7 +1356,7 @@ func (dc *downstreamConn) buildIsupport() map[string]*string {
 	if uc := dc.upstream(); uc != nil {
 		// If upstream doesn't support message-tags, indicate that we'll drop
 		// all of them
-		if _, ok := uc.isupport["CLIENTTAGDENY"]; !ok && !uc.caps.IsEnabled("message-tags") {
+		if _, ok := uc.isupport["CLIENTTAGDENY"]; !ok && !uc.caps.IsEnabled(capMessageTags) {
 			isupport["CLIENTTAGDENY"] = newString("*")
 		}
 
@@ -1412,7 +1373,7 @@ func (dc *downstreamConn) buildIsupport() map[string]*string {
 }
 
 func (dc *downstreamConn) updateIsupport(ctx context.Context) {
-	if !dc.registered && !dc.caps.IsEnabled("draft/extended-isupport") {
+	if !dc.registered && !dc.caps.IsEnabled(capDraftExtendedIsupport) {
 		return
 	}
 
@@ -1475,7 +1436,7 @@ func (dc *downstreamConn) updateHost(ctx context.Context) {
 		return
 	}
 
-	if dc.caps.IsEnabled("chghost") {
+	if dc.caps.IsEnabled(capChghost) {
 		dc.SendMessage(ctx, &irc.Message{
 			Prefix:  dc.prefix(),
 			Command: "CHGHOST",
@@ -1494,7 +1455,7 @@ func (dc *downstreamConn) updateHost(ctx context.Context) {
 }
 
 func (dc *downstreamConn) updateRealname(ctx context.Context) {
-	if !dc.caps.IsEnabled("setname") {
+	if !dc.caps.IsEnabled(capSetname) {
 		return
 	}
 
@@ -1527,7 +1488,7 @@ func (dc *downstreamConn) updateAccount(ctx context.Context) {
 		return
 	}
 
-	if dc.account == account || !dc.caps.IsEnabled("sasl") {
+	if dc.account == account || !dc.caps.IsEnabled(capSASL) {
 		return
 	}
 
@@ -1617,11 +1578,8 @@ func (dc *downstreamConn) register(ctx context.Context) error {
 	dc.registration.pass = ""
 	if dc.registration.authUsername == "" {
 		if password == "" {
-			if dc.caps.IsEnabled("sasl") {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"*", "ACCOUNT_REQUIRED", "Authentication required"},
-				}}
+			if dc.caps.IsEnabled(capSASL) {
+				return ircError{failReply("*", "ACCOUNT_REQUIRED", "Authentication required")}
 			} else {
 				return ircError{&irc.Message{
 					Command: irc.ERR_PASSWDMISMATCH,
@@ -1687,10 +1645,7 @@ func (dc *downstreamConn) loadNetwork(ctx context.Context) error {
 	if id := dc.registration.networkID; id != 0 {
 		network := dc.user.getNetworkByID(id)
 		if network == nil {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "INVALID_NETID", fmt.Sprintf("%v", id), "Unknown network ID"},
-			}}
+			return ircError{failReply("BOUNCER", "INVALID_NETID", fmt.Sprintf("%v", id), "Unknown network ID")}
 		}
 		dc.network = network
 		return nil
@@ -1837,7 +1792,7 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 		})
 	}
 
-	if dc.caps.IsEnabled("soju.im/bouncer-networks-notify") {
+	if dc.caps.IsEnabled(capSojuBouncerNetworksNotify) {
 		dc.SendBatch(ctx, "soju.im/bouncer-networks", nil, nil, func(batchRef string) {
 			for _, network := range dc.user.networks {
 				idStr := fmt.Sprintf("%v", network.ID)
@@ -1851,12 +1806,12 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 		})
 	}
 
-	if dc.caps.IsEnabled("draft/metadata-2") {
+	if dc.caps.IsEnabled(capDraftMetadata2) {
 		// No user-specific metadata
 		dc.SendBatch(ctx, "metadata", nil, nil, func(batchRef string) {})
 	}
 
-	if dc.network != nil && dc.caps.IsEnabled("draft/metadata-2") {
+	if dc.network != nil && dc.caps.IsEnabled(capDraftMetadata2) {
 		messageTargets, err := dc.srv.db.ListMessageTargets(ctx, dc.network.ID)
 		if err != nil {
 			return fmt.Errorf("failed to list message targets: %v", err)
@@ -1868,6 +1823,18 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 	}
 
 	if uc := dc.upstream(); uc != nil {
+		var getReceipt readReceiptLookup
+		if dc.caps.IsEnabled(capDraftReadMarker) || dc.caps.IsEnabled(capSojuRead) {
+			// One query for all the channels instead of one each.
+			var err error
+			getReceipt, err = listReadReceipts(ctx, dc.srv.db, uc.network.ID)
+			if err != nil {
+				dc.logger.Error("failed to list read receipts", "err", err)
+				getReceipt = func(context.Context, string) (*database.ReadReceipt, error) {
+					return nil, err
+				}
+			}
+		}
 		uc.channels.ForEach(func(_ string, ch *upstreamChannel) {
 			if !ch.complete {
 				return
@@ -1878,12 +1845,12 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 			}
 
 			sendSelfJoin(ctx, dc, ch)
-			forwardChannel(ctx, dc, ch)
+			forwardChannelWithReceipts(ctx, dc, ch, getReceipt)
 		})
 	}
 
 	// znc.in/playback clients ask for their backlog with *playback PLAY.
-	if net := dc.network; net != nil && !dc.caps.IsEnabled("draft/chathistory") && !dc.caps.IsEnabled("znc.in/playback") && dc.user.msgStore != nil {
+	if n := dc.network; n != nil && !dc.caps.IsEnabled(capDraftChathistory) && !dc.caps.IsEnabled(capZNCPlayback) && dc.user.msgStore != nil {
 		// Only send history if we're the first connected client with that name
 		// for the network
 		firstClient := true
@@ -1893,22 +1860,22 @@ func (dc *downstreamConn) welcome(ctx context.Context, user *user) error {
 			}
 		}
 		if firstClient {
-			net.delivered.ForEachTarget(func(target string) {
-				lastDelivered := net.delivered.LoadID(target, dc.clientName)
+			n.delivered.ForEachTarget(func(target string) {
+				lastDelivered := n.delivered.LoadID(target, dc.clientName)
 				if lastDelivered == "" {
 					return
 				}
 
-				dc.sendTargetBacklog(ctx, net, target, lastDelivered)
+				dc.sendTargetBacklog(ctx, n, target, lastDelivered)
 
 				// Fast-forward history to last message
-				targetCM := net.casemap(target)
-				lastID, err := dc.user.msgStore.LastMsgID(ctx, &net.Network, targetCM, time.Now())
+				targetCM := n.casemap(target)
+				lastID, err := dc.user.msgStore.LastMsgID(ctx, &n.Network, targetCM, time.Now())
 				if err != nil {
 					dc.logger.Error("failed to get last message ID", "err", err)
 					return
 				}
-				net.delivered.StoreID(target, dc.clientName, lastID)
+				n.delivered.StoreID(target, dc.clientName, lastID)
 			})
 		}
 	}
@@ -1922,7 +1889,7 @@ func (dc *downstreamConn) buffextrasEnabled() bool {
 	if dc.user == nil || dc.network == nil {
 		return false
 	}
-	if dc.caps.IsEnabled("draft/event-playback") {
+	if dc.caps.IsEnabled(capDraftEventPlayback) {
 		return false
 	}
 	return database.GetBuffextras(&dc.user.User, &dc.network.Network)
@@ -1941,20 +1908,20 @@ func (dc *downstreamConn) messageSupportsBacklog(msg *irc.Message) bool {
 	return dc.buffextrasEnabled() && isBuffextrasEvent(msg.Command)
 }
 
-func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, target, msgID string) {
-	if dc.caps.IsEnabled("draft/chathistory") || dc.user.msgStore == nil {
+func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, n *network, target, msgID string) {
+	if dc.caps.IsEnabled(capDraftChathistory) || dc.user.msgStore == nil {
 		return
 	}
 
-	ch := net.channels.Get(target)
+	ch := n.channels.Get(target)
 	buffextras := dc.buffextrasEnabled()
 
 	ctx, cancel := context.WithTimeout(ctx, backlogTimeout)
 	defer cancel()
 
-	targetCM := net.casemap(target)
+	targetCM := n.casemap(target)
 	loadOptions := msgstore.LoadMessageOptions{
-		Network: &net.Network,
+		Network: &n.Network,
 		Entity:  targetCM,
 		Limit:   backlogLimit,
 		Events:  buffextras && (ch == nil || !ch.Detached),
@@ -1971,21 +1938,21 @@ func (dc *downstreamConn) sendTargetBacklog(ctx context.Context, net *network, t
 			return
 		}
 		for _, msg := range stripMultilineTags(history) {
-			if net.detachedMessageNeedsRelay(ch, msg) {
-				dc.relayDetachedMessage(ctx, net, msg)
+			if n.detachedMessageNeedsRelay(ch, msg) {
+				dc.relayDetachedMessage(ctx, n, msg)
 			}
 		}
 	})
 }
 
-func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, net *network, msg *irc.Message) {
+func (dc *downstreamConn) relayDetachedMessage(ctx context.Context, n *network, msg *irc.Message) {
 	if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" {
 		return
 	}
 
 	sender := msg.Prefix.Name
 	target, text := msg.Params[0], msg.Params[1]
-	if net.isHighlight(msg) {
+	if n.isHighlight(msg) {
 		sendServiceNOTICE(ctx, dc, fmt.Sprintf("highlight in %v: <%v> %v", target, sender, text))
 	} else {
 		sendServiceNOTICE(ctx, dc, fmt.Sprintf("message in %v: <%v> %v", target, sender, text))
@@ -2167,7 +2134,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				record.Realname = ""
 			}
 
-			if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled("setname") {
+			if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled(capSetname) {
 				// Upstream will reply with a SETNAME message on success
 				uc.SendMessageLabeled(ctx, dc.id, &irc.Message{
 					Command: "SETNAME",
@@ -2185,10 +2152,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		if err != nil {
 			dc.logger.Error("failed to update realname", "err", err)
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"SETNAME", "CANNOT_CHANGE_REALNAME", "Failed to update realname"},
-			}}
+			return ircError{failReply("SETNAME", "CANNOT_CHANGE_REALNAME", "Failed to update realname")}
 		}
 
 		if dc.network == nil {
@@ -2770,7 +2734,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				if dc.casemap(name) != serviceNickCM {
 					replyPrefix = &irc.Prefix{Name: name, User: serviceNick, Host: serviceNick}
 				}
-				if dc.caps.IsEnabled("echo-message") {
+				if dc.caps.IsEnabled(capEchoMessage) {
 					echoTags := tags.Copy()
 					echoTags["time"] = dc.user.FormatServerTime(time.Now())
 					dc.SendMessage(ctx, &irc.Message{
@@ -2815,7 +2779,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			// manually ourselves below (with a potential label), so we don't
 			// want to relay it to upstream (and risk getting an ACK).
 			upstreamCtx := ctx
-			if !uc.caps.IsEnabled("echo-message") {
+			if !uc.caps.IsEnabled(capEchoMessage) {
 				upstreamCtx = downstreamLabelContextWith(ctx, dc.id, nil)
 			}
 			uc.SendMessageLabeled(upstreamCtx, dc.id, &irc.Message{
@@ -2827,7 +2791,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			// If the upstream supports echo message, we'll produce the message
 			// when it is echoed from the upstream.
 			// Otherwise, produce/log it here because it's the last time we'll see it.
-			if !uc.caps.IsEnabled("echo-message") {
+			if !uc.caps.IsEnabled(capEchoMessage) {
 				echoTags := tags.Copy()
 				echoTags["time"] = dc.user.FormatServerTime(time.Now())
 				if uc.account != "" {
@@ -2860,11 +2824,8 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		// Post-connection-registration AUTHENTICATE is only supported if an
 		// upstream is bound and supports SASL
 		uc := dc.upstream()
-		if uc == nil || !uc.caps.IsEnabled("sasl") {
-			return ircError{&irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Upstream network authentication not supported"},
-			}}
+		if uc == nil || !uc.caps.IsEnabled(capSASL) {
+			return ircError{dc.saslFail("Upstream network authentication not supported")}
 		}
 
 		credentials, err := dc.handleAuthenticate(ctx, msg)
@@ -2875,20 +2836,14 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		if uc.saslClient != nil {
-			dc.endSASL(ctx, &irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Another authentication attempt is already in progress"},
-			})
+			dc.endSASL(ctx, dc.saslFail("Another authentication attempt is already in progress"))
 			break
 		}
 
 		switch credentials.mechanism {
 		case "PLAIN":
 			if credentials.plain.Identity != "" && credentials.plain.Identity != credentials.plain.Username {
-				return ircError{&irc.Message{
-					Command: irc.ERR_SASLFAIL,
-					Params:  []string{dc.nick, "SASL PLAIN identity not supported"},
-				}}
+				return ircError{dc.saslFail("SASL PLAIN identity not supported")}
 			}
 
 			uc.logger.Info("starting post-registration SASL PLAIN authentication", "username", credentials.plain.Username)
@@ -2908,19 +2863,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				_, err := dc.user.updateNetwork(ctx, &record, false)
 				if err != nil {
 					dc.logger.Error("failed to clear SASL credentials")
-					dc.endSASL(ctx, &irc.Message{
-						Command: irc.ERR_SASLFAIL,
-						Params:  []string{dc.nick, "Internal server error"},
-					})
+					dc.endSASL(ctx, dc.saslFail("Internal server error"))
 					break
 				}
 			}
 			dc.endSASL(ctx, nil)
 		default:
-			dc.endSASL(ctx, &irc.Message{
-				Command: irc.ERR_SASLFAIL,
-				Params:  []string{dc.nick, "Unsupported SASL authentication mechanism"},
-			})
+			dc.endSASL(ctx, dc.saslFail("Unsupported SASL authentication mechanism"))
 		}
 	case "REGISTER", "VERIFY":
 		// Check number of params here, since we'll use that to save the
@@ -2930,11 +2879,8 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		}
 
 		uc := dc.upstream()
-		if uc == nil || !uc.caps.IsEnabled("draft/account-registration") {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{msg.Command, "TEMPORARILY_UNAVAILABLE", "*", "Upstream network account registration not supported"},
-			}}
+		if uc == nil || !uc.caps.IsEnabled(capDraftAccountRegistration) {
+			return ircError{failReply(msg.Command, "TEMPORARILY_UNAVAILABLE", "*", "Upstream network account registration not supported")}
 		}
 
 		uc.logger.Info("starting account registration", "command", msg.Command, "account", msg.Params[0])
@@ -3081,10 +3027,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			mt, err = dc.srv.db.GetMessageTarget(ctx, dc.network.ID, targetCM)
 			if err != nil {
 				dc.logger.Error("failed to get the message target", "target", target, "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"METADATA", "INTERNAL_ERROR", target, "Internal error"},
-				}}
+				return ircError{failReply("METADATA", "INTERNAL_ERROR", target, "Internal error")}
 			}
 		}
 		switch subcommand {
@@ -3116,11 +3059,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 								Params:  []string{"*", target, k, "*", v},
 							})
 						} else {
-							dc.SendMessage(ctx, &irc.Message{
-								Tags:    irc.Tags{"batch": batchRef},
-								Command: "FAIL",
-								Params:  []string{"METADATA", "KEY_INVALID", k, "Invalid key"},
-							})
+							dc.SendMessage(ctx, withTags(failReply("METADATA", "KEY_INVALID", k, "Invalid key"), irc.Tags{"batch": batchRef}))
 						}
 					}
 				})
@@ -3153,20 +3092,14 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				})
 			}
 			if mt != nil {
-				if err := dc.srv.db.StoreMessageTarget(ctx, dc.network.ID, mt); err != nil {
+				if err := dc.network.storeMessageTarget(ctx, dc.network.casemap(target), mt); err != nil {
 					dc.logger.Error("failed to store the message target", "target", target, "err", err)
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"METADATA", "INTERNAL_ERROR", target, "Internal error"},
-					}}
+					return ircError{failReply("METADATA", "INTERNAL_ERROR", target, "Internal error")}
 				}
 			}
 		default:
 			// TODO: support SYNC
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"METADATA", "INVALID_PARAMS", subcommand, "Unknown command"},
-			}}
+			return ircError{failReply("METADATA", "INVALID_PARAMS", subcommand, "Unknown command")}
 		}
 	case "CHATHISTORY":
 		var subcommand string
@@ -3194,10 +3127,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 		default:
 			// TODO: support AROUND
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, "Unknown command"},
-			}}
+			return ircError{failReply("CHATHISTORY", "INVALID_PARAMS", subcommand, "Unknown command")}
 		}
 
 		// We don't save history for our service
@@ -3216,20 +3146,14 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		network := dc.network
 		if network == nil {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CHATHISTORY", "INVALID_TARGET", subcommand, target, "Cannot fetch chat history on bouncer connection"},
-			}}
+			return ircError{failReply("CHATHISTORY", "INVALID_TARGET", subcommand, target, "Cannot fetch chat history on bouncer connection")}
 		}
 
 		target = network.casemap(target)
 
 		limit, err := strconv.Atoi(limitStr)
 		if err != nil || limit < 0 || limit > chatHistoryLimit {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, limitStr, "Invalid limit"},
-			}}
+			return ircError{failReply("CHATHISTORY", "INVALID_PARAMS", subcommand, limitStr, "Invalid limit")}
 		}
 
 		var bounds [2]msgstore.HistoryBound
@@ -3244,17 +3168,11 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			if msgID, ok := strings.CutPrefix(boundStr, "msgid="); ok && subcommand != "TARGETS" {
 				idStore, ok := store.(msgstore.MsgIDStore)
 				if !ok {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"CHATHISTORY", "INVALID_MSGREFTYPE", subcommand, boundStr, "msgid-based history requests are not supported"},
-					}}
+					return ircError{failReply("CHATHISTORY", "INVALID_MSGREFTYPE", subcommand, boundStr, "msgid-based history requests are not supported")}
 				}
 				bounds[i], err = msgstore.ResolveMsgID(ctx, idStore, &network.Network, target, msgID)
 				if errors.Is(err, msgstore.ErrUnknownMsgID) {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Unknown " + which + " message ID"},
-					}}
+					return ircError{failReply("CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Unknown "+which+" message ID")}
 				} else if err != nil {
 					dc.logger.Error("failed to resolve chathistory msgid", "target", target, "err", err)
 					return newChatHistoryError(subcommand, target)
@@ -3263,14 +3181,11 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 			bounds[i].Time = parseChatHistoryBound(boundStr)
 			if bounds[i].Time.IsZero() {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Invalid " + which + " bound"},
-				}}
+				return ircError{failReply("CHATHISTORY", "INVALID_PARAMS", subcommand, boundStr, "Invalid "+which+" bound")}
 			}
 		}
 
-		eventPlayback := dc.caps.IsEnabled("draft/event-playback")
+		eventPlayback := dc.caps.IsEnabled(capDraftEventPlayback)
 		buffextras := !eventPlayback && dc.buffextrasEnabled()
 
 		options := msgstore.LoadMessageOptions{
@@ -3331,10 +3246,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			targets, err := store.ListTargets(ctx, &network.Network, bounds[0].Time, bounds[1].Time, limit, eventPlayback || buffextras)
 			if err != nil {
 				dc.logger.Error("failed fetching targets for chathistory", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CHATHISTORY", "MESSAGE_ERROR", subcommand, "Failed to retrieve targets"},
-				}}
+				return ircError{failReply("CHATHISTORY", "MESSAGE_ERROR", subcommand, "Failed to retrieve targets")}
 			}
 
 			dc.SendBatch(ctx, "draft/chathistory-targets", nil, nil, func(batchRef string) {
@@ -3364,10 +3276,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 	case "READ", "MARKREAD":
 		var target, criteria string
 		if err := parseMessageParams(msg, &target); err != nil {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{msg.Command, "NEED_MORE_PARAMS", "Missing parameters"},
-			}}
+			return ircError{failReply(msg.Command, "NEED_MORE_PARAMS", "Missing parameters")}
 		}
 		if len(msg.Params) > 1 {
 			criteria = msg.Params[1]
@@ -3385,10 +3294,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		network := dc.network
 		if network == nil {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{msg.Command, "INTERNAL_ERROR", target, "Cannot set read markers on bouncer connection"},
-			}}
+			return ircError{failReply(msg.Command, "INTERNAL_ERROR", target, "Cannot set read markers on bouncer connection")}
 		}
 
 		targetCM := network.casemap(target)
@@ -3396,10 +3302,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		r, err := dc.srv.db.GetReadReceipt(ctx, network.ID, targetCM)
 		if err != nil {
 			dc.logger.Error("failed to get the read receipt", "target", target, "err", err)
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{msg.Command, "INTERNAL_ERROR", target, "Internal error"},
-			}}
+			return ircError{failReply(msg.Command, "INTERNAL_ERROR", target, "Internal error")}
 		} else if r == nil {
 			r = &database.ReadReceipt{
 				Target: targetCM,
@@ -3411,18 +3314,12 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			// TODO: support msgid criteria
 			criteriaParts := strings.SplitN(criteria, "=", 2)
 			if len(criteriaParts) != 2 || criteriaParts[0] != "timestamp" {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{msg.Command, "INVALID_PARAMS", criteria, "Unknown criteria"},
-				}}
+				return ircError{failReply(msg.Command, "INVALID_PARAMS", criteria, "Unknown criteria")}
 			}
 
 			timestamp, err := time.Parse(xirc.ServerTimeLayout, criteriaParts[1])
 			if err != nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{msg.Command, "INVALID_PARAMS", criteria, "Invalid criteria"},
-				}}
+				return ircError{failReply(msg.Command, "INVALID_PARAMS", criteria, "Invalid criteria")}
 			}
 			now := time.Now()
 			if timestamp.After(now) {
@@ -3432,10 +3329,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				r.Timestamp = timestamp
 				if err := dc.srv.db.StoreReadReceipt(ctx, network.ID, r); err != nil {
 					dc.logger.Error("failed to store receipt", "target", target, "err", err)
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{msg.Command, "INTERNAL_ERROR", target, "Internal error"},
-					}}
+					return ircError{failReply(msg.Command, "INTERNAL_ERROR", target, "Internal error")}
 				}
 				broadcast = true
 			}
@@ -3448,7 +3342,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		network.forEachDownstream(func(d *downstreamConn) {
 			if broadcast || dc.id == d.id {
 				cmd := "MARKREAD"
-				if !d.caps.IsEnabled("draft/read-marker") {
+				if !d.caps.IsEnabled(capDraftReadMarker) {
 					cmd = "READ"
 				}
 				d.SendMessage(ctx, &irc.Message{
@@ -3496,10 +3390,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			case "before", "after":
 				timestamp, err := time.Parse(xirc.ServerTimeLayout, value)
 				if err != nil {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"SEARCH", "INVALID_PARAMS", name, "Invalid criteria"},
-					}}
+					return ircError{failReply("SEARCH", "INVALID_PARAMS", name, "Invalid criteria")}
 				}
 				switch name {
 				case "after":
@@ -3512,10 +3403,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			case "in":
 				network = dc.network
 				if network == nil {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"SEARCH", "INVALID_PARAMS", name, "Cannot search on bouncer connection"},
-					}}
+					return ircError{failReply("SEARCH", "INVALID_PARAMS", name, "Cannot search on bouncer connection")}
 				}
 				opts.In = network.casemap(value)
 			case "text":
@@ -3523,19 +3411,13 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			case "limit":
 				limit, err := strconv.Atoi(value)
 				if err != nil || limit <= 0 {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"SEARCH", "INVALID_PARAMS", name, "Invalid limit"},
-					}}
+					return ircError{failReply("SEARCH", "INVALID_PARAMS", name, "Invalid limit")}
 				}
 				opts.Limit = limit
 			}
 		}
 		if network == nil {
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"SEARCH", "INVALID_PARAMS", "in", "The in parameter is mandatory"},
-			}}
+			return ircError{failReply("SEARCH", "INVALID_PARAMS", "in", "The in parameter is mandatory")}
 		}
 		if opts.Limit > searchMaxLimit {
 			opts.Limit = searchMaxLimit
@@ -3544,10 +3426,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 		messages, err := store.Search(ctx, &network.Network, &opts)
 		if err != nil {
 			dc.logger.Error("failed fetching messages for search", "err", err)
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"SEARCH", "INTERNAL_ERROR", "Messages could not be retrieved"},
-			}}
+			return ircError{failReply("SEARCH", "INTERNAL_ERROR", "Messages could not be retrieved")}
 		}
 
 		dc.SendBatch(ctx, "soju.im/search", nil, nil, func(batchRef string) {
@@ -3595,10 +3474,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			pc := dc.conn.conn.GetPeerCertificate()
 			if pc == nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CLIENTCERT", "NOCERT", "CREATE", "No TLS client certificate is used"},
-				}}
+				return ircError{failReply("CLIENTCERT", "NOCERT", "CREATE", "No TLS client certificate is used")}
 			}
 			h := sha512.Sum512(pc.Raw)
 
@@ -3609,10 +3485,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			cert.MarkUsed(dc.conn.RemoteAddr())
 			if err := dc.srv.db.StoreDeviceCertificate(ctx, dc.user.ID, &cert); err != nil && err != database.ErrDuplicateDeviceCertificate {
 				dc.logger.Error("failed creating device certificate", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CLIENTCERT", "INTERNAL_ERROR", "CREATE", "Could not create device certificate"},
-				}}
+				return ircError{failReply("CLIENTCERT", "INTERNAL_ERROR", "CREATE", "Could not create device certificate")}
 			}
 			dc.SendMessage(ctx, &irc.Message{
 				Command: "CLIENTCERT",
@@ -3626,17 +3499,11 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				fingerprint = msg.Params[1]
 				h, err = hex.DecodeString(fingerprint)
 				if err != nil || len(h) != sha512.Size {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"CLIENTCERT", "INTERNAL_ERROR", "DELETE", "Invalid device certificate fingerprint"},
-					}}
+					return ircError{failReply("CLIENTCERT", "INTERNAL_ERROR", "DELETE", "Invalid device certificate fingerprint")}
 				}
 			} else {
 				if dc.conn.conn.GetPeerCertificate() == nil {
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"CLIENTCERT", "NOCERT", "DELETE", "No TLS client certificate is used"},
-					}}
+					return ircError{failReply("CLIENTCERT", "NOCERT", "DELETE", "No TLS client certificate is used")}
 				}
 				b := sha512.Sum512(dc.conn.conn.GetPeerCertificate().Raw)
 				h = b[:]
@@ -3645,20 +3512,14 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			if err := dc.srv.db.DeleteDeviceCertificate(ctx, dc.user.ID, h); err != nil {
 				dc.logger.Error("failed deleting device certificate", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"CLIENTCERT", "INTERNAL_ERROR", "DELETE", "Could not delete device certificate"},
-				}}
+				return ircError{failReply("CLIENTCERT", "INTERNAL_ERROR", "DELETE", "Could not delete device certificate")}
 			}
 			dc.SendMessage(ctx, &irc.Message{
 				Command: "CLIENTCERT",
 				Params:  []string{"DELETE", fingerprint},
 			})
 		default:
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"CLIENTCERT", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand"},
-			}}
+			return ircError{failReply("CLIENTCERT", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand")}
 		}
 	case "BOUNCER":
 		var subcommand string
@@ -3668,10 +3529,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 		switch strings.ToUpper(subcommand) {
 		case "BIND":
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "REGISTRATION_IS_COMPLETED", "BIND", "Cannot bind to a network after registration"},
-			}}
+			return ircError{failReply("BOUNCER", "REGISTRATION_IS_COMPLETED", "BIND", "Cannot bind to a network after registration")}
 		case "LISTNETWORKS":
 			dc.SendBatch(ctx, "soju.im/bouncer-networks", nil, nil, func(batchRef string) {
 				for _, network := range dc.user.networks {
@@ -3706,10 +3564,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			network, err := dc.user.createNetwork(ctx, record, true)
 			if err != nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"BOUNCER", "UNKNOWN_ERROR", subcommand, fmt.Sprintf("Failed to create network: %v", err)},
-				}}
+				return ircError{failReply("BOUNCER", "UNKNOWN_ERROR", subcommand, fmt.Sprintf("Failed to create network: %v", err))}
 			}
 
 			dc.SendMessage(ctx, &irc.Message{
@@ -3727,15 +3582,12 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			}
 			attrs := irc.ParseTags(attrsStr)
 
-			net := dc.user.getNetworkByID(id)
-			if net == nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID"},
-				}}
+			network := dc.user.getNetworkByID(id)
+			if network == nil {
+				return ircError{failReply("BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID")}
 			}
 
-			record := net.Network // copy network record because we'll mutate it
+			record := network.Network // copy network record because we'll mutate it
 			wasEnabled := record.Enabled
 			if err := updateNetworkAttrs(&record, attrs, subcommand); err != nil {
 				return err
@@ -3750,10 +3602,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			_, err = dc.user.updateNetwork(ctx, &record, !wasEnabled)
 			if err != nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"BOUNCER", "UNKNOWN_ERROR", subcommand, fmt.Sprintf("Failed to update network: %v", err)},
-				}}
+				return ircError{failReply("BOUNCER", "UNKNOWN_ERROR", subcommand, fmt.Sprintf("Failed to update network: %v", err))}
 			}
 
 			dc.SendMessage(ctx, &irc.Message{
@@ -3770,15 +3619,12 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				return err
 			}
 
-			net := dc.user.getNetworkByID(id)
-			if net == nil {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID"},
-				}}
+			network := dc.user.getNetworkByID(id)
+			if network == nil {
+				return ircError{failReply("BOUNCER", "INVALID_NETID", subcommand, idStr, "Invalid network ID")}
 			}
 
-			if err := dc.user.deleteNetwork(ctx, net.ID); err != nil {
+			if err := dc.user.deleteNetwork(ctx, network.ID); err != nil {
 				return err
 			}
 
@@ -3787,13 +3633,10 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				Params:  []string{"DELNETWORK", idStr},
 			})
 		default:
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"BOUNCER", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand"},
-			}}
+			return ircError{failReply("BOUNCER", "UNKNOWN_COMMAND", subcommand, "Unknown subcommand")}
 		}
 	case "WEBPUSH":
-		if !dc.caps.IsEnabled("soju.im/webpush") {
+		if !dc.caps.IsEnabled(capSojuWebpush) {
 			return newUnknownCommandError(msg.Command)
 		}
 
@@ -3813,10 +3656,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			authKey, hasAuthKey := rawKeys["auth"]
 			p256dhKey, hasP256dh := rawKeys["p256dh"]
 			if !hasAuthKey || !hasP256dh {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Missing auth or p256dh key"},
-				}}
+				return ircError{failReply("WEBPUSH", "INVALID_PARAMS", subcommand, "Missing auth or p256dh key")}
 			}
 
 			newSub := database.WebPushSubscription{
@@ -3829,17 +3669,11 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			subs, err := dc.listWebPushSubscriptions(ctx)
 			if err != nil {
 				dc.logger.Error("failed to fetch Web push subscription", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
-				}}
+				return ircError{failReply("WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error")}
 			}
 
 			if len(subs) > 25 {
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Too many subscriptions"},
-				}}
+				return ircError{failReply("WEBPUSH", "INTERNAL_ERROR", subcommand, "Too many subscriptions")}
 			}
 
 			updateSub := true
@@ -3860,10 +3694,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			if updateSub {
 				if err := sanityCheckWebPushEndpoint(newSub.Endpoint); err != nil {
 					dc.logger.Warn("failed to sanity check Web push endpoint", "endpoint", newSub.Endpoint, "err", err)
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint"},
-					}}
+					return ircError{failReply("WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint")}
 				}
 
 				err = dc.srv.sendWebPush(ctx, &webpush.Subscription{
@@ -3872,24 +3703,15 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 						Auth:   newSub.Keys.Auth,
 						P256dh: newSub.Keys.P256DH,
 					},
-				}, newSub.Keys.VAPID, &irc.Message{
-					Command: "NOTE",
-					Params:  []string{"WEBPUSH", "REGISTERED", "Push notifications enabled"},
-				})
+				}, newSub.Keys.VAPID, noteReply("WEBPUSH", "REGISTERED", "Push notifications enabled"))
 				if err != nil {
 					dc.logger.Warn("failed to send Web push notification", "endpoint", newSub.Endpoint, "err", err)
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint"},
-					}}
+					return ircError{failReply("WEBPUSH", "INVALID_PARAMS", subcommand, "Invalid endpoint")}
 				}
 
 				if err := dc.user.srv.db.StoreWebPushSubscription(ctx, dc.user.ID, networkID, &newSub); err != nil {
 					dc.logger.Error("failed to store Web push subscription", "err", err)
-					return ircError{&irc.Message{
-						Command: "FAIL",
-						Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
-					}}
+					return ircError{failReply("WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error")}
 				}
 			}
 
@@ -3906,10 +3728,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 			subs, err := dc.listWebPushSubscriptions(ctx)
 			if err != nil {
 				dc.logger.Error("failed to fetch Web push subscription", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
-				}}
+				return ircError{failReply("WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error")}
 			}
 
 			oldSub := findWebPushSubscription(subs, endpoint)
@@ -3923,10 +3742,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 
 			if err := dc.srv.db.DeleteWebPushSubscription(ctx, oldSub.ID); err != nil {
 				dc.logger.Error("failed to delete Web push subscription", "err", err)
-				return ircError{&irc.Message{
-					Command: "FAIL",
-					Params:  []string{"WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error"},
-				}}
+				return ircError{failReply("WEBPUSH", "INTERNAL_ERROR", subcommand, "Internal error")}
 			}
 
 			dc.SendMessage(ctx, &irc.Message{
@@ -3934,10 +3750,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				Params:  []string{"UNREGISTER", endpoint},
 			})
 		default:
-			return ircError{&irc.Message{
-				Command: "FAIL",
-				Params:  []string{"WEBPUSH", "INVALID_PARAMS", subcommand, "Unknown command"},
-			}}
+			return ircError{failReply("WEBPUSH", "INVALID_PARAMS", subcommand, "Unknown command")}
 		}
 	default:
 		dc.logger.Debug("unhandled message", "line", redactIRCLine(msg))
@@ -3980,10 +3793,7 @@ func (dc *downstreamConn) handleMetadataSub(ctx context.Context, msg *irc.Messag
 			case "soju.im/muted":
 			case "soju.im/blocked":
 			default:
-				dc.SendMessage(ctx, &irc.Message{
-					Command: "FAIL",
-					Params:  []string{msg.Command, "KEY_INVALID", k, "Invalid key"},
-				})
+				dc.SendMessage(ctx, failReply(msg.Command, "KEY_INVALID", k, "Invalid key"))
 				continue
 			}
 			switch subcommand {
@@ -3993,14 +3803,11 @@ func (dc *downstreamConn) handleMetadataSub(ctx context.Context, msg *irc.Messag
 				// Technically we are only required to send the METADATA of channels we are joined to, and users
 				// we are sharing a channel with or are MONITOR-ing, but it is easier to send all METADATA we are
 				// aware of, and the spec guarantees that servers MAY send these messages at any time.
-				if net := dc.network; net != nil {
+				if n := dc.network; n != nil {
 					messageTargets, err := dc.srv.db.ListMessageTargets(ctx, dc.network.ID)
 					if err != nil {
 						dc.logger.Error("failed to list message targets for METADATA SUB", "err", err)
-						return true, ircError{&irc.Message{
-							Command: "FAIL",
-							Params:  []string{"METADATA", "INTERNAL_ERROR", "*", "Internal error"},
-						}}
+						return true, ircError{failReply("METADATA", "INTERNAL_ERROR", "*", "Internal error")}
 					}
 
 					for _, mt := range messageTargets {
@@ -4050,7 +3857,7 @@ func (dc *downstreamConn) listWebPushSubscriptions(ctx context.Context) ([]datab
 }
 
 func (dc *downstreamConn) sendTargetMetadata(ctx context.Context, mt *database.MessageTarget) {
-	if !dc.caps.IsEnabled("draft/metadata-2") {
+	if !dc.caps.IsEnabled(capDraftMetadata2) {
 		return
 	}
 	m := getMessageTargetMetadata(mt)
@@ -4076,11 +3883,7 @@ func (dc *downstreamConn) setMessageTargetMetadata(ctx context.Context, target s
 	}
 	for k, v := range m {
 		if mt == nil {
-			dc.SendMessage(ctx, &irc.Message{
-				Tags:    tags,
-				Command: "FAIL",
-				Params:  []string{"METADATA", "KEY_INVALID", k, "Invalid key"},
-			})
+			dc.SendMessage(ctx, withTags(failReply("METADATA", "KEY_INVALID", k, "Invalid key"), tags))
 			continue
 		}
 		var mv string
@@ -4093,19 +3896,11 @@ func (dc *downstreamConn) setMessageTargetMetadata(ctx context.Context, target s
 		case "soju.im/blocked":
 			mt.Blocked, mv, ok = parseMessageTargetMetadataBool(v)
 		default:
-			dc.SendMessage(ctx, &irc.Message{
-				Tags:    tags,
-				Command: "FAIL",
-				Params:  []string{"METADATA", "KEY_INVALID", k, "Invalid key"},
-			})
+			dc.SendMessage(ctx, withTags(failReply("METADATA", "KEY_INVALID", k, "Invalid key"), tags))
 			continue
 		}
 		if !ok {
-			dc.SendMessage(ctx, &irc.Message{
-				Tags:    tags,
-				Command: "FAIL",
-				Params:  []string{"METADATA", "VALUE_INVALID", "Invalid value"},
-			})
+			dc.SendMessage(ctx, withTags(failReply("METADATA", "VALUE_INVALID", "Invalid value"), tags))
 			continue
 		}
 		dc.SendMessage(ctx, &irc.Message{
@@ -4196,7 +3991,7 @@ func parseNickServCredentials(text, nick string) (username, password string, ok 
 }
 
 func sendIsupport(ctx context.Context, dc *downstreamConn, isupport map[string]*string) {
-	if dc.caps.IsEnabled("draft/extended-isupport") {
+	if dc.caps.IsEnabled(capDraftExtendedIsupport) {
 		dc.SendBatch(ctx, "draft/isupport", nil, nil, func(batchRef string) {
 			for _, msg := range xirc.GenerateIsupport(isupport) {
 				if msg.Tags == nil {
@@ -4218,7 +4013,7 @@ func sendIsupport(ctx context.Context, dc *downstreamConn, isupport map[string]*
 func sendSelfJoin(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) {
 	uc := ch.conn
 	params := []string{ch.Name}
-	if dc.caps.IsEnabled("extended-join") {
+	if dc.caps.IsEnabled(capExtendedJoin) {
 		account := uc.account
 		if account == "" {
 			account = "*"
@@ -4233,7 +4028,33 @@ func sendSelfJoin(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) 
 	})
 }
 
+// readReceiptLookup returns the read receipt of a case-mapped target, or nil.
+type readReceiptLookup func(ctx context.Context, targetCM string) (*database.ReadReceipt, error)
+
 func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel) {
+	network := ch.conn.network
+	forwardChannelWithReceipts(ctx, dc, ch, func(ctx context.Context, targetCM string) (*database.ReadReceipt, error) {
+		return dc.srv.db.GetReadReceipt(ctx, network.ID, targetCM)
+	})
+}
+
+// listReadReceipts loads every read receipt of a network at once, for
+// forwarding many channels.
+func listReadReceipts(ctx context.Context, db database.Database, networkID int64) (readReceiptLookup, error) {
+	l, err := db.ListReadReceipts(ctx, networkID)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]*database.ReadReceipt, len(l))
+	for i := range l {
+		m[l[i].Target] = &l[i]
+	}
+	return func(ctx context.Context, targetCM string) (*database.ReadReceipt, error) {
+		return m[targetCM], nil
+	}, nil
+}
+
+func forwardChannelWithReceipts(ctx context.Context, dc *downstreamConn, ch *upstreamChannel, getReceipt readReceiptLookup) {
 	if !ch.complete {
 		panic("Tried to forward a partial channel")
 	}
@@ -4244,14 +4065,14 @@ func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel
 	}
 
 	var markReadCmd string
-	if dc.caps.IsEnabled("draft/read-marker") {
+	if dc.caps.IsEnabled(capDraftReadMarker) {
 		markReadCmd = "MARKREAD"
-	} else if dc.caps.IsEnabled("soju.im/read") {
+	} else if dc.caps.IsEnabled(capSojuRead) {
 		markReadCmd = "READ"
 	}
 	if markReadCmd != "" {
 		channelCM := ch.conn.network.casemap(ch.Name)
-		r, err := dc.srv.db.GetReadReceipt(ctx, ch.conn.network.ID, channelCM)
+		r, err := getReceipt(ctx, channelCM)
 		if err != nil {
 			dc.logger.Error("failed to get the read receipt", "target", ch.Name, "err", err)
 		} else {
@@ -4267,7 +4088,7 @@ func forwardChannel(ctx context.Context, dc *downstreamConn, ch *upstreamChannel
 		}
 	}
 
-	if !dc.caps.IsEnabled("soju.im/no-implicit-names") && !dc.caps.IsEnabled("no-implicit-names") && !dc.caps.IsEnabled("draft/no-implicit-names") {
+	if !dc.caps.IsEnabled(capSojuNoImplicitNames) && !dc.caps.IsEnabled(capNoImplicitNames) && !dc.caps.IsEnabled(capDraftNoImplicitNames) {
 		sendNames(ctx, dc, ch)
 	}
 }

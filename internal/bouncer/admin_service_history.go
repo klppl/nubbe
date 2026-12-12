@@ -22,21 +22,21 @@ import (
 // maxHistorySearchTargets bounds a search over every target of a network.
 const maxHistorySearchTargets = 200
 
-func historyStore(net *network) (msgstore.ChatHistoryStore, error) {
-	store, ok := net.user.msgStore.(msgstore.ChatHistoryStore)
-	if !ok || msgstore.IsMemoryStore(net.user.msgStore) {
+func historyStore(n *network) (msgstore.ChatHistoryStore, error) {
+	store, ok := n.user.msgStore.(msgstore.ChatHistoryStore)
+	if !ok || msgstore.IsMemoryStore(n.user.msgStore) {
 		return nil, adminapi.ErrHistoryUnavailable
 	}
 	return store, nil
 }
 
 func (s *adminService) ListHistoryTargets(ctx context.Context, username string, networkID int64) ([]adminapi.HistoryTarget, error) {
-	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) ([]adminapi.HistoryTarget, error) {
-		store, err := historyStore(net)
+	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) ([]adminapi.HistoryTarget, error) {
+		store, err := historyStore(n)
 		if err != nil {
 			return nil, err
 		}
-		targets, err := store.ListTargets(ctx, &net.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
+		targets, err := store.ListTargets(ctx, &n.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
 		if err != nil {
 			return nil, err
 		}
@@ -66,8 +66,8 @@ func (s *adminService) QueryHistory(ctx context.Context, username string, networ
 			s.recordAudit(ctx, "history.export", target, auditErr)
 		}()
 	}
-	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) ([]adminapi.HistoryMessage, error) {
-		store, err := historyStore(net)
+	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) ([]adminapi.HistoryMessage, error) {
+		store, err := historyStore(n)
 		if err != nil {
 			return nil, err
 		}
@@ -76,11 +76,11 @@ func (s *adminService) QueryHistory(ctx context.Context, username string, networ
 			return nil, adminapi.ErrHistoryUnavailable
 		}
 		if q.Target != "" {
-			q.Target = net.casemap(q.Target)
+			q.Target = n.casemap(q.Target)
 		}
 		targets := []string{q.Target}
 		if q.Target == "" {
-			l, err := store.ListTargets(ctx, &net.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
+			l, err := store.ListTargets(ctx, &n.Network, time.Now(), time.Unix(0, 0), maxHistorySearchTargets, false)
 			if err != nil {
 				return nil, err
 			}
@@ -91,7 +91,7 @@ func (s *adminService) QueryHistory(ctx context.Context, username string, networ
 				}
 			}
 		}
-		return loadHistoryPage(ctx, net, pager, targets, q)
+		return loadHistoryPage(ctx, n, pager, targets, q)
 	})
 }
 
@@ -117,7 +117,7 @@ func (e historyEntry) compare(o historyEntry) int {
 // loadHistoryPage returns the newest q.Limit messages of the targets before
 // the query's cursor (or Before), oldest first. It must be called from the
 // user goroutine.
-func loadHistoryPage(ctx context.Context, net *network, pager msgstore.HistoryPager, targets []string, q adminapi.HistoryQuery) ([]adminapi.HistoryMessage, error) {
+func loadHistoryPage(ctx context.Context, n *network, pager msgstore.HistoryPager, targets []string, q adminapi.HistoryQuery) ([]adminapi.HistoryMessage, error) {
 	var cursor msgstore.PageCursor
 	var cursorTarget string
 	hasCursor := q.Cursor != ""
@@ -144,7 +144,7 @@ func loadHistoryPage(ctx context.Context, net *network, pager msgstore.HistoryPa
 			}
 		}
 		page, err := pager.LoadPage(ctx, &msgstore.PageOptions{
-			Network: &net.Network,
+			Network: &n.Network,
 			Entity:  target,
 			Before:  before,
 			After:   q.After,

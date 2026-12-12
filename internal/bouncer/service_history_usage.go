@@ -2,21 +2,21 @@ package bouncer
 
 import "fmt"
 
-func handleUserHistoryUsage(ctx *serviceContext, args []string) error {
-	username, err := serviceAccountTarget(ctx, args)
+func handleServiceUserHistoryUsage(ctx *serviceContext, params []string) error {
+	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
 	}
 	return printHistoryUsage(ctx, username, "")
 }
 
-func handleServerHistoryUsage(ctx *serviceContext, args []string) error {
+func handleServiceServerHistoryUsage(ctx *serviceContext, params []string) error {
 	var expiry string
-	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %q", args[1])
+	if len(params) > 1 {
+		return fmt.Errorf("unexpected argument: %v", params[1])
 	}
-	if len(args) == 1 {
-		expiry = args[0]
+	if len(params) == 1 {
+		expiry = params[0]
 	}
 	return printHistoryUsage(ctx, "", expiry)
 }

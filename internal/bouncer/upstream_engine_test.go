@@ -208,11 +208,11 @@ func networkState[T any](t *testing.T, env *engineTestEnv, fn func(uc *upstreamC
 	u := env.srv.getUser(testUsername)
 	v, err := callUser(context.Background(), u, func(ctx context.Context, u *user) (T, error) {
 		var zero T
-		net := u.getNetworkByID(env.network.ID)
-		if net == nil || net.conn == nil {
+		n := u.getNetworkByID(env.network.ID)
+		if n == nil || n.conn == nil {
 			return zero, errUserNotRunning
 		}
-		return fn(net.conn), nil
+		return fn(n.conn), nil
 	})
 	if err != nil {
 		t.Fatalf("failed to inspect network: %v", err)
@@ -271,8 +271,8 @@ func TestEngine_tlsDialOptions(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		lastErr, _ := callUser(context.Background(), u, func(ctx context.Context, u *user) (string, error) {
-			if net := u.getNetworkByID(env.network.ID); net != nil && net.lastError != nil {
-				return net.lastError.Error(), nil
+			if n := u.getNetworkByID(env.network.ID); n != nil && n.lastError != nil {
+				return n.lastError.Error(), nil
 			}
 			return "", nil
 		})
@@ -407,8 +407,8 @@ func TestEngine_resume(t *testing.T) {
 			nick:        uc.nick,
 			account:     uc.account,
 			host:        uc.username + "@" + uc.hostname,
-			messageTags: uc.caps.IsEnabled("message-tags"),
-			serverTim:   uc.caps.IsEnabled("server-time"),
+			messageTags: uc.caps.IsEnabled(capMessageTags),
+			serverTim:   uc.caps.IsEnabled(capServerTime),
 			sasl:        uc.caps.Available["sasl"],
 			modes:       string(uc.modes),
 			gotMotd:     uc.gotMotd,
@@ -780,9 +780,9 @@ func TestEngine_reconnectClosesSessionFirst(t *testing.T) {
 
 	u := env.srv.getUser(testUsername)
 	if _, err := callUser(context.Background(), u, func(ctx context.Context, u *user) (struct{}, error) {
-		net := u.getNetworkByID(env.network.ID)
-		record := net.Network
-		u.replaceNetwork(ctx, net, &record)
+		n := u.getNetworkByID(env.network.ID)
+		record := n.Network
+		u.replaceNetwork(ctx, n, &record)
 		return struct{}{}, nil
 	}); err != nil {
 		t.Fatalf("replaceNetwork: %v", err)

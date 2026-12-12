@@ -149,7 +149,7 @@ func TestRoundTrip(t *testing.T) {
 		Realname:              strPtr("Alice IRC"),
 		Pass:                  strPtr("netpass"),
 		ConnectCommands:       slicePtr([]string{"MODE al_irc +i", "PRIVMSG NickServ :IDENTIFY al_irc cmdsecret"}),
-		CertFP:                strPtr("AABBCC"),
+		CertFP:                strPtr(strings.Repeat("AB", 32)),
 		TLSInsecureSkipVerify: boolPtr(false),
 		Proxy:                 strPtr("socks5://tor:torpass@127.0.0.1:9050"),
 		AutoAway:              boolPtr(true),

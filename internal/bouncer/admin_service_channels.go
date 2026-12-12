@@ -61,10 +61,10 @@ func channelFromRecord(ch *database.Channel) adminapi.Channel {
 }
 
 // liveChannelStatus must be called from the user goroutine.
-func liveChannelStatus(net *network, ch *database.Channel) adminapi.ChannelStatus {
+func liveChannelStatus(n *network, ch *database.Channel) adminapi.ChannelStatus {
 	st := adminapi.ChannelStatus{Channel: channelFromRecord(ch)}
-	if net.conn != nil {
-		if uch := net.conn.channels.Get(ch.Name); uch != nil {
+	if n.conn != nil {
+		if uch := n.conn.channels.Get(ch.Name); uch != nil {
 			st.Joined = true
 			st.Topic = uch.Topic
 			st.Members = uch.Members.Len()
@@ -117,13 +117,13 @@ func applyChannelParams(ch *database.Channel, p adminapi.ChannelParams) error {
 
 // validateChannelName checks a channel name the way downstream JOINs are
 // checked. It must be called from the user goroutine.
-func validateChannelName(net *network, name string) error {
+func validateChannelName(n *network, name string) error {
 	if name == "" || strings.ContainsAny(name, illegalChanChars) {
 		return adminapi.InvalidError(fmt.Sprintf("invalid channel name: %v", name))
 	}
 	chanTypes := stdChannelTypes
-	if net.conn != nil {
-		chanTypes = net.conn.availableChannelTypes
+	if n.conn != nil {
+		chanTypes = n.conn.availableChannelTypes
 	}
 	if !strings.ContainsRune(chanTypes, rune(name[0])) {
 		return adminapi.InvalidError(fmt.Sprintf("not a channel name: %v", name))
@@ -133,35 +133,40 @@ func validateChannelName(net *network, name string) error {
 
 // withNetwork runs fn on the goroutine of username with the network id. It
 // returns errUserNotLoaded if the user isn't running.
-func withNetwork[T any](ctx context.Context, s *adminService, username string, id int64, fn func(ctx context.Context, net *network) (T, error)) (T, error) {
+func withNetwork[T any](ctx context.Context, s *adminService, username string, id int64, fn func(ctx context.Context, n *network) (T, error)) (T, error) {
 	var zero T
 	u, err := s.runningUser(ctx, username)
 	if err != nil {
 		return zero, err
 	}
-	v, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (T, error) {
-		net := u.getNetworkByID(id)
-		if net == nil {
-			return zero, adminapi.ErrNotFound
-		}
-		return fn(ctx, net)
-	})
+	v, err := callNetwork(ctx, s, u, id, fn)
 	if errors.Is(err, errUserNotRunning) {
 		return zero, errUserNotLoaded
 	}
 	return v, err
 }
 
+// callNetwork runs fn on u's goroutine with the network id, failing with
+// adminapi.ErrNotFound if u has no such network. Unlike withNetwork, it
+// returns errUserNotRunning and errUserBusy as they are, for callers that
+// fall back to the database.
+func callNetwork[T any](ctx context.Context, s *adminService, u *user, id int64, fn func(ctx context.Context, n *network) (T, error)) (T, error) {
+	return adminCall(ctx, s, u, func(ctx context.Context, u *user) (T, error) {
+		network := u.getNetworkByID(id)
+		if network == nil {
+			var zero T
+			return zero, adminapi.ErrNotFound
+		}
+		return fn(ctx, network)
+	})
+}
+
 func (s *adminService) ListChannels(ctx context.Context, username string, networkID int64) ([]adminapi.ChannelStatus, error) {
 	if u := s.lookupUser(username); u != nil {
-		l, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]adminapi.ChannelStatus, error) {
-			net := u.getNetworkByID(networkID)
-			if net == nil {
-				return nil, adminapi.ErrNotFound
-			}
-			l := make([]adminapi.ChannelStatus, 0, net.channels.Len())
-			net.channels.ForEach(func(_ string, ch *database.Channel) {
-				l = append(l, liveChannelStatus(net, ch))
+		l, err := callNetwork(ctx, s, u, networkID, func(ctx context.Context, n *network) ([]adminapi.ChannelStatus, error) {
+			l := make([]adminapi.ChannelStatus, 0, n.channels.Len())
+			n.channels.ForEach(func(_ string, ch *database.Channel) {
+				l = append(l, liveChannelStatus(n, ch))
 			})
 			sortChannelStatuses(l)
 			return l, nil
@@ -201,16 +206,12 @@ func (s *adminService) dbChannels(ctx context.Context, username string, networkI
 
 func (s *adminService) GetChannel(ctx context.Context, username string, networkID int64, name string) (*adminapi.ChannelStatus, error) {
 	if u := s.lookupUser(username); u != nil {
-		st, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*adminapi.ChannelStatus, error) {
-			net := u.getNetworkByID(networkID)
-			if net == nil {
-				return nil, adminapi.ErrNotFound
-			}
-			ch := net.channels.Get(name)
+		st, err := callNetwork(ctx, s, u, networkID, func(ctx context.Context, n *network) (*adminapi.ChannelStatus, error) {
+			ch := n.channels.Get(name)
 			if ch == nil {
 				return nil, &channelNotFoundError{name}
 			}
-			st := liveChannelStatus(net, ch)
+			st := liveChannelStatus(n, ch)
 			return &st, nil
 		})
 		if !errors.Is(err, errUserNotRunning) && !errors.Is(err, errUserBusy) {
@@ -242,20 +243,20 @@ func (s *adminService) CreateChannel(ctx context.Context, username string, netwo
 		ch.Detached = *p.Detached
 	}
 
-	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
-		if err := validateChannelName(net, name); err != nil {
+	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) (struct{}, error) {
+		if err := validateChannelName(n, name); err != nil {
 			return struct{}{}, err
 		}
-		if net.channels.Get(name) != nil {
+		if n.channels.Get(name) != nil {
 			return struct{}{}, adminapi.InvalidError(fmt.Sprintf("channel %q already exists", name))
 		}
 
-		if err := s.srv.db.StoreChannel(ctx, net.ID, ch); err != nil {
+		if err := s.srv.db.StoreChannel(ctx, n.ID, ch); err != nil {
 			return struct{}{}, fmt.Errorf("failed to create channel: %w", err)
 		}
-		net.channels.Set(ch.Name, ch)
+		n.channels.Set(ch.Name, ch)
 
-		if uc := net.conn; uc != nil && !uc.channels.Has(name) {
+		if uc := n.conn; uc != nil && !uc.channels.Has(name) {
 			params := []string{ch.Name}
 			if ch.Key != "" {
 				params = append(params, ch.Key)
@@ -269,8 +270,8 @@ func (s *adminService) CreateChannel(ctx context.Context, username string, netwo
 
 func (s *adminService) UpdateChannel(ctx context.Context, username string, networkID int64, name string, p adminapi.ChannelParams) (auditErr error) {
 	defer func() { s.recordAudit(ctx, "channel.update", auditNetwork(username, networkID), auditErr) }()
-	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
-		ch := net.channels.Get(name)
+	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) (struct{}, error) {
+		ch := n.channels.Get(name)
 		if ch == nil {
 			return struct{}{}, &channelNotFoundError{name}
 		}
@@ -288,17 +289,17 @@ func (s *adminService) UpdateChannel(ctx context.Context, username string, netwo
 
 		if p.Detached != nil && *p.Detached != ch.Detached {
 			if *p.Detached {
-				net.detach(ctx, ch)
+				n.detach(ctx, ch)
 			} else {
-				net.attach(ctx, ch)
+				n.attach(ctx, ch)
 			}
 		}
 
-		if net.conn != nil {
-			net.conn.updateChannelAutoDetach(ch.Name)
+		if n.conn != nil {
+			n.conn.updateChannelAutoDetach(ch.Name)
 		}
 
-		if err := s.srv.db.StoreChannel(ctx, net.ID, ch); err != nil {
+		if err := s.srv.db.StoreChannel(ctx, n.ID, ch); err != nil {
 			return struct{}{}, fmt.Errorf("failed to update channel: %w", err)
 		}
 		return struct{}{}, nil
@@ -308,16 +309,16 @@ func (s *adminService) UpdateChannel(ctx context.Context, username string, netwo
 
 func (s *adminService) DeleteChannel(ctx context.Context, username string, networkID int64, name string) (auditErr error) {
 	defer func() { s.recordAudit(ctx, "channel.delete", auditNetwork(username, networkID), auditErr) }()
-	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) (struct{}, error) {
-		ch := net.channels.Get(name)
+	_, err := withNetwork(ctx, s, username, networkID, func(ctx context.Context, n *network) (struct{}, error) {
+		ch := n.channels.Get(name)
 		if ch == nil {
 			return struct{}{}, &channelNotFoundError{name}
 		}
 		name := ch.Name
-		if err := net.deleteChannel(ctx, name); err != nil {
+		if err := n.deleteChannel(ctx, name); err != nil {
 			return struct{}{}, fmt.Errorf("failed to delete channel: %w", err)
 		}
-		if uc := net.conn; uc != nil && uc.channels.Has(name) {
+		if uc := n.conn; uc != nil && uc.channels.Has(name) {
 			uc.SendMessage(ctx, &irc.Message{Command: "PART", Params: []string{name}})
 		}
 		return struct{}{}, nil

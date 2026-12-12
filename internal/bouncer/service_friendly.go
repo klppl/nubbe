@@ -419,8 +419,8 @@ func (ctx *serviceContext) runPluginActionHere(name string, args []string) error
 	return handleServicePluginRun(ctx, params)
 }
 
-func (ctx *serviceContext) pluginHasAction(name, action string, net *network) bool {
-	ui, err := ctx.adminService().GetPluginUI(ctx, ctx.user.Username, networkIDOf(net), name)
+func (ctx *serviceContext) pluginHasAction(name, action string, n *network) bool {
+	ui, err := ctx.adminService().GetPluginUI(ctx, ctx.user.Username, networkIDOf(n), name)
 	if err != nil {
 		return false
 	}
@@ -496,17 +496,17 @@ func handleServicePluginDescribe(ctx *serviceContext, name string) error {
 	}
 	svc := ctx.adminService()
 	var actions []string
-	for _, net := range []*network{nil, ctx.network} {
-		if net == nil && len(actions) > 0 {
+	for _, n := range []*network{nil, ctx.network} {
+		if n == nil && len(actions) > 0 {
 			continue
 		}
-		ui, err := svc.GetPluginUI(ctx, ctx.user.Username, networkIDOf(net), name)
+		ui, err := svc.GetPluginUI(ctx, ctx.user.Username, networkIDOf(n), name)
 		if err != nil || (len(ui.Panels) == 0 && len(ui.Actions) == 0) {
 			continue
 		}
 		params := []string{name}
-		if net != nil {
-			params = append(params, "-network", net.GetName())
+		if n != nil {
+			params = append(params, "-network", n.GetName())
 		}
 		if err := handleServicePluginUI(ctx, params); err != nil {
 			return err

@@ -192,8 +192,8 @@ func newPolicyTestUser(t *testing.T, policy config.UpstreamInsecurePolicy, admin
 
 	u := newUser(srv, record)
 	t.Cleanup(func() {
-		for _, net := range u.networks {
-			net.stop()
+		for _, network := range u.networks {
+			network.stop()
 		}
 	})
 	return u
@@ -295,9 +295,9 @@ func TestConnectToUpstreamPolicyRefused(t *testing.T) {
 		record := database.NewNetwork(addr)
 		record.Name = "refused"
 		record.TLSInsecureSkipVerify = true
-		net := newNetwork(u, record, nil)
+		network := newNetwork(u, record, nil)
 
-		_, err := connectToUpstream(context.Background(), net)
+		_, err := connectToUpstream(context.Background(), network)
 		if err == nil || !strings.Contains(err.Error(), "refused by server policy") {
 			t.Errorf("%v: expected policy refusal, got %v", addr, err)
 		}

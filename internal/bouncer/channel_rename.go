@@ -23,8 +23,8 @@ func (uc *upstreamConn) handleRename(ctx context.Context, msg *irc.Message) erro
 	if len(msg.Params) > 2 {
 		reason = msg.Params[2]
 	}
-	net := uc.network
-	oldCM, newCM := net.casemap(oldName), net.casemap(newName)
+	n := uc.network
+	oldCM, newCM := n.casemap(oldName), n.casemap(newName)
 
 	uch := uc.channels.Get(oldName)
 	if uch == nil {
@@ -37,28 +37,29 @@ func (uc *upstreamConn) handleRename(ctx context.Context, msg *irc.Message) erro
 	uc.channels.Set(newName, uch)
 
 	detached := false
-	if ch := net.channels.Get(oldName); ch != nil {
-		net.channels.Del(oldName)
+	if ch := n.channels.Get(oldName); ch != nil {
+		n.channels.Del(oldName)
 		ch.Name = newName
-		net.channels.Set(newName, ch)
+		n.channels.Set(newName, ch)
 		detached = ch.Detached
-		if err := uc.srv.db.StoreChannel(ctx, net.ID, ch); err != nil {
+		if err := uc.srv.db.StoreChannel(ctx, n.ID, ch); err != nil {
 			uc.logger.Error("failed to save renamed channel", "channel", newName, "err", err)
 		}
 	}
 	uc.updateChannelAutoDetach(newName)
 
 	if renamer, ok := uc.user.msgStore.(msgstore.TargetRenamer); ok && oldCM != newCM {
-		if err := renamer.RenameTarget(ctx, &net.Network, oldCM, newCM); err != nil {
+		if err := renamer.RenameTarget(ctx, &n.Network, oldCM, newCM); err != nil {
 			uc.logger.Error("failed to move history of renamed channel", "channel", oldName, "new", newName, "err", err)
 		}
 	}
+	n.forgetTargetFlags(oldCM, newCM)
 
 	if detached {
 		return nil
 	}
 	uc.forEachDownstream(func(dc *downstreamConn) {
-		if dc.caps.IsEnabled("draft/channel-rename") {
+		if dc.caps.IsEnabled(capDraftChannelRename) {
 			dc.SendMessage(ctx, msg)
 			return
 		}

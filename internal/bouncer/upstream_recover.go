@@ -52,6 +52,6 @@ func (uc *upstreamConn) deliverRecovered(ctx context.Context) {
 	})
 }
 
-func recoveredNotice(net *network, n int) string {
-	return fmt.Sprintf("the connection to %s was lost while the bouncer was away: %d saved messages recovered, later messages may have been missed", net.GetName(), n)
+func recoveredNotice(network *network, n int) string {
+	return fmt.Sprintf("the connection to %s was lost while the bouncer was away: %d saved messages recovered, later messages may have been missed", network.GetName(), n)
 }

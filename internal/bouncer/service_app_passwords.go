@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-func handleAppPasswordList(ctx *serviceContext, args []string) error {
-	username, err := serviceAccountTarget(ctx, args)
+func handleServiceAppPasswordList(ctx *serviceContext, params []string) error {
+	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -23,15 +23,15 @@ func handleAppPasswordList(ctx *serviceContext, args []string) error {
 	return nil
 }
 
-func handleAppPasswordCreate(ctx *serviceContext, args []string) error {
-	if len(args) == 0 {
+func handleServiceAppPasswordCreate(ctx *serviceContext, params []string) error {
+	if len(params) == 0 {
 		return fmt.Errorf("a device name is required")
 	}
-	username, err := serviceAccountTarget(ctx, args[1:])
+	username, err := serviceAccountTarget(ctx, params[1:])
 	if err != nil {
 		return err
 	}
-	created, err := ctx.adminService().CreateAppPassword(ctx, username, args[0])
+	created, err := ctx.adminService().CreateAppPassword(ctx, username, params[0])
 	if err != nil {
 		return err
 	}
@@ -40,15 +40,15 @@ func handleAppPasswordCreate(ctx *serviceContext, args []string) error {
 	return nil
 }
 
-func handleAppPasswordRevoke(ctx *serviceContext, args []string) error {
-	if len(args) == 0 {
+func handleServiceAppPasswordRevoke(ctx *serviceContext, params []string) error {
+	if len(params) == 0 {
 		return fmt.Errorf("an app password ID is required")
 	}
-	username, err := serviceAccountTarget(ctx, args[1:])
+	username, err := serviceAccountTarget(ctx, params[1:])
 	if err != nil {
 		return err
 	}
-	if err := ctx.adminService().RevokeAppPassword(ctx, username, args[0]); err != nil {
+	if err := ctx.adminService().RevokeAppPassword(ctx, username, params[0]); err != nil {
 		return err
 	}
 	ctx.print("App password revoked.")

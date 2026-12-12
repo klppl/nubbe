@@ -67,9 +67,9 @@ const upstreamQueueSize = 512
 // a session (network stopped, deleted or reconnected).
 const engineQuitMessage = "Connection closed"
 
-var errWebPushSubscriptionExpired = fmt.Errorf("Web Push subscription expired")
+var errWebPushSubscriptionExpired = errors.New("web push subscription expired")
 
-var errWebPushToInternalIP = fmt.Errorf("cannot connect to internal IP address")
+var errWebPushToInternalIP = errors.New("cannot connect to internal IP address")
 
 var webPushHTTPClient webpush.HTTPClient = buildWebPushHTTPClient()
 
@@ -156,6 +156,9 @@ type Server struct {
 	listenAddrs   []string
 	tlsConfigured bool
 	users         map[string]*user
+	// creatingUsers reserves the names of users being written to the DB by
+	// createUser.
+	creatingUsers map[string]struct{}
 	// shutdown is set (under lock) by Shutdown. It is atomic so that user
 	// goroutines can read it without taking lock.
 	shutdown atomic.Bool
@@ -485,19 +488,36 @@ func (s *Server) Shutdown() {
 	}
 }
 
+// createUser stores a new user and starts it. The name is reserved while
+// the user is written to the database, so that s.lock isn't held across the
+// write and two concurrent calls can't both create the same user.
 func (s *Server) createUser(ctx context.Context, user *database.User) (*user, error) {
 	s.lock.Lock()
-	defer s.lock.Unlock()
-
-	if _, ok := s.users[user.Username]; ok {
+	_, exists := s.users[user.Username]
+	_, creating := s.creatingUsers[user.Username]
+	if exists || creating {
+		s.lock.Unlock()
 		return nil, fmt.Errorf("user %q already exists", user.Username)
 	}
+	if s.creatingUsers == nil {
+		s.creatingUsers = make(map[string]struct{})
+	}
+	s.creatingUsers[user.Username] = struct{}{}
+	s.lock.Unlock()
 
 	err := s.db.StoreUser(ctx, user)
+
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	delete(s.creatingUsers, user.Username)
 	if err != nil {
 		return nil, fmt.Errorf("could not create user in db: %v", err)
 	}
-
+	if s.shutdown.Load() {
+		// Shutdown has already stopped the running users: don't start one
+		// it would not wait for. The user is loaded on the next start.
+		return nil, fmt.Errorf("could not start user %q: the server is shutting down", user.Username)
+	}
 	return s.addUserLocked(user), nil
 }
 

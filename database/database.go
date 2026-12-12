@@ -102,6 +102,7 @@ type Database interface {
 	StoreClientDeliveryReceipts(ctx context.Context, networkID int64, client string, receipts []DeliveryReceipt) error
 
 	GetReadReceipt(ctx context.Context, networkID int64, name string) (*ReadReceipt, error)
+	ListReadReceipts(ctx context.Context, networkID int64) ([]ReadReceipt, error)
 	StoreReadReceipt(ctx context.Context, networkID int64, receipt *ReadReceipt) error
 
 	ListWebPushConfigs(ctx context.Context) ([]WebPushConfig, error)
