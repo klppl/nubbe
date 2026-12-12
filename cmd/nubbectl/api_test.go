@@ -189,7 +189,7 @@ func TestAPICommandsEndToEnd(t *testing.T) {
 		"-pass", "supersecret",
 		"-connect-command", "MODE al_irc +i",
 		"-connect-command", "JOIN #go",
-		"-certfp", "DEADBEEF",
+		"-certfp", "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
 		"-auto-away", "true",
 		"-enabled", "true",
 		"-o", "json",

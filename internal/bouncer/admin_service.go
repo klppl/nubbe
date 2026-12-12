@@ -2,7 +2,6 @@ package bouncer
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -298,10 +296,10 @@ func (s *adminService) userStatus(ctx context.Context, record *database.User) (*
 
 func (s *adminService) CreateUser(ctx context.Context, username string, p adminapi.UserParams) (_ *adminapi.User, auditErr error) {
 	defer func() { s.recordAudit(ctx, "user.create", username, auditErr) }()
-	if err := validateAdminUsername(username); err != nil {
+	if err := adminapi.ValidateUsername(username); err != nil {
 		return nil, err
 	}
-	if err := checkPasswordParams(p); err != nil {
+	if err := adminapi.CheckPasswordParams(p); err != nil {
 		return nil, err
 	}
 	if !p.DisablePassword && (p.Password == nil || *p.Password == "") {
@@ -408,7 +406,7 @@ func (s *adminService) UpdateUser(ctx context.Context, username string, p admina
 		return adminapi.InvalidError("max networks must be -1 or greater")
 	}
 
-	if err := checkPasswordParams(p); err != nil {
+	if err := adminapi.CheckPasswordParams(p); err != nil {
 		return err
 	}
 
@@ -908,20 +906,16 @@ func networkFromRecord(record *database.Network) adminapi.Network {
 // applyNetworkParams validates p and applies it to record.
 func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) error {
 	if p.Name != nil {
-		name := strings.TrimSpace(*p.Name)
-		if name == "*" {
-			return adminapi.InvalidError(fmt.Sprintf("the network name %q is reserved", name))
+		name, err := adminapi.ValidateNetworkName(*p.Name)
+		if err != nil {
+			return err
 		}
 		record.Name = name
 	}
 	if p.Addr != nil {
-		addr := strings.TrimSpace(*p.Addr)
-		if scheme, _, ok := strings.Cut(addr, "://"); ok {
-			switch scheme {
-			case "ircs", "irc+insecure", "irc+unix":
-			default:
-				return adminapi.InvalidError(fmt.Sprintf("unknown scheme %q (supported schemes: ircs, irc+insecure, irc+unix)", scheme))
-			}
+		addr, err := adminapi.ValidateNetworkAddr(*p.Addr)
+		if err != nil {
+			return err
 		}
 		record.Addr = addr
 	}
@@ -945,7 +939,7 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 		record.ConnectCommands = cmds
 	}
 	if p.CertFP != nil {
-		certFP, err := normalizeCertFP(*p.CertFP)
+		certFP, err := adminapi.NormalizeCertFP(*p.CertFP)
 		if err != nil {
 			return err
 		}
@@ -955,20 +949,14 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 		record.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
 	}
 	if p.Proxy != nil {
-		// The redacted value shown by the interfaces keeps the stored
-		// password when it is sent back unchanged.
-		if record.Proxy == "" || strings.TrimSpace(*p.Proxy) != upstreamproxy.Redact(record.Proxy) {
-			proxyURL, err := upstreamproxy.Parse(*p.Proxy)
-			if err != nil {
-				return adminapi.InvalidError(err.Error())
-			}
-			record.Proxy = proxyURL
+		proxyURL, err := adminapi.ResolveProxy(record.Proxy, *p.Proxy)
+		if err != nil {
+			return err
 		}
+		record.Proxy = proxyURL
 	}
-	if record.Proxy != "" {
-		if scheme, _, _ := strings.Cut(record.Addr, "://"); scheme == "irc+unix" || scheme == "unix" {
-			return adminapi.InvalidError("a proxy cannot be used with a Unix socket address")
-		}
+	if err := adminapi.CheckProxyAddr(record.Proxy, record.Addr); err != nil {
+		return err
 	}
 	if p.AutoAway != nil {
 		record.AutoAway = *p.AutoAway
@@ -1005,68 +993,12 @@ func applyNetworkParams(record *database.Network, p adminapi.NetworkParams) erro
 	return nil
 }
 
-// normalizeCertFP converts a user-supplied certificate fingerprint into the
-// stored "sha-256:<hex>" or "sha-512:<hex>" form. Hex digits may be separated
-// by colons, and the input may already carry an algorithm prefix (which is
-// how existing values are displayed). An empty string clears the pin.
-func normalizeCertFP(s string) (string, error) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	algo := ""
-	for _, prefix := range []string{"sha-256:", "sha-512:"} {
-		if rest, ok := strings.CutPrefix(s, prefix); ok {
-			algo, s = strings.TrimSuffix(prefix, ":"), rest
-		}
-	}
-	s = strings.ReplaceAll(s, ":", "")
-	if _, err := hex.DecodeString(s); err != nil {
-		return "", adminapi.InvalidError("the certificate fingerprint must be hex-encoded")
-	}
-	var want string
-	switch len(s) {
-	case 0:
-		if algo != "" {
-			return "", adminapi.InvalidError("the certificate fingerprint must be a SHA256 or SHA512 hash")
-		}
-		return "", nil
-	case 64:
-		want = "sha-256"
-	case 128:
-		want = "sha-512"
-	}
-	if want == "" || (algo != "" && algo != want) {
-		return "", adminapi.InvalidError("the certificate fingerprint must be a SHA256 or SHA512 hash")
-	}
-	return want + ":" + s, nil
-}
-
-func checkPasswordParams(p adminapi.UserParams) error {
-	if p.DisablePassword && p.Password != nil && *p.Password != "" {
-		return adminapi.InvalidError("password and disable-password are mutually exclusive")
-	}
-	return nil
-}
-
 func setAdminPassword(record *database.User, password string) error {
 	// bcrypt rejects longer passwords, and SetPassword doesn't wrap the error
 	if len(password) > 72 {
 		return adminapi.InvalidError("password must be at most 72 bytes")
 	}
 	return record.SetPassword(password)
-}
-
-func validateAdminUsername(username string) error {
-	if username == "" {
-		return adminapi.InvalidError("username is required")
-	}
-	if len(username) > 64 {
-		return adminapi.InvalidError("username must be at most 64 characters")
-	}
-	for _, r := range username {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`/\@`, r) {
-			return adminapi.InvalidError("username contains invalid characters")
-		}
-	}
-	return nil
 }
 
 // nubbeVersion returns the module version from the build info, or "dev".

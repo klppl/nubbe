@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -221,10 +220,10 @@ func (s *Service) CreateUser(ctx context.Context, username string, p adminapi.Us
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := validateUsername(username); err != nil {
+	if err := adminapi.ValidateUsername(username); err != nil {
 		return nil, err
 	}
-	if err := checkPasswordParams(p); err != nil {
+	if err := adminapi.CheckPasswordParams(p); err != nil {
 		return nil, err
 	}
 	if !p.DisablePassword && (p.Password == nil || *p.Password == "") {
@@ -347,7 +346,7 @@ func (s *Service) UpdateUser(ctx context.Context, username string, p adminapi.Us
 		awayNick = &v
 	}
 
-	if err := checkPasswordParams(p); err != nil {
+	if err := adminapi.CheckPasswordParams(p); err != nil {
 		return err
 	}
 	var newHash []byte
@@ -667,28 +666,6 @@ func (s *Service) AppendLog(rec adminapi.LogRecord) {
 	}
 }
 
-func validateUsername(username string) error {
-	if username == "" {
-		return adminapi.InvalidError("username is required")
-	}
-	if len(username) > 64 {
-		return adminapi.InvalidError("username must be at most 64 characters")
-	}
-	for _, r := range username {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' {
-			return adminapi.InvalidError("username contains invalid characters")
-		}
-	}
-	return nil
-}
-
-func checkPasswordParams(p adminapi.UserParams) error {
-	if p.DisablePassword && p.Password != nil && *p.Password != "" {
-		return adminapi.InvalidError("password and disable-password are mutually exclusive")
-	}
-	return nil
-}
-
 func hashPassword(password string, cost int) ([]byte, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), cost)
 	if err != nil {
@@ -702,10 +679,18 @@ func hashPassword(password string, cost int) ([]byte, error) {
 
 func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) error {
 	if p.Name != nil {
-		n.Name = strings.TrimSpace(*p.Name)
+		name, err := adminapi.ValidateNetworkName(*p.Name)
+		if err != nil {
+			return err
+		}
+		n.Name = name
 	}
 	if p.Addr != nil {
-		n.Addr = strings.TrimSpace(*p.Addr)
+		addr, err := adminapi.ValidateNetworkAddr(*p.Addr)
+		if err != nil {
+			return err
+		}
+		n.Addr = addr
 	}
 	if p.Nick != nil {
 		n.Nick = strings.TrimSpace(*p.Nick)
@@ -720,13 +705,26 @@ func applyNetworkParams(n *adminapi.Network, p adminapi.NetworkParams) error {
 		n.HasPass = *p.Pass != ""
 	}
 	if p.CertFP != nil {
-		n.CertFP = strings.TrimSpace(*p.CertFP)
+		certFP, err := adminapi.NormalizeCertFP(*p.CertFP)
+		if err != nil {
+			return err
+		}
+		n.CertFP = certFP
 	}
 	if p.TLSInsecureSkipVerify != nil {
 		n.TLSInsecureSkipVerify = *p.TLSInsecureSkipVerify
 	}
-	if p.Proxy != nil && *p.Proxy != n.Proxy {
-		n.Proxy = upstreamproxy.Redact(strings.TrimSpace(*p.Proxy))
+	if p.Proxy != nil {
+		// The fake keeps only the redacted proxy URL, which ResolveProxy
+		// treats as unchanged when it is sent back.
+		proxyURL, err := adminapi.ResolveProxy(n.Proxy, *p.Proxy)
+		if err != nil {
+			return err
+		}
+		n.Proxy = upstreamproxy.Redact(proxyURL)
+	}
+	if err := adminapi.CheckProxyAddr(n.Proxy, n.Addr); err != nil {
+		return err
 	}
 	if p.AutoAway != nil {
 		n.AutoAway = *p.AutoAway
