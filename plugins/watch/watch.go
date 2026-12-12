@@ -14,7 +14,6 @@ package watch
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,8 +40,6 @@ const (
 	defaultFlushInterval = 15 * time.Second
 	storeTimeout         = 10 * time.Second
 )
-
-var bouncerPrefix = &irc.Prefix{Name: "BouncerServ", User: "BouncerServ", Host: "BouncerServ"}
 
 func init() {
 	plugin.Register(New)
@@ -75,10 +72,11 @@ type listCache struct {
 
 // Plugin is the watch plugin. A single instance serves every user.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	editMu    sync.Mutex // serializes watch-list read-modify-write edits
 	persistMu sync.Mutex // serializes seen: store Set/Delete operations
 	mu        sync.Mutex
-	host      plugin.Host
+	host      plugin.HostRef
 	cache     map[cacheKey]*entry
 	lists     map[string]listCache // user\x00network -> parsed nicks setting
 	kick      chan flushRequest
@@ -137,17 +135,10 @@ func (p *Plugin) Settings() []plugin.Setting {
 // Init starts the background writer.
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
-	p.host = host
+	p.host.Set(host)
 	p.mu.Unlock()
 	go p.writer(ctx)
 	return nil
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 func (p *Plugin) writer(ctx context.Context) {
@@ -179,7 +170,7 @@ func (p *Plugin) writer(ctx context.Context) {
 // flushing.
 func (p *Plugin) flush(filter func(cacheKey) bool, force, evict bool, evictListKey string) {
 	p.mu.Lock()
-	host := p.host
+	host := p.host.Get()
 	now := p.now()
 	var keys []cacheKey
 	for k, e := range p.cache {
@@ -366,7 +357,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	if notice != "" && notify {
 		msg := &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", "watch: " + notice},
 		}
@@ -398,10 +389,6 @@ func (p *Plugin) seenLocked(user, network string, rec record) {
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	p.request(flushRequest{user: ev.User, network: ev.Network, force: true, evict: true})
 }
-
-func (p *Plugin) OnUpstreamConnected(context.Context, *plugin.ConnEvent)      {}
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 // lookup returns the last-seen record of nick, from memory or storage.
 func (p *Plugin) lookup(h plugin.Host, user, network, nick string) (record, bool) {
@@ -489,28 +476,8 @@ func (p *Plugin) Commands() []plugin.Command {
 	}
 }
 
-// networkArg resolves the target network: an explicit "-network <name>"
-// flag, else the network the client is bound to.
-func networkArg(cc *plugin.CommandContext, args []string) (string, []string, error) {
-	network := cc.Network
-	if len(args) >= 1 && (args[0] == "-network" || args[0] == "-n") {
-		if len(args) < 2 {
-			return "", nil, fmt.Errorf("flag -network requires a value")
-		}
-		network = args[1]
-		args = args[2:]
-		if !slices.Contains(cc.Host.Networks(cc.User), network) {
-			return "", nil, fmt.Errorf("unknown network %q", network)
-		}
-	}
-	if network == "" {
-		return "", nil, fmt.Errorf("no network: connect to a network or pass -network <name>")
-	}
-	return network, args, nil
-}
-
 func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -608,7 +575,7 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 }
 
 func (p *Plugin) cmdAdd(ctx context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -628,7 +595,7 @@ func (p *Plugin) cmdAdd(ctx context.Context, cc *plugin.CommandContext, args []s
 }
 
 func (p *Plugin) cmdDel(ctx context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -648,7 +615,7 @@ func (p *Plugin) cmdDel(ctx context.Context, cc *plugin.CommandContext, args []s
 }
 
 func (p *Plugin) cmdSeen(_ context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -679,7 +646,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -737,9 +704,9 @@ func (p *Plugin) Actions() []plugin.Action {
 
 // RunAction implements plugin.ActionProvider.
 func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "watch":

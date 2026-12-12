@@ -39,12 +39,6 @@ const (
 	maxCompiledCache  = 256
 )
 
-var bouncerPrefix = &irc.Prefix{
-	Name: "BouncerServ",
-	User: "BouncerServ",
-	Host: "BouncerServ",
-}
-
 func init() {
 	plugin.Register(New)
 }
@@ -76,7 +70,7 @@ type Plugin struct {
 	saveMu sync.Mutex // serializes Store writes across background flusher and commands
 
 	mu           sync.Mutex
-	host         plugin.Host
+	host         plugin.HostRef
 	inboxes      map[string]*userInbox
 	regexCache   lru.Cache[string, []compiledRegex]
 	listCache    lru.Cache[string, []string]
@@ -213,7 +207,7 @@ func (p *Plugin) Configure(cfg map[string][]string) error {
 // Init implements plugin.Initializer and starts the asynchronous inbox writer.
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
-	p.host = host
+	p.host.Set(host)
 	if p.inboxes == nil {
 		p.inboxes = make(map[string]*userInbox)
 	}
@@ -226,13 +220,6 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 
 	go p.runWriter(ctx, done)
 	return nil
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 func (p *Plugin) now() time.Time {
@@ -253,7 +240,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil && len(p.keywords) == 0 {
 		return plugin.Continue
 	}
@@ -332,7 +319,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	// Target "*" is used because the plugin does not track each downstream's
 	// current nick; the host routes the notice to the user's downstreams.
 	notice := &irc.Message{
-		Prefix:  bouncerPrefix.Copy(),
+		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE",
 		Params:  []string{"*", noticeText},
 	}

@@ -352,14 +352,13 @@ func TestDedupCapEvictsOldestAndStillDeduplicatesNewSenders(t *testing.T) {
 		t.Fatalf("seen map after eviction: size=%d hasS1=%v hasS4=%v", size, hasS1, hasS4)
 	}
 
-	// Disconnecting clears nicks, replied, AND sentAt.
+	// Disconnecting clears the reply and rate-limit state.
 	env.Manager.UpstreamDisconnected(ctx, &plugin.ConnEvent{User: "alice", Network: "libera"})
 	inst.mu.Lock()
 	_, hasSentAt := inst.sentAt[userNet{"alice", "libera"}]
 	_, hasReplied := inst.replied[userNet{"alice", "libera"}]
-	_, hasNick := inst.nicks[userNet{"alice", "libera"}]
 	inst.mu.Unlock()
-	if hasSentAt || hasReplied || hasNick {
-		t.Fatalf("disconnect leaked state: sentAt=%v replied=%v nicks=%v", hasSentAt, hasReplied, hasNick)
+	if hasSentAt || hasReplied {
+		t.Fatalf("disconnect leaked state: sentAt=%v replied=%v", hasSentAt, hasReplied)
 	}
 }

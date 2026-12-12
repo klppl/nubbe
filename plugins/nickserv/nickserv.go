@@ -16,7 +16,6 @@ package nickserv
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/ircutil"
+	"github.com/klppl/nubbe/plugins/internal/services"
 )
 
 const pluginName = "nickserv"
@@ -35,8 +35,6 @@ const (
 	defaultGhostDelay      = 2 * time.Second
 	reclaimInterval        = 5 * time.Second
 	storeTimeout           = 10 * time.Second
-	echoTTL                = 30 * time.Second
-	maxEchoes              = 32
 )
 
 // Setting keys.
@@ -52,8 +50,6 @@ const (
 // storeNick is the Store key of the learned desired nick.
 const storeNick = "nick"
 
-var bouncerPrefix = &irc.Prefix{Name: "BouncerServ", User: "BouncerServ", Host: "BouncerServ"}
-
 func init() {
 	plugin.Register(New)
 }
@@ -66,11 +62,6 @@ const (
 	phaseIdentified
 	phaseFailed
 )
-
-type echoEntry struct {
-	hash    [32]byte
-	expires time.Time
-}
 
 type session struct {
 	host         plugin.Host
@@ -87,13 +78,14 @@ type session struct {
 	lastError    string
 	lastResultAt time.Time
 	lastReclaim  time.Time
-	echoes       []echoEntry
+	echoes       services.Echoes
 }
 
 // Plugin is the nickserv plugin. A single instance serves every user.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	mu       sync.Mutex
-	host     plugin.Host
+	host     plugin.HostRef
 	sessions map[string]*session
 
 	identifyTimeout time.Duration
@@ -130,16 +122,9 @@ func (p *Plugin) Name() string { return pluginName }
 // Init implements plugin.Initializer.
 func (p *Plugin) Init(_ context.Context, host plugin.Host) error {
 	p.mu.Lock()
-	p.host = host
+	p.host.Set(host)
 	p.mu.Unlock()
 	return nil
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 // Description implements plugin.Describer.
@@ -174,42 +159,6 @@ func validServiceNick(service string) bool {
 		return false
 	}
 	return true
-}
-
-func (s *session) pruneEchoes(now time.Time) {
-	if len(s.echoes) == 0 {
-		return
-	}
-	kept := s.echoes[:0]
-	for _, e := range s.echoes {
-		if now.Before(e.expires) {
-			kept = append(kept, e)
-		}
-	}
-	s.echoes = kept
-}
-
-func (s *session) recordEcho(text string, now time.Time) {
-	s.pruneEchoes(now)
-	if len(s.echoes) >= maxEchoes {
-		s.echoes = s.echoes[1:]
-	}
-	s.echoes = append(s.echoes, echoEntry{
-		hash:    sha256.Sum256([]byte(text)),
-		expires: now.Add(echoTTL),
-	})
-}
-
-func (s *session) consumeEcho(text string, now time.Time) bool {
-	s.pruneEchoes(now)
-	sum := sha256.Sum256([]byte(text))
-	for i, e := range s.echoes {
-		if e.hash == sum {
-			s.echoes = append(s.echoes[:i], s.echoes[i+1:]...)
-			return true
-		}
-	}
-	return false
 }
 
 func storeAsync(h plugin.Host, user, network, key, value string) {
@@ -287,26 +236,14 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 	}
 }
 
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
-
 func (s *session) stop() {
 	s.gen++
 	s.ghostGen++
 	s.ghostPending = false
 	s.echoes = nil
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
-	if s.ghostTimer != nil {
-		s.ghostTimer.Stop()
-		s.ghostTimer = nil
-	}
-	if s.release != nil {
-		s.release()
-		s.release = nil
-	}
+	services.StopTimer(&s.timer)
+	services.StopTimer(&s.ghostTimer)
+	services.ReleaseJoins(&s.release)
 }
 
 func (p *Plugin) toService(user, network string, s *session, text string) bool {
@@ -315,9 +252,7 @@ func (p *Plugin) toService(user, network string, s *session, text string) bool {
 		s.host.Logger().Warn("nickserv: refusing to send credentials to invalid service nick", "user", user, "network", network, "service", service)
 		return false
 	}
-	s.recordEcho(text, p.now())
-	msg := &irc.Message{Command: "PRIVMSG", Params: []string{service, text}}
-	if err := s.host.SendToUpstream(user, network, msg); err != nil {
+	if err := s.echoes.Send(s.host, user, network, service, text, p.now()); err != nil {
 		s.host.Logger().Warn("nickserv: failed to message services", "user", user, "network", network, "err", err)
 	}
 	return true
@@ -391,7 +326,7 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	p.endIdentifyLocked(s, phaseFailed)
 	s.lastError = reason
 	notice := &irc.Message{
-		Prefix:  bouncerPrefix.Copy(),
+		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE",
 		Params:  []string{"*", "nickserv: identifying on " + network + " failed: " + reason},
 	}
@@ -570,7 +505,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	text := msg.Params[1]
 
 	// echo-message copy of something we sent: it contains the password.
-	if nickEqual(msg.Prefix.Name, s.nick) && s.consumeEcho(text, p.now()) {
+	if nickEqual(msg.Prefix.Name, s.nick) && s.echoes.Consume(text, p.now()) {
 		return plugin.Drop
 	}
 
@@ -638,34 +573,8 @@ func (p *Plugin) Commands() []plugin.Command {
 	}
 }
 
-// networkArg resolves the target network: an explicit "-network <name>"
-// flag, else the network the client is bound to.
-func networkArg(cc *plugin.CommandContext, args []string) (string, []string, error) {
-	network := cc.Network
-	if len(args) >= 1 && (args[0] == "-network" || args[0] == "-n") {
-		if len(args) < 2 {
-			return "", nil, fmt.Errorf("flag -network requires a value")
-		}
-		network = args[1]
-		args = args[2:]
-		known := false
-		for _, n := range cc.Host.Networks(cc.User) {
-			if n == network {
-				known = true
-			}
-		}
-		if !known {
-			return "", nil, fmt.Errorf("unknown network %q", network)
-		}
-	}
-	if network == "" {
-		return "", nil, fmt.Errorf("no network: connect to a network or pass -network <name>")
-	}
-	return network, args, nil
-}
-
 func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -781,7 +690,7 @@ func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error)
 }
 
 func (p *Plugin) cmdIdentify(_ context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -797,7 +706,7 @@ func (p *Plugin) cmdIdentify(_ context.Context, cc *plugin.CommandContext, args 
 }
 
 func (p *Plugin) cmdSet(ctx context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -812,7 +721,7 @@ func (p *Plugin) cmdSet(ctx context.Context, cc *plugin.CommandContext, args []s
 }
 
 func (p *Plugin) cmdClear(ctx context.Context, cc *plugin.CommandContext, args []string) error {
-	network, args, err := networkArg(cc, args)
+	network, args, err := plugin.NetworkArg(cc, args)
 	if err != nil {
 		return err
 	}
@@ -836,7 +745,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -931,9 +840,9 @@ func (p *Plugin) Actions() []plugin.Action {
 
 // RunAction implements plugin.ActionProvider.
 func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "identify":

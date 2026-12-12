@@ -26,12 +26,6 @@ const (
 	maxKnownIPs = 50
 )
 
-var bouncerPrefix = &irc.Prefix{
-	Name: "BouncerServ",
-	User: "BouncerServ",
-	Host: "BouncerServ",
-}
-
 func init() {
 	plugin.Register(New)
 }
@@ -50,10 +44,11 @@ type userIPState struct {
 // Plugin tracks recently seen client IPs per user in Host.Store and sends
 // BouncerServ NOTICEs to other connected clients on new connections.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	nowFn     func() time.Time
 	mu        sync.Mutex
 	persistMu sync.Mutex
-	host      plugin.Host
+	host      plugin.HostRef
 	cache     map[string]*userIPState
 	dirty     chan struct{}
 }
@@ -84,7 +79,7 @@ func (p *Plugin) Name() string { return pluginName }
 // Init implements plugin.Initializer.
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
-	p.host = host
+	p.host.Set(host)
 	if p.cache == nil {
 		p.cache = make(map[string]*userIPState)
 	}
@@ -184,13 +179,6 @@ func (p *Plugin) ensureLoaded(store plugin.Store, user string) {
 		p.cache[user] = &userIPState{ips: ips}
 	}
 	p.mu.Unlock()
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 // Description returns a one-line description for UIs.
@@ -344,7 +332,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if req.Scope != plugin.ScopeUser {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -394,9 +382,9 @@ func (p *Plugin) Actions() []plugin.Action {
 
 // RunAction implements plugin.ActionProvider.
 func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, errors.New("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "forget":
@@ -414,9 +402,6 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 		return nil, plugin.ErrUnknownAction
 	}
 }
-
-func (p *Plugin) OnUpstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnUpstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 // OnDownstreamConnected records the client's IP in persistent storage and, if
 // warranted by settings, notifies the user's other connected clients.
@@ -526,7 +511,7 @@ func (p *Plugin) notifyOtherClients(host plugin.Host, user, eventNet string, exc
 	}
 
 	notice := &irc.Message{
-		Prefix:  bouncerPrefix.Copy(),
+		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE",
 		Params:  []string{"*", text},
 	}

@@ -74,6 +74,11 @@ subset of capability interfaces:
 
 ## Concurrency rules
 
+Plugins can embed `plugin.NoopConnectionHook` and implement only the
+connection callbacks they use. For upstream messages,
+`ev.CurrentNick()` returns the event nick and falls back to the host's
+registered upstream nick.
+
 Nubbe processes each user's upstream and downstream events on a single per-user
 event-loop goroutine (see [Architecture](architecture.md)).
 

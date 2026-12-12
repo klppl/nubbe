@@ -30,12 +30,6 @@ import (
 	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
-var bouncerPrefix = &irc.Prefix{
-	Name: "BouncerServ",
-	User: "BouncerServ",
-	Host: "BouncerServ",
-}
-
 const (
 	pluginName = "webhook"
 
@@ -87,11 +81,6 @@ func init() {
 	plugin.Register(New)
 }
 
-type userNet struct {
-	user    string
-	network string
-}
-
 type deliveryJob struct {
 	user     string
 	network  string
@@ -129,6 +118,7 @@ type userStats struct {
 // Plugin delivers highlight and private message notifications to user-configured
 // webhooks.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	allowPrivate bool
 
 	// Tunables (overridable in package tests).
@@ -145,10 +135,10 @@ type Plugin struct {
 	nowFn                func() time.Time
 	resolver             ipResolver
 
-	mu      sync.RWMutex
-	ctx     context.Context
-	nicks   map[userNet]string
-	host    plugin.Host
+	mu  sync.RWMutex
+	ctx context.Context
+
+	host    plugin.HostRef
 	client  *http.Client
 	queue   chan deliveryJob
 	dropped atomic.Int64
@@ -163,12 +153,12 @@ type Plugin struct {
 }
 
 var (
-	_ plugin.Plugin              = (*Plugin)(nil)
-	_ plugin.Describer           = (*Plugin)(nil)
-	_ plugin.Configurable        = (*Plugin)(nil)
-	_ plugin.SettingsProvider    = (*Plugin)(nil)
-	_ plugin.Initializer         = (*Plugin)(nil)
-	_ plugin.ConnectionHook      = (*Plugin)(nil)
+	_ plugin.Plugin           = (*Plugin)(nil)
+	_ plugin.Describer        = (*Plugin)(nil)
+	_ plugin.Configurable     = (*Plugin)(nil)
+	_ plugin.SettingsProvider = (*Plugin)(nil)
+	_ plugin.Initializer      = (*Plugin)(nil)
+
 	_ plugin.UpstreamMessageHook = (*Plugin)(nil)
 	_ plugin.CommandProvider     = (*Plugin)(nil)
 	_ plugin.PanelProvider       = (*Plugin)(nil)
@@ -178,18 +168,18 @@ var (
 // New returns a new webhook plugin instance with default settings.
 func New() plugin.Plugin {
 	return &Plugin{
-		queueSize:             defaultQueueSize,
-		rateLimit:             defaultRateLimit,
-		rateWindow:            defaultRateWindow,
-		httpTimeout:           defaultHTTPTimeout,
-		maxRetries:            defaultMaxRetries,
-		maxConcurrent:         defaultMaxConcurrent,
-		maxPerUserConcurrent:  defaultMaxPerUserConcurrent,
-		perUserQueueSize:      defaultPerUserQueueSize,
-		pruneInterval:         defaultLimiterPruneInterval,
-		retryBackoffs:         defaultRetryBackoffs,
-		nowFn:                 time.Now,
-		nicks:                 make(map[userNet]string),
+		queueSize:            defaultQueueSize,
+		rateLimit:            defaultRateLimit,
+		rateWindow:           defaultRateWindow,
+		httpTimeout:          defaultHTTPTimeout,
+		maxRetries:           defaultMaxRetries,
+		maxConcurrent:        defaultMaxConcurrent,
+		maxPerUserConcurrent: defaultMaxPerUserConcurrent,
+		perUserQueueSize:     defaultPerUserQueueSize,
+		pruneInterval:        defaultLimiterPruneInterval,
+		retryBackoffs:        defaultRetryBackoffs,
+		nowFn:                time.Now,
+
 		queue:                 make(chan deliveryJob, defaultQueueSize),
 		stats:                 make(map[string]*userStats),
 		sentMetric:            plugin.NoopCounter(),
@@ -324,7 +314,7 @@ func (p *Plugin) Configure(cfg map[string][]string) error {
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
 	p.ctx = ctx
-	p.host = host
+	p.host.Set(host)
 	if p.queueSize <= 0 {
 		p.queueSize = defaultQueueSize
 	}
@@ -407,13 +397,6 @@ func (p *Plugin) Commands() []plugin.Command {
 			Handler: p.handleQuietCommand,
 		},
 	}
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.RLock()
-	h := p.host
-	p.mu.RUnlock()
-	return h
 }
 
 func (p *Plugin) pluginCtx() context.Context {
@@ -501,7 +484,7 @@ func (p *Plugin) snapshotStats(user string) userStats {
 
 // Panels implements plugin.PanelProvider.
 func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel, error) {
-	h := p.getHost()
+	h := p.host.Get()
 	switch req.Scope {
 	case plugin.ScopeUser:
 		st := p.snapshotStats(req.User)
@@ -628,9 +611,9 @@ func (p *Plugin) Actions() []plugin.Action {
 
 // RunAction implements plugin.ActionProvider.
 func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, errors.New("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	network := ""
 	if req.Scope == plugin.ScopeNetwork {
@@ -813,7 +796,7 @@ func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandCont
 			text = fmt.Sprintf("webhook test: delivered (HTTP %d)", status)
 		}
 		notice := &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", text},
 		}
@@ -821,29 +804,6 @@ func (p *Plugin) handleTestCommand(_ context.Context, cmdCtx *plugin.CommandCont
 	}()
 	return nil
 }
-
-// OnUpstreamConnected records the user's current nick for the network.
-func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev == nil || ev.User == "" || ev.Network == "" || ev.Nick == "" {
-		return
-	}
-	p.mu.Lock()
-	p.nicks[userNet{ev.User, ev.Network}] = ev.Nick
-	p.mu.Unlock()
-}
-
-// OnUpstreamDisconnected clears tracked nick state for the network.
-func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev == nil || ev.User == "" || ev.Network == "" {
-		return
-	}
-	p.mu.Lock()
-	delete(p.nicks, userNet{ev.User, ev.Network})
-	p.mu.Unlock()
-}
-
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 // OnUpstreamMessage tracks nick changes and enqueues webhook notifications for
 // matching highlights and private messages without blocking.
@@ -854,18 +814,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	cmd := strings.ToUpper(ev.Msg.Command)
 	switch cmd {
-	case "NICK":
-		p.handleNickChange(ev)
-		return plugin.Continue
-	case "001":
-		if len(ev.Msg.Params) >= 1 && ev.Msg.Params[0] != "" {
-			p.mu.Lock()
-			if p.nicks[userNet{ev.User, ev.Network}] == "" {
-				p.nicks[userNet{ev.User, ev.Network}] = ev.Msg.Params[0]
-			}
-			p.mu.Unlock()
-		}
-		return plugin.Continue
 	case "PRIVMSG", "NOTICE":
 	default:
 		return plugin.Continue
@@ -898,13 +846,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	}
 
-	curNick := ev.Nick
-	if curNick == "" {
-		curNick = p.currentNick(ev.User, ev.Network)
-	}
-	if curNick == "" {
-		curNick, _ = ev.Host.UpstreamNick(ev.User, ev.Network)
-	}
+	curNick := ev.CurrentNick()
 	if curNick != "" && strings.EqualFold(sender, curNick) {
 		return plugin.Continue
 	}
@@ -975,29 +917,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	p.enqueue(job, ev.Host)
 	return plugin.Continue
-}
-
-func (p *Plugin) handleNickChange(ev *plugin.MessageEvent) {
-	if ev.Msg.Prefix == nil || len(ev.Msg.Params) < 1 || ev.Msg.Params[0] == "" {
-		return
-	}
-	key := userNet{ev.User, ev.Network}
-	p.mu.Lock()
-	cur := p.nicks[key]
-	if cur == "" {
-		cur = ev.Nick
-	}
-	if cur != "" && strings.EqualFold(cur, ev.Msg.Prefix.Name) {
-		p.nicks[key] = ev.Msg.Params[0]
-	}
-	p.mu.Unlock()
-}
-
-func (p *Plugin) currentNick(user, network string) string {
-	p.mu.RLock()
-	nick := p.nicks[userNet{user, network}]
-	p.mu.RUnlock()
-	return nick
 }
 
 func (p *Plugin) enqueue(job deliveryJob, host plugin.Host) {
@@ -1154,8 +1073,8 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		if len(st.pending) >= perUserQueue {
 			n := p.dropped.Add(1)
 			p.recordDropped(job.user)
-			if (n == 1 || n%50 == 0) && p.host != nil && p.host.Logger() != nil {
-				p.host.Logger().Warn("webhook per-user queue full, dropping notification",
+			if host := p.host.Get(); (n == 1 || n%50 == 0) && host != nil && host.Logger() != nil {
+				host.Logger().Warn("webhook per-user queue full, dropping notification",
 					"user", job.user,
 					"network", job.network,
 					"dropped_total", n,
@@ -1217,15 +1136,15 @@ func (p *Plugin) runWorker(ctx context.Context) {
 		targetURL := st.lastURL
 		format := st.lastFormat
 		headers := st.lastHeaders
-		if p.host != nil {
-			if !p.host.Enabled(user, st.lastNetwork) {
+		if host := p.host.Get(); host != nil {
+			if !host.Enabled(user, st.lastNetwork) {
 				return
 			}
-			if inQuietHours(p.host, user, now) {
+			if inQuietHours(host, user, now) {
 				p.recordQuietSuppressed()
 				return
 			}
-			dest := p.resolveDestination(p.host, user, st.lastNetwork, "", true, "")
+			dest := p.resolveDestination(host, user, st.lastNetwork, "", true, "")
 			if dest.url != "" {
 				targetURL = dest.url
 				format = dest.format
@@ -1316,10 +1235,11 @@ func (p *Plugin) runWorker(ctx context.Context) {
 }
 
 func (p *Plugin) pruneDeletedUserStats(active map[string]*userRateState) {
-	if p.host == nil {
+	host := p.host.Get()
+	if host == nil {
 		return
 	}
-	users := p.host.Users()
+	users := host.Users()
 	if len(users) == 0 {
 		return
 	}
@@ -1445,10 +1365,11 @@ func (p *Plugin) deliverOnce(ctx context.Context, job deliveryJob) (int, error) 
 }
 
 func (p *Plugin) logDeliveryError(job deliveryJob, err error) {
-	if p.host == nil || p.host.Logger() == nil || err == nil {
+	host := p.host.Get()
+	if host == nil || host.Logger() == nil || err == nil {
 		return
 	}
-	p.host.Logger().Warn("webhook delivery failed",
+	host.Logger().Warn("webhook delivery failed",
 		"user", job.user,
 		"network", job.network,
 		"kind", job.kind,

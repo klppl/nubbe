@@ -14,6 +14,7 @@ import (
 
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
+	"github.com/klppl/nubbe/plugins/internal/services"
 )
 
 // Test vectors published by QuakeNet at
@@ -656,7 +657,7 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	env.Connected(user, network, "alice")
 	env.Backend.Sent()
 
-	for i := 0; i < maxEchoes+10; i++ {
+	for i := 0; i < services.MaxEchoes+10; i++ {
 		if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
 			t.Fatalf("auth %d: %v", i, err)
 		}
@@ -664,8 +665,8 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	p.mu.Lock()
 	count := len(p.sessions[sessionKey(user, network)].echoes)
 	p.mu.Unlock()
-	if count > maxEchoes {
-		t.Fatalf("echoes count = %d, exceeds cap %d", count, maxEchoes)
+	if count > services.MaxEchoes {
+		t.Fatalf("echoes count = %d, exceeds cap %d", count, services.MaxEchoes)
 	}
 
 	if _, err := env.Command(user, network, false, "qauth", "clear"); err != nil {
@@ -678,13 +679,13 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		t.Fatalf("echoes not cleared on qauth clear: %d", count)
 	}
 
-	// Entries expire after echoTTL.
+	// Entries expire after services.EchoTTL.
 	set(t, env, keyUsername, account)
 	set(t, env, keyPassword, secret)
 	if _, err := env.Command(user, network, false, "qauth", "auth"); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(echoTTL + time.Second)
+	now = now.Add(services.EchoTTL + time.Second)
 	if m := env.Upstream(user, network, ":alice!a@host PRIVMSG Q@CServe.quakenet.org :AUTH "+account+" "+secret); m == nil {
 		t.Fatal("expired echo was still dropped")
 	}

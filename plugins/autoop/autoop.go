@@ -33,10 +33,6 @@ func init() {
 	plugin.Register(New)
 }
 
-type netKey struct {
-	user, network string
-}
-
 type chanKey struct {
 	user, network, channel string // channel is RFC1459-folded
 }
@@ -49,10 +45,11 @@ type rule struct {
 
 // Plugin automatically ops or voices users matching trusted nick!user@host masks.
 type Plugin struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	host        plugin.Host
-	nicks       map[netKey]string
+	plugin.NoopConnectionHook
+	mu   sync.Mutex
+	ctx  context.Context
+	host plugin.HostRef
+
 	ops         map[chanKey]bool // channels where our nick currently holds op
 	timerSeq    uint64
 	timers      map[uint64]*time.Timer
@@ -74,7 +71,7 @@ var (
 // New returns a new autoop plugin instance.
 func New() plugin.Plugin {
 	return &Plugin{
-		nicks:  make(map[netKey]string),
+
 		ops:    make(map[chanKey]bool),
 		timers: make(map[uint64]*time.Timer),
 	}
@@ -102,10 +99,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
 	p.ctx = ctx
-	p.host = host
-	if p.nicks == nil {
-		p.nicks = make(map[netKey]string)
-	}
+	p.host.Set(host)
 	if p.ops == nil {
 		p.ops = make(map[chanKey]bool)
 	}
@@ -119,13 +113,6 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 		p.cancelAllTimers()
 	}()
 	return nil
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 func (p *Plugin) cancelAllTimers() {
@@ -144,44 +131,18 @@ func (p *Plugin) delayDuration(secs int) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev == nil || ev.Nick == "" {
-		return
-	}
-	p.mu.Lock()
-	p.nicks[netKey{ev.User, ev.Network}] = ev.Nick
-	p.mu.Unlock()
-}
-
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	if ev == nil {
 		return
 	}
-	nk := netKey{ev.User, ev.Network}
 	p.mu.Lock()
-	delete(p.nicks, nk)
+
 	for ck := range p.ops {
 		if ck.user == ev.User && ck.network == ev.Network {
 			delete(p.ops, ck)
 		}
 	}
 	p.mu.Unlock()
-}
-
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
-
-func (p *Plugin) ownNick(ev *plugin.MessageEvent) string {
-	if ev.Nick != "" {
-		return ev.Nick
-	}
-	p.mu.Lock()
-	n := p.nicks[netKey{ev.User, ev.Network}]
-	p.mu.Unlock()
-	if n == "" && ev.Host != nil {
-		n, _ = ev.Host.UpstreamNick(ev.User, ev.Network)
-	}
-	return n
 }
 
 func (p *Plugin) isOp(user, network, channel string) bool {
@@ -210,15 +171,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 	msg := ev.Msg
 	switch msg.Command {
-	case "NICK":
-		if msg.Prefix != nil && len(msg.Params) >= 1 && msg.Params[0] != "" {
-			own := p.ownNick(ev)
-			if own != "" && foldEqual(own, msg.Prefix.Name) {
-				p.mu.Lock()
-				p.nicks[netKey{ev.User, ev.Network}] = msg.Params[0]
-				p.mu.Unlock()
-			}
-		}
 	case "353": // RPL_NAMREPLY: <me> <sym> <channel> :<names>
 		if len(msg.Params) >= 4 {
 			p.handleNamReply(ev, msg.Params[2], msg.Params[3])
@@ -229,13 +181,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	case "PART":
 		if msg.Prefix != nil && len(msg.Params) >= 1 {
-			if own := p.ownNick(ev); own != "" && foldEqual(own, msg.Prefix.Name) {
+			if own := ev.CurrentNick(); own != "" && foldEqual(own, msg.Prefix.Name) {
 				p.setOp(ev.User, ev.Network, msg.Params[0], false)
 			}
 		}
 	case "KICK":
 		if len(msg.Params) >= 2 {
-			if own := p.ownNick(ev); own != "" && foldEqual(own, msg.Params[1]) {
+			if own := ev.CurrentNick(); own != "" && foldEqual(own, msg.Params[1]) {
 				p.setOp(ev.User, ev.Network, msg.Params[0], false)
 			}
 		}
@@ -246,7 +198,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 }
 
 func (p *Plugin) handleNamReply(ev *plugin.MessageEvent, channel, names string) {
-	own := p.ownNick(ev)
+	own := ev.CurrentNick()
 	if own == "" || channel == "" {
 		return
 	}
@@ -278,7 +230,7 @@ func (p *Plugin) handleMode(ev *plugin.MessageEvent, target, modeStr string, arg
 	if target == "" || !strings.ContainsRune(chanTypes, rune(target[0])) {
 		return
 	}
-	own := p.ownNick(ev)
+	own := ev.CurrentNick()
 	if own == "" {
 		return
 	}
@@ -326,7 +278,7 @@ func (p *Plugin) handleJoin(ev *plugin.MessageEvent) {
 	}
 	joinNick := msg.Prefix.Name
 	channel := msg.Params[0]
-	own := p.ownNick(ev)
+	own := ev.CurrentNick()
 	if own != "" && foldEqual(own, joinNick) {
 		return
 	}
@@ -577,44 +529,8 @@ func (p *Plugin) Commands() []plugin.Command {
 	}
 }
 
-func parseNetArgs(cmdCtx *plugin.CommandContext, args []string) (network string, rest []string, err error) {
-	var netFlag string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			rest = append(rest, a)
-			continue
-		}
-		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		switch name {
-		case "network", "n":
-			if !hasVal {
-				if i+1 >= len(args) {
-					return "", nil, fmt.Errorf("flag needs an argument: -network")
-				}
-				i++
-				val = args[i]
-			}
-			netFlag = val
-		default:
-			return "", nil, fmt.Errorf("unknown flag %q", a)
-		}
-	}
-	network = cmdCtx.Network
-	if netFlag != "" {
-		if cmdCtx.Host != nil && !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), netFlag) {
-			return "", nil, fmt.Errorf("unknown network %q", netFlag)
-		}
-		network = netFlag
-	}
-	if network == "" {
-		return "", nil, fmt.Errorf("no network selected: use -network name")
-	}
-	return network, rest, nil
-}
-
 func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	network, rest, err := parseNetArgs(cmdCtx, args)
+	network, rest, err := plugin.RequiredNetworkFlags(cmdCtx, args)
 	if err != nil {
 		return err
 	}
@@ -633,7 +549,7 @@ func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, ar
 }
 
 func (p *Plugin) handleAdd(ctx context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	network, rest, err := parseNetArgs(cmdCtx, args)
+	network, rest, err := plugin.RequiredNetworkFlags(cmdCtx, args)
 	if err != nil {
 		return err
 	}
@@ -653,7 +569,7 @@ func (p *Plugin) handleAdd(ctx context.Context, cmdCtx *plugin.CommandContext, a
 }
 
 func (p *Plugin) handleDel(ctx context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	network, rest, err := parseNetArgs(cmdCtx, args)
+	network, rest, err := plugin.RequiredNetworkFlags(cmdCtx, args)
 	if err != nil {
 		return err
 	}
@@ -673,7 +589,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -731,9 +647,9 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, plugin.ErrUnknownAction
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "add-rule":

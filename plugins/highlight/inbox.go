@@ -90,7 +90,7 @@ func (p *Plugin) runWriter(ctx context.Context, done chan struct{}) {
 }
 
 func (p *Plugin) flushDirty(ctx context.Context) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return
 	}
@@ -249,18 +249,16 @@ func parseNetworkFilter(cmdCtx *plugin.CommandContext, args []string) (network s
 			rest = append(rest, a)
 			continue
 		}
-		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
 		switch name {
 		case "network", "n":
-			if !hasValue {
-				if i+1 >= len(args) {
-					return "", nil, fmt.Errorf("flag needs an argument: -network")
-				}
-				i++
-				value = args[i]
+			value, consumed, err := plugin.TakeNetworkFlag(args[i:])
+			if err != nil {
+				return "", nil, fmt.Errorf("flag needs an argument: -network")
 			}
-			if cmdCtx.Host != nil && !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), value) {
-				return "", nil, fmt.Errorf("unknown network %q", value)
+			i += consumed - 1
+			if err := plugin.ValidateNetworkArg(cmdCtx, value); err != nil {
+				return "", nil, err
 			}
 			network = value
 		default:
@@ -486,7 +484,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if req.Scope != plugin.ScopeUser {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -562,9 +560,9 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	if req.Scope != plugin.ScopeUser {
 		return nil, plugin.ErrUnknownAction
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "add-rule":

@@ -53,15 +53,16 @@ type nickKey struct {
 
 // Plugin implements the ignore list. A single instance serves every user.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	nowFn          func() time.Time
 	expiryInterval time.Duration
 
 	editMu sync.Mutex // serializes ignore-list read-modify-write edits
 	mu     sync.Mutex
-	host   plugin.Host
+	host   plugin.HostRef
 	// nicks tracks the user's current nick on each connected network, so
 	// that the user's own messages (echo-message) are never dropped.
-	nicks map[nickKey]string
+
 	// compiled caches parsed mask lists by their raw setting value.
 	compiled   lru.Cache[string, []mask]
 	timedRules lru.Cache[string, []compiledRule]
@@ -88,9 +89,9 @@ func New() plugin.Plugin {
 	return &Plugin{
 		nowFn:          time.Now,
 		expiryInterval: defaultExpiryInterval,
-		nicks:          make(map[nickKey]string),
-		silence:        make(map[nickKey]*silenceState),
-		expiring:       make(map[nickKey]struct{}),
+
+		silence:  make(map[nickKey]*silenceState),
+		expiring: make(map[nickKey]struct{}),
 	}
 }
 
@@ -100,7 +101,7 @@ func (p *Plugin) Name() string { return pluginName }
 // Init implements plugin.Initializer.
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
-	p.host = host
+	p.host.Set(host)
 	if p.silence == nil {
 		p.silence = make(map[nickKey]*silenceState)
 	}
@@ -111,13 +112,6 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 
 	go p.runExpiryLoop(ctx)
 	return nil
-}
-
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
 }
 
 // Description implements plugin.Describer.
@@ -153,32 +147,13 @@ func (p *Plugin) Settings() []plugin.Setting {
 	}
 }
 
-// OnUpstreamConnected records the user's nick.
-func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev.Nick == "" {
-		return
-	}
-	p.mu.Lock()
-	p.nicks[nickKey{ev.User, ev.Network}] = ev.Nick
-	p.mu.Unlock()
-}
-
-// OnUpstreamDisconnected forgets the user's nick and SILENCE state.
+// OnUpstreamDisconnected forgets the network's SILENCE state.
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	key := nickKey{ev.User, ev.Network}
 	p.mu.Lock()
-	delete(p.nicks, key)
+
 	delete(p.silence, key)
 	p.mu.Unlock()
-}
-
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
-
-func (p *Plugin) ownNick(user, network string) string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.nicks[nickKey{user, network}]
 }
 
 // OnUpstreamMessage drops messages from ignored senders and tracks ISUPPORT SILENCE.
@@ -195,9 +170,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 	switch msg.Command {
-	case "NICK":
-		p.trackNick(ev)
-		return plugin.Continue
 	case "PRIVMSG", "NOTICE", "INVITE", "TAGMSG":
 	default:
 		return plugin.Continue
@@ -206,10 +178,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if pfx.User == "" && pfx.Host == "" && strings.Contains(pfx.Name, ".") {
 		return plugin.Continue // server
 	}
-	own := ev.Nick // set by the core on upstream events
-	if own == "" {
-		own = p.ownNick(ev.User, ev.Network)
-	}
+	own := ev.CurrentNick()
 	if own != "" && foldEqual(own, pfx.Name) {
 		return plugin.Continue
 	}
@@ -235,18 +204,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		}
 	}
 	return plugin.Continue
-}
-
-func (p *Plugin) trackNick(ev *plugin.MessageEvent) {
-	if len(ev.Msg.Params) == 0 {
-		return
-	}
-	k := nickKey{ev.User, ev.Network}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if own, ok := p.nicks[k]; ok && foldEqual(own, ev.Msg.Prefix.Name) {
-		p.nicks[k] = ev.Msg.Params[0]
-	}
 }
 
 // masks returns the compiled masks of a raw list setting value.
@@ -324,13 +281,11 @@ func parseArgs(cmdCtx *plugin.CommandContext, args []string) (parsedFlags, []str
 		case "global":
 			pf.target.global = true
 		case "network", "n":
-			if !hasValue {
-				if i+1 >= len(args) {
-					return pf, nil, fmt.Errorf("flag needs an argument: -network")
-				}
-				i++
-				value = args[i]
+			value, consumed, err := plugin.TakeNetworkFlag(args[i:])
+			if err != nil {
+				return pf, nil, fmt.Errorf("flag needs an argument: -network")
 			}
+			i += consumed - 1
 			networkFlag = value
 		case "channel", "c":
 			if !hasValue {
@@ -370,8 +325,8 @@ func parseArgs(cmdCtx *plugin.CommandContext, args []string) (parsedFlags, []str
 	}
 	pf.target.network = cmdCtx.Network
 	if networkFlag != "" {
-		if cmdCtx.Host != nil && !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), networkFlag) {
-			return pf, nil, fmt.Errorf("unknown network %q", networkFlag)
+		if err := plugin.ValidateNetworkArg(cmdCtx, networkFlag); err != nil {
+			return pf, nil, err
 		}
 		pf.target.network = networkFlag
 	}
@@ -626,7 +581,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if !ok {
 		return nil, nil
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return nil, nil
 	}
@@ -724,9 +679,9 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	if !ok {
 		return nil, plugin.ErrUnknownAction
 	}
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "ignore":

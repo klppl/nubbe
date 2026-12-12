@@ -21,7 +21,7 @@ import (
 type fish struct {
 	ciphers   lru.Cache[string, *blowfish.Cipher]
 	mu        sync.RWMutex
-	host      plugin.Host
+	host      plugin.HostRef
 	exchanges chan exchange
 
 	rateMu            sync.Mutex
@@ -79,17 +79,10 @@ func (*fish) Settings() []plugin.Setting {
 
 func (f *fish) Init(ctx context.Context, host plugin.Host) error {
 	f.mu.Lock()
-	f.host = host
+	f.host.Set(host)
 	f.mu.Unlock()
 	go f.runExchanges(ctx)
 	return nil
-}
-
-func (f *fish) getHost() plugin.Host {
-	f.mu.RLock()
-	h := f.host
-	f.mu.RUnlock()
-	return h
 }
 
 func targetKey(target string) string { return "key:" + xirc.CaseMappingRFC1459(target) }
@@ -399,7 +392,7 @@ func (f *fish) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Panel,
 	if req.Scope != plugin.ScopeNetwork {
 		return nil, nil
 	}
-	host := f.getHost()
+	host := f.host.Get()
 	if host == nil {
 		return nil, nil
 	}
@@ -468,9 +461,9 @@ func (*fish) Actions() []plugin.Action {
 }
 
 func (f *fish) RunAction(ctx context.Context, key string, req *plugin.UIRequest) (*plugin.ActionResult, error) {
-	host := f.getHost()
+	host := f.host.Get()
 	if host == nil {
-		return nil, fmt.Errorf("plugin not initialized")
+		return nil, plugin.ErrNotInitialized
 	}
 	switch key {
 	case "set-key":

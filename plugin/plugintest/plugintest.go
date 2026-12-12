@@ -16,6 +16,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 // Sent is a message a plugin sent through its Host.
@@ -163,6 +164,12 @@ func (b *Backend) UpstreamNick(user, network string) (string, bool) {
 	return nick, ok && nick != ""
 }
 
+func (b *Backend) setUpstreamNick(user, network, nick string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.UpstreamNicks[user+"/"+network] = nick
+}
+
 func (b *Backend) Networks(user string) []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -254,7 +261,22 @@ func New(t testing.TB, factory func() plugin.Plugin, cfg map[string][]string) *E
 // Upstream dispatches a raw IRC line as an upstream message and returns the
 // resulting message (nil if dropped).
 func (e *Env) Upstream(user, network, line string) *irc.Message {
-	return e.dispatch(user, network, line, e.Manager.UpstreamMessage)
+	return e.dispatch(user, network, line, func(ctx context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+		ev.Nick, _ = e.Backend.UpstreamNick(user, network)
+		verdict := e.Manager.UpstreamMessage(ctx, ev)
+		if verdict == plugin.Continue && len(ev.Msg.Params) > 0 {
+			msg := ev.Msg
+			switch msg.Command {
+			case "001":
+				e.Backend.setUpstreamNick(user, network, msg.Params[0])
+			case "NICK":
+				if msg.Prefix != nil && ev.Nick != "" && ircutil.Fold(msg.Prefix.Name) == ircutil.Fold(ev.Nick) {
+					e.Backend.setUpstreamNick(user, network, msg.Params[0])
+				}
+			}
+		}
+		return verdict
+	})
 }
 
 // Downstream dispatches a raw IRC line as a message from a client and returns
@@ -300,6 +322,7 @@ func (e *Env) Resumed(user, network, nick string) (holds int) {
 }
 
 func (e *Env) connected(user, network, nick string, resumed bool) (holds int, outstanding func() int) {
+	e.Backend.setUpstreamNick(user, network, nick)
 	var mu sync.Mutex
 	held := 0
 	ev := &plugin.ConnEvent{User: user, Network: network, Nick: nick, Resumed: resumed}

@@ -74,14 +74,15 @@ type repliedEntry struct {
 
 // Plugin sends one-time NOTICE auto-replies to private PRIVMSGs.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	// Tunables (overridable in package tests).
 	rateLimit  int
 	rateWindow time.Duration
 	maxReplied int
 	nowFn      func() time.Time
 
-	mu      sync.Mutex
-	nicks   map[userNet]string
+	mu sync.Mutex
+
 	replied map[userNet]map[string]repliedEntry
 	sentAt  map[userNet][]time.Time
 }
@@ -103,9 +104,9 @@ func New() plugin.Plugin {
 		rateWindow: defaultRateWindow,
 		maxReplied: maxRepliedPerNet,
 		nowFn:      time.Now,
-		nicks:      make(map[userNet]string),
-		replied:    make(map[userNet]map[string]repliedEntry),
-		sentAt:     make(map[userNet][]time.Time),
+
+		replied: make(map[userNet]map[string]repliedEntry),
+		sentAt:  make(map[userNet][]time.Time),
 	}
 }
 
@@ -145,18 +146,6 @@ func (p *Plugin) Settings() []plugin.Setting {
 	}
 }
 
-// OnUpstreamConnected records the user's current nick on the network.
-func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev == nil || ev.User == "" || ev.Network == "" {
-		return
-	}
-	p.mu.Lock()
-	if ev.Nick != "" {
-		p.nicks[userNet{ev.User, ev.Network}] = ev.Nick
-	}
-	p.mu.Unlock()
-}
-
 // OnUpstreamDisconnected clears ephemeral per-connection state for the network.
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	if ev == nil || ev.User == "" || ev.Network == "" {
@@ -164,7 +153,7 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 	}
 	key := userNet{ev.User, ev.Network}
 	p.mu.Lock()
-	delete(p.nicks, key)
+
 	delete(p.replied, key)
 	delete(p.sentAt, key)
 	p.mu.Unlock()
@@ -185,9 +174,7 @@ func (p *Plugin) resetReplied(user, network string) {
 	p.mu.Unlock()
 }
 
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
-
-// OnUpstreamMessage tracks nick changes and sends a one-time NOTICE reply to
+// OnUpstreamMessage sends a one-time NOTICE reply to
 // qualifying private PRIVMSG messages.
 func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	if ev == nil || ev.Msg == nil || ev.Host == nil {
@@ -196,19 +183,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	cmd := strings.ToUpper(ev.Msg.Command)
 	switch cmd {
-	case "NICK":
-		p.handleNickChange(ev)
-		return plugin.Continue
-	case "001":
-		if len(ev.Msg.Params) >= 1 && ev.Msg.Params[0] != "" {
-			key := userNet{ev.User, ev.Network}
-			p.mu.Lock()
-			if p.nicks[key] == "" {
-				p.nicks[key] = ev.Msg.Params[0]
-			}
-			p.mu.Unlock()
-		}
-		return plugin.Continue
 	case "PRIVMSG":
 	default:
 		// Never reply to NOTICE or other commands to avoid auto-reply loops.
@@ -234,15 +208,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	key := userNet{ev.User, ev.Network}
-	curNick := ev.Nick
-	if curNick == "" {
-		p.mu.Lock()
-		curNick = p.nicks[key]
-		p.mu.Unlock()
-	}
-	if curNick == "" {
-		curNick, _ = ev.Host.UpstreamNick(ev.User, ev.Network)
-	}
+	curNick := ev.CurrentNick()
 
 	if curNick == "" {
 		return plugin.Continue
@@ -326,22 +292,6 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	return plugin.Continue
-}
-
-func (p *Plugin) handleNickChange(ev *plugin.MessageEvent) {
-	if ev.Msg.Prefix == nil || len(ev.Msg.Params) < 1 || ev.Msg.Params[0] == "" {
-		return
-	}
-	key := userNet{ev.User, ev.Network}
-	p.mu.Lock()
-	cur := p.nicks[key]
-	if cur == "" {
-		cur = ev.Nick
-	}
-	if cur != "" && strings.EqualFold(cur, ev.Msg.Prefix.Name) {
-		p.nicks[key] = ev.Msg.Params[0]
-	}
-	p.mu.Unlock()
 }
 
 func (p *Plugin) allowRateLocked(key userNet, now time.Time) bool {

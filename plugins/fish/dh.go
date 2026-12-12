@@ -251,9 +251,10 @@ func (f *fish) runExchanges(ctx context.Context) {
 }
 
 func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exchangeID]pendingExchange, now time.Time) {
+	host := f.host.Get()
 	id := exchangeID{req.user, req.network, targetKey(req.peer)}
-	notifyPeer := func(text string) { notify(f.host, req.user, req.network, text) }
-	if !f.host.Enabled(req.user, req.network) {
+	notifyPeer := func(text string) { notify(host, req.user, req.network, text) }
+	if !host.Enabled(req.user, req.network) {
 		return
 	}
 	send := func(command string, pub *big.Int, mode string) bool {
@@ -261,7 +262,7 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 		if mode == "cbc" {
 			text += " CBC"
 		}
-		err := f.host.SendToUpstream(req.user, req.network, &irc.Message{
+		err := host.SendToUpstream(req.user, req.network, &irc.Message{
 			Command: "NOTICE", Params: []string{req.peer, text},
 		})
 		if err != nil {
@@ -286,7 +287,7 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 		return
 	}
 
-	policy := f.host.Setting(req.user, req.network, "accept-keyx")
+	policy := host.Setting(req.user, req.network, "accept-keyx")
 	if policy == "" {
 		policy = "new-cbc"
 	}
@@ -317,7 +318,7 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 				notifyPeer("Rejected FiSH ECB key exchange from " + req.peer + " (CBC required).")
 				return
 			}
-			if _, existingKey := lookup(f.host, req.user, req.network, req.peer); existingKey != "" && policy == "new-cbc" {
+			if _, existingKey := lookup(host, req.user, req.network, req.peer); existingKey != "" && policy == "new-cbc" {
 				notifyPeer("Ignored unsolicited FiSH key exchange from " + req.peer + ": a key already exists.")
 				return
 			}
@@ -328,7 +329,7 @@ func (f *fish) handleExchange(ctx context.Context, req exchange, pending map[exc
 		}
 		secret, pub = dhPair()
 	}
-	if err := setKey(ctx, f.host, req.user, req.network, req.peer, req.mode, dhKey(secret, peer)); err != nil {
+	if err := setKey(ctx, host, req.user, req.network, req.peer, req.mode, dhKey(secret, peer)); err != nil {
 		notifyPeer("Could not store FiSH key for " + req.peer)
 		return
 	}

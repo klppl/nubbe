@@ -11,6 +11,7 @@ import (
 
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
+	"github.com/klppl/nubbe/plugins/internal/services"
 )
 
 const (
@@ -577,8 +578,8 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	env.Connected(user, network, "alice")
 	env.Backend.Sent()
 
-	// Repeated identify calls without echo-message must stay bounded by maxEchoes.
-	for i := 0; i < maxEchoes+10; i++ {
+	// Repeated identify calls without echo-message must stay bounded by services.MaxEchoes.
+	for i := 0; i < services.MaxEchoes+10; i++ {
 		if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
 			t.Fatalf("identify %d: %v", i, err)
 		}
@@ -586,8 +587,8 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 	p.mu.Lock()
 	count := len(p.sessions[sessionKey(user, network)].echoes)
 	p.mu.Unlock()
-	if count > maxEchoes {
-		t.Fatalf("echoes count = %d, exceeds cap %d", count, maxEchoes)
+	if count > services.MaxEchoes {
+		t.Fatalf("echoes count = %d, exceeds cap %d", count, services.MaxEchoes)
 	}
 
 	// Clearing password must wipe s.echoes immediately.
@@ -601,12 +602,12 @@ func TestEchoesExpireCappedAndCleared(t *testing.T) {
 		t.Fatalf("echoes not cleared on nickserv clear: %d", count)
 	}
 
-	// Entries expire after echoTTL.
+	// Entries expire after services.EchoTTL.
 	set(t, env, keyPassword, secret)
 	if _, err := env.Command(user, network, false, "nickserv", "identify"); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(echoTTL + time.Second)
+	now = now.Add(services.EchoTTL + time.Second)
 	if m := env.Upstream(user, network, ":alice!a@host PRIVMSG NickServ :IDENTIFY alice "+secret); m == nil {
 		t.Fatal("expired echo was still dropped")
 	}

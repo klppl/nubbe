@@ -352,22 +352,19 @@ func parseNetworkFlag(cmdCtx *plugin.CommandContext, args []string, requireNetwo
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "-network" || a == "--network" || a == "-n" || strings.HasPrefix(a, "-network=") || strings.HasPrefix(a, "--network=") || strings.HasPrefix(a, "-n=") {
-			_, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
-			if !hasValue {
-				if i+1 >= len(args) {
-					return "", nil, fmt.Errorf("flag needs an argument: %s", a)
-				}
-				i++
-				value = args[i]
+			value, consumed, err := plugin.TakeNetworkFlag(args[i:])
+			if err != nil {
+				return "", nil, err
 			}
+			i += consumed - 1
 			netFlag = value
 			continue
 		}
 		rest = append(rest, a)
 	}
 	if netFlag != "" {
-		if cmdCtx.Host != nil && !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), netFlag) {
-			return "", nil, fmt.Errorf("unknown network %q", netFlag)
+		if err := plugin.ValidateNetworkArg(cmdCtx, netFlag); err != nil {
+			return "", nil, err
 		}
 		return netFlag, rest, nil
 	}

@@ -265,7 +265,7 @@ func (p *Plugin) runExpiryLoop(ctx context.Context) {
 }
 
 func (p *Plugin) pruneExpiredRules(ctx context.Context) {
-	h := p.getHost()
+	h := p.host.Get()
 	if h == nil {
 		return
 	}

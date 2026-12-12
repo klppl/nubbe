@@ -32,18 +32,8 @@ const (
 	maxMaxAttempts     = 20
 )
 
-var bouncerPrefix = &irc.Prefix{
-	Name: "BouncerServ",
-	User: "BouncerServ",
-	Host: "BouncerServ",
-}
-
 func init() {
 	plugin.Register(New)
-}
-
-type netKey struct {
-	user, network string
 }
 
 type chanKey struct {
@@ -61,13 +51,14 @@ type rejoinState struct {
 
 // Plugin automatically rejoins channels after the user is kicked.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	nowFn       func() time.Time
 	delayUnitFn func(int) time.Duration
 
-	mu     sync.Mutex
-	ctx    context.Context
-	host   plugin.Host
-	nicks  map[netKey]string
+	mu   sync.Mutex
+	ctx  context.Context
+	host plugin.Host
+
 	states map[chanKey]*rejoinState
 }
 
@@ -85,8 +76,8 @@ var (
 // New returns a new kickrejoin plugin instance.
 func New() plugin.Plugin {
 	return &Plugin{
-		nowFn:  time.Now,
-		nicks:  make(map[netKey]string),
+		nowFn: time.Now,
+
 		states: make(map[chanKey]*rejoinState),
 	}
 }
@@ -126,13 +117,9 @@ func (p *Plugin) Settings() []plugin.Setting {
 	}
 }
 
-func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
+func (p *Plugin) Init(ctx context.Context, _ plugin.Host) error {
 	p.mu.Lock()
 	p.ctx = ctx
-	p.host = host
-	if p.nicks == nil {
-		p.nicks = make(map[netKey]string)
-	}
 	if p.states == nil {
 		p.states = make(map[chanKey]*rejoinState)
 	}
@@ -167,21 +154,12 @@ func (p *Plugin) delayDuration(secs int) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
-	if ev == nil || ev.Nick == "" {
-		return
-	}
-	p.mu.Lock()
-	p.nicks[netKey{ev.User, ev.Network}] = ev.Nick
-	p.mu.Unlock()
-}
-
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	if ev == nil {
 		return
 	}
 	p.mu.Lock()
-	delete(p.nicks, netKey{ev.User, ev.Network})
+
 	for k, st := range p.states {
 		if k.user == ev.User && k.network == ev.Network {
 			if st.timer != nil {
@@ -194,40 +172,15 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 	p.mu.Unlock()
 }
 
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
-
-func (p *Plugin) ownNick(ev *plugin.MessageEvent) string {
-	if ev.Nick != "" {
-		return ev.Nick
-	}
-	p.mu.Lock()
-	n := p.nicks[netKey{ev.User, ev.Network}]
-	p.mu.Unlock()
-	if n == "" && ev.Host != nil {
-		n, _ = ev.Host.UpstreamNick(ev.User, ev.Network)
-	}
-	return n
-}
-
 func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
 	if ev == nil || ev.Msg == nil || ev.Host == nil || ev.Network == "" {
 		return plugin.Continue
 	}
 	msg := ev.Msg
 	switch msg.Command {
-	case "NICK":
-		if msg.Prefix != nil && len(msg.Params) >= 1 && msg.Params[0] != "" {
-			own := p.ownNick(ev)
-			if own != "" && foldEqual(own, msg.Prefix.Name) {
-				p.mu.Lock()
-				p.nicks[netKey{ev.User, ev.Network}] = msg.Params[0]
-				p.mu.Unlock()
-			}
-		}
 	case "JOIN":
 		if msg.Prefix != nil && len(msg.Params) >= 1 && msg.Params[0] != "" {
-			own := p.ownNick(ev)
+			own := ev.CurrentNick()
 			if own != "" && foldEqual(own, msg.Prefix.Name) {
 				ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(msg.Params[0])}
 				p.mu.Lock()
@@ -266,7 +219,7 @@ func (p *Plugin) handleKick(ev *plugin.MessageEvent) {
 	if len(msg.Params) < 2 || msg.Params[0] == "" || msg.Params[1] == "" {
 		return
 	}
-	own := p.ownNick(ev)
+	own := ev.CurrentNick()
 	if own == "" || !foldEqual(own, msg.Params[1]) {
 		return
 	}
@@ -303,7 +256,7 @@ func (p *Plugin) handleKick(ev *plugin.MessageEvent) {
 		st.state = "gave up"
 		p.mu.Unlock()
 		_ = ev.Host.SendToDownstreams(ev.User, ev.Network, &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", fmt.Sprintf("kickrejoin: gave up rejoining %s after %d attempts", channel, maxAttempts)},
 		})

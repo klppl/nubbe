@@ -43,12 +43,6 @@ const (
 	maxTrackedChannels = 1024
 )
 
-var bouncerPrefix = &irc.Prefix{
-	Name: "BouncerServ",
-	User: "BouncerServ",
-	Host: "BouncerServ",
-}
-
 func init() {
 	plugin.Register(New)
 }
@@ -69,11 +63,12 @@ type chanState struct {
 
 // Plugin suppresses downstream delivery for flooding channels until they calm down.
 type Plugin struct {
+	plugin.NoopConnectionHook
 	nowFn    func() time.Time
 	unitFn   func(int) time.Duration // converts setting seconds to time.Duration; overridable in tests
 	mu       sync.Mutex
 	ctx      context.Context
-	host     plugin.Host
+	host     plugin.HostRef
 	channels map[chanKey]*chanState
 	paused   sync.Map // chanKey -> struct{}; mutation requires mu
 }
@@ -146,7 +141,7 @@ func (p *Plugin) Settings() []plugin.Setting {
 func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	p.mu.Lock()
 	p.ctx = ctx
-	p.host = host
+	p.host.Set(host)
 	if p.channels == nil {
 		p.channels = make(map[chanKey]*chanState)
 	}
@@ -167,13 +162,6 @@ func (p *Plugin) Init(ctx context.Context, host plugin.Host) error {
 	return nil
 }
 
-func (p *Plugin) getHost() plugin.Host {
-	p.mu.Lock()
-	h := p.host
-	p.mu.Unlock()
-	return h
-}
-
 func (p *Plugin) now() time.Time {
 	if p.nowFn != nil {
 		return p.nowFn()
@@ -187,10 +175,6 @@ func (p *Plugin) secsToDuration(secs int) time.Duration {
 	}
 	return time.Duration(secs) * time.Second
 }
-
-func (p *Plugin) OnUpstreamConnected(context.Context, *plugin.ConnEvent)      {}
-func (p *Plugin) OnDownstreamConnected(context.Context, *plugin.ConnEvent)    {}
-func (p *Plugin) OnDownstreamDisconnected(context.Context, *plugin.ConnEvent) {}
 
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	if ev == nil {
@@ -276,7 +260,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	if notifyText != "" {
 		_ = ev.Host.SendToDownstreams(ev.User, ev.Network, &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", notifyText},
 		})
@@ -306,7 +290,7 @@ func (p *Plugin) OnDownstreamSend(_ context.Context, ev *plugin.MessageEvent) pl
 		}
 	}
 	// Never suppress BouncerServ notices.
-	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, "BouncerServ") {
+	if msg.Prefix != nil && strings.EqualFold(msg.Prefix.Name, plugin.BouncerServ) {
 		return plugin.Continue
 	}
 	ch, ok := ircutil.ChannelTarget(msg.Params[0], ev.ChannelTypes, ev.StatusMsg)
@@ -379,7 +363,7 @@ func (p *Plugin) checkResume(ck chanKey, gen uint64, host plugin.Host) {
 	if host.Enabled(ck.user, ck.network) {
 		notifyText = fmt.Sprintf("flooddetach: resumed %s (suppressed %d messages)", ch, suppressed)
 		_ = host.SendToDownstreams(ck.user, ck.network, &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", notifyText},
 		})
@@ -469,7 +453,7 @@ func (p *Plugin) reattach(host plugin.Host, user, network, target string) (strin
 	msg := "Resumed " + strings.Join(parts, ", ")
 	if host != nil {
 		_ = host.SendToDownstreams(user, network, &irc.Message{
-			Prefix:  bouncerPrefix.Copy(),
+			Prefix:  plugin.BouncerServPrefix(),
 			Command: "NOTICE",
 			Params:  []string{"*", "flooddetach: " + strings.ToLower(msg[:1]) + msg[1:]},
 		})
@@ -495,44 +479,8 @@ func (p *Plugin) Commands() []plugin.Command {
 	}
 }
 
-func parseNetArgs(cmdCtx *plugin.CommandContext, args []string) (network string, rest []string, err error) {
-	var netFlag string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "-") {
-			rest = append(rest, a)
-			continue
-		}
-		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		switch name {
-		case "network", "n":
-			if !hasVal {
-				if i+1 >= len(args) {
-					return "", nil, fmt.Errorf("flag needs an argument: -network")
-				}
-				i++
-				val = args[i]
-			}
-			netFlag = val
-		default:
-			return "", nil, fmt.Errorf("unknown flag %q", a)
-		}
-	}
-	network = cmdCtx.Network
-	if netFlag != "" {
-		if cmdCtx.Host != nil && !slices.Contains(cmdCtx.Host.Networks(cmdCtx.User), netFlag) {
-			return "", nil, fmt.Errorf("unknown network %q", netFlag)
-		}
-		network = netFlag
-	}
-	if network == "" {
-		return "", nil, fmt.Errorf("no network selected: use -network name")
-	}
-	return network, rest, nil
-}
-
 func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	network, rest, err := parseNetArgs(cmdCtx, args)
+	network, rest, err := plugin.RequiredNetworkFlags(cmdCtx, args)
 	if err != nil {
 		return err
 	}
@@ -551,7 +499,7 @@ func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, ar
 }
 
 func (p *Plugin) handleReattach(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
-	network, rest, err := parseNetArgs(cmdCtx, args)
+	network, rest, err := plugin.RequiredNetworkFlags(cmdCtx, args)
 	if err != nil {
 		return err
 	}
@@ -642,7 +590,7 @@ func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest)
 	if req.Scope != plugin.ScopeNetwork || key != "reattach" {
 		return nil, plugin.ErrUnknownAction
 	}
-	msg, err := p.reattach(p.getHost(), req.User, req.Network, req.Values["channel"])
+	msg, err := p.reattach(p.host.Get(), req.User, req.Network, req.Values["channel"])
 	if err != nil {
 		return nil, err
 	}
