@@ -2,6 +2,7 @@ package autoop
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -121,16 +122,46 @@ func TestAutoOpAndAutoVoiceFlow(t *testing.T) {
 	}
 }
 
+type trailingHook struct {
+	heldEvent **plugin.MessageEvent
+}
+
+func (trailingHook) Name() string { return "trailing" }
+
+func (p trailingHook) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) plugin.Verdict {
+	if ev.Msg.Command == "JOIN" {
+		*p.heldEvent = ev
+	}
+	return plugin.Continue
+}
+
 func TestAutoOpDelayedMode(t *testing.T) {
 	factory := func() plugin.Plugin {
 		p := New().(*Plugin)
-		p.delayUnitFn = func(secs int) time.Duration { return time.Duration(secs) * 10 * time.Millisecond }
+		p.delayUnitFn = func(secs int) time.Duration { return time.Duration(secs) * 50 * time.Millisecond }
 		return p
 	}
-	env := plugintest.New(t, factory, nil)
+	var joinEvent *plugin.MessageEvent
+	reg := plugin.NewRegistry()
+	reg.Register(factory)
+	reg.Register(func() plugin.Plugin { return trailingHook{heldEvent: &joinEvent} })
+	m, err := plugin.NewManager([]plugin.PluginConfig{{Name: pluginName}, {Name: "trailing"}}, plugin.Options{
+		Registry: reg,
+		Logger:   slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := plugintest.NewBackend()
+	m.SetBackend(backend)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := m.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env := &plugintest.Env{Manager: m, Backend: backend, Host: m.HostFor(pluginName), Name: pluginName}
 	env.Backend.NetworkNames["me"] = []string{"libera"}
 	env.Connected("me", "libera", "opbot")
-	ctx := context.Background()
 
 	if err := env.Host.SetSetting(ctx, "me", "libera", KeyDelay, "2"); err != nil {
 		t.Fatal(err)
@@ -140,6 +171,12 @@ func TestAutoOpDelayedMode(t *testing.T) {
 	}
 	env.Upstream("me", "libera", ":irc.example 353 opbot = #ops :@opbot")
 	env.Upstream("me", "libera", ":alice!alice@alice.example.net JOIN #ops")
+	if joinEvent == nil || joinEvent.Host != m.HostFor("trailing") {
+		t.Fatal("JOIN did not reach the trailing plugin")
+	}
+	if err := m.HostFor("trailing").SetSetting(ctx, "me", "libera", plugin.EnabledKey, "false"); err != nil {
+		t.Fatal(err)
+	}
 
 	if sent := env.Backend.Sent(); len(sent) != 0 {
 		t.Fatalf("delayed mode fired immediately: %+v", sent)

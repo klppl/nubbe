@@ -615,10 +615,11 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		p.reclaimLocked(ev.User, ev.Network, s, true)
 		s.ghostGen++
 		ghostGen := s.ghostGen
+		key := sessionKey(ev.User, ev.Network)
 		s.ghostTimer = time.AfterFunc(p.ghostDelay, func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			if p.sessions[sessionKey(ev.User, ev.Network)] == s && s.ghostGen == ghostGen {
+			if p.sessions[key] == s && s.ghostGen == ghostGen {
 				s.ghostTimer = nil
 				s.ghostPending = false
 				p.releaseIfReadyLocked(s)

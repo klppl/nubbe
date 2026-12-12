@@ -368,15 +368,16 @@ func (p *Plugin) handleJoin(ev *plugin.MessageEvent) {
 		return
 	}
 
-	delaySecs := parseDelay(ev.Host.Setting(ev.User, ev.Network, KeyDelay))
+	host, user, network := ev.Host, ev.User, ev.Network
+	delaySecs := parseDelay(host.Setting(user, network, KeyDelay))
 	sendMode := func() {
-		if !p.isOp(ev.User, ev.Network, channel) {
+		if !p.isOp(user, network, channel) {
 			return
 		}
-		if !ev.Host.Enabled(ev.User, ev.Network) {
+		if !host.Enabled(user, network) {
 			return
 		}
-		_ = ev.Host.SendToUpstream(ev.User, ev.Network, &irc.Message{
+		_ = host.SendToUpstream(user, network, &irc.Message{
 			Command: "MODE",
 			Params:  []string{channel, mode, joinNick},
 		})
