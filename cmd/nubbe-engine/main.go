@@ -29,6 +29,7 @@ func run() error {
 	listen := flag.String("listen", "/run/nubbe-engine/engine.sock", "Unix socket path")
 	debug := flag.Bool("debug", false, "log debug messages")
 	version := flag.Bool("version", false, "print version and exit")
+	check := flag.Bool("check", false, "check that a running engine responds on -listen and exit")
 	metricsListen := flag.String("metrics-listen", "", "serve Prometheus metrics over HTTP on this host:port (loopback only unless -metrics-insecure)")
 	metricsInsecure := flag.Bool("metrics-insecure", false, "allow a non-loopback -metrics-listen address")
 	var options engine.Options
@@ -51,6 +52,9 @@ func run() error {
 	if *version {
 		fmt.Println(Version)
 		return nil
+	}
+	if *check {
+		return checkEngine(context.Background(), *listen)
 	}
 	if options.BufferLines < 0 || options.BufferBytes < 0 || options.MaxDetach < 0 || options.PingInterval < 0 || options.PingTimeout < 0 || options.BufferSync < 0 {
 		return errors.New("buffer limits and durations must be non-negative")

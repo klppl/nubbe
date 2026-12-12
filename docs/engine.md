@@ -123,6 +123,7 @@ Pass flags as the container `command:` or on the command line when running
 | `-metrics-listen <host:port>` | — | Serve [Prometheus metrics](#metrics) at `/metrics` (loopback only) |
 | `-metrics-insecure` | `false` | Allow a non-loopback `-metrics-listen` address |
 | `-debug` | `false` | Enable debug logging |
+| `-check` | `false` | Check that a running engine answers on `-listen` and exit `0` (or `1` on error) |
 | `-version` | — | Print version and exit |
 
 Sending `SIGTERM` stops `nubbe-engine` cleanly and sends `QUIT` to every

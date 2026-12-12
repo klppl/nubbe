@@ -81,6 +81,13 @@ connects through the proxy, which resolves the server's host name.
 *-debug*
 	Enable debug logging.
 
+*-check*
+	Connect to the *-listen* socket, send a list request, and exit 0 if the
+	engine answers OK or 1 with a one-line reason on stderr. Does not
+	create, attach to or modify any session. Times out after 5 seconds.
+	Container health checks use this flag; if *-listen* is overridden,
+	pass the same *-listen* path to *-check*.
+
 *-version*
 	Print the version and exit.
 
