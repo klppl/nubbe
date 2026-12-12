@@ -12,6 +12,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const (
@@ -22,7 +23,6 @@ const (
 	rulesStoreKey         = "rules"
 	defaultSilenceMax     = 15
 	defaultExpiryInterval = 30 * time.Second
-	stdChannelTypes       = "#&!+"
 )
 
 // timedRule represents a channel-scoped and/or timed ignore entry stored in
@@ -123,7 +123,7 @@ func validateChannel(ch string) (string, error) {
 	if ch == "" || strings.ContainsAny(ch, " \t\r\n,") {
 		return "", fmt.Errorf("invalid channel %q", ch)
 	}
-	if !strings.ContainsRune(stdChannelTypes, rune(ch[0])) {
+	if !strings.ContainsRune(ircutil.DefaultChannelTypes, rune(ch[0])) {
 		return "", fmt.Errorf("invalid channel %q: expected channel prefix (for example #)", ch)
 	}
 	return ch, nil
@@ -372,20 +372,8 @@ func messageChannel(ev *plugin.MessageEvent) string {
 			candidate = msg.Params[0]
 		}
 	}
-	if candidate == "" {
-		return ""
-	}
-	if ev.StatusMsg != "" {
-		candidate = strings.TrimLeft(candidate, ev.StatusMsg)
-	}
-	chanTypes := ev.ChannelTypes
-	if chanTypes == "" {
-		chanTypes = stdChannelTypes
-	}
-	if candidate != "" && strings.ContainsRune(chanTypes, rune(candidate[0])) {
-		return candidate
-	}
-	return ""
+	channel, _ := ircutil.ChannelTarget(candidate, ev.ChannelTypes, ev.StatusMsg)
+	return channel
 }
 
 type compiledRule struct {
@@ -424,7 +412,7 @@ func matchTimedRules(rules []compiledRule, s subject, msgChan string, now time.T
 		if r.mask.full {
 			target = s.full
 		}
-		if globMatch(r.mask.pattern, target) {
+		if ircutil.GlobMatch(r.mask.pattern, target) {
 			return true
 		}
 	}
@@ -558,17 +546,17 @@ func (p *Plugin) syncSilence(host plugin.Host, user, network string) {
 			if wire == "" {
 				return
 			}
-			folded := fold(wire)
+			folded := ircutil.FoldUTF8(wire)
 			if _, exists := desired[folded]; exists {
 				return
 			}
 			desired[folded] = wire
 			desiredOrder = append(desiredOrder, folded)
 		}
-		for _, m := range splitList(host.Setting(user, network, KeyMasks)) {
+		for _, m := range ircutil.SplitList(host.Setting(user, network, KeyMasks)) {
 			addCandidate(m)
 		}
-		for _, m := range splitList(host.Setting(user, "", KeyGlobalMasks)) {
+		for _, m := range ircutil.SplitList(host.Setting(user, "", KeyGlobalMasks)) {
 			addCandidate(m)
 		}
 		for _, r := range activeRules(host, user, network, now) {

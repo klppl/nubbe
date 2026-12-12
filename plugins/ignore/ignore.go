@@ -28,6 +28,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
@@ -380,18 +381,8 @@ func parseArgs(cmdCtx *plugin.CommandContext, args []string) (parsedFlags, []str
 	return pf, rest, nil
 }
 
-func splitList(v string) []string {
-	var out []string
-	for _, l := range strings.Split(v, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
 func (p *Plugin) current(cmdCtx *plugin.CommandContext, t target) []string {
-	return splitList(cmdCtx.Host.Setting(cmdCtx.User, t.network, t.key()))
+	return ircutil.SplitList(cmdCtx.Host.Setting(cmdCtx.User, t.network, t.key()))
 }
 
 func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
@@ -451,7 +442,7 @@ func (p *Plugin) addMasks(ctx context.Context, host plugin.Host, user string, t 
 	}
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := splitList(host.Setting(user, t.network, t.key()))
+	list := ircutil.SplitList(host.Setting(user, t.network, t.key()))
 	for _, m := range masks {
 		if slices.ContainsFunc(list, func(e string) bool { return foldEqual(e, m) }) {
 			skipped = append(skipped, m)
@@ -475,7 +466,7 @@ func (p *Plugin) removeMasks(ctx context.Context, host plugin.Host, user string,
 	}
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := splitList(host.Setting(user, t.network, t.key()))
+	list := ircutil.SplitList(host.Setting(user, t.network, t.key()))
 	for _, m := range masks {
 		i := slices.IndexFunc(list, func(e string) bool { return foldEqual(e, m) })
 		if i < 0 {
@@ -640,7 +631,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		return nil, nil
 	}
 	now := p.now()
-	masks := splitList(h.Setting(req.User, t.network, t.key()))
+	masks := ircutil.SplitList(h.Setting(req.User, t.network, t.key()))
 	rules := activeRules(h, req.User, t.network, now)
 	rows := make([]plugin.PanelRow, 0, len(masks)+len(rules))
 	for _, m := range masks {
@@ -739,7 +730,7 @@ func (p *Plugin) RunAction(ctx context.Context, key string, req *plugin.UIReques
 	}
 	switch key {
 	case "ignore":
-		masks := splitList(req.Values["masks"])
+		masks := ircutil.SplitList(req.Values["masks"])
 		channel := strings.TrimSpace(req.Values["channel"])
 		var dur time.Duration
 		if rawDur := strings.TrimSpace(req.Values["duration"]); rawDur != "" {
@@ -812,14 +803,14 @@ type mask struct {
 
 func compileMasks(raw string) []mask {
 	var out []mask
-	for _, m := range splitList(raw) {
+	for _, m := range ircutil.SplitList(raw) {
 		out = append(out, compileMask(m))
 	}
 	return out
 }
 
 func compileMask(m string) mask {
-	m = fold(m)
+	m = ircutil.FoldUTF8(m)
 	if !strings.ContainsAny(m, "!@") {
 		return mask{pattern: m}
 	}
@@ -850,8 +841,8 @@ type subject struct {
 }
 
 func newSubject(pfx *irc.Prefix) subject {
-	nick := fold(pfx.Name)
-	return subject{nick: nick, full: nick + "!" + fold(pfx.User) + "@" + fold(pfx.Host)}
+	nick := ircutil.FoldUTF8(pfx.Name)
+	return subject{nick: nick, full: nick + "!" + ircutil.FoldUTF8(pfx.User) + "@" + ircutil.FoldUTF8(pfx.Host)}
 }
 
 func matchAny(masks []mask, s subject) bool {
@@ -860,58 +851,13 @@ func matchAny(masks []mask, s subject) bool {
 		if m.full {
 			target = s.full
 		}
-		if globMatch(m.pattern, target) {
+		if ircutil.GlobMatch(m.pattern, target) {
 			return true
 		}
 	}
 	return false
 }
 
-// globMatch reports whether s matches pattern, where "*" matches any
-// sequence of bytes and "?" a single byte.
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
-}
-
-// fold applies RFC 1459 case folding.
-func fold(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		case r == '[':
-			return '{'
-		case r == ']':
-			return '}'
-		case r == '\\':
-			return '|'
-		case r == '~':
-			return '^'
-		}
-		return r
-	}, s)
-}
-
 func foldEqual(a, b string) bool {
-	return fold(a) == fold(b)
+	return ircutil.FoldUTF8(a) == ircutil.FoldUTF8(b)
 }

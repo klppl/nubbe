@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
 
@@ -267,8 +268,8 @@ func TestGlobMatch(t *testing.T) {
 		{"nick", "nicks", false},
 	}
 	for _, tc := range tests {
-		if got := globMatch(tc.pattern, tc.s); got != tc.want {
-			t.Errorf("globMatch(%q, %q) = %v, want %v", tc.pattern, tc.s, got, tc.want)
+		if got := ircutil.GlobMatch(tc.pattern, tc.s); got != tc.want {
+			t.Errorf("ircutil.GlobMatch(%q, %q) = %v, want %v", tc.pattern, tc.s, got, tc.want)
 		}
 	}
 }
@@ -378,7 +379,7 @@ func TestConcurrentIgnoreListEdits(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	got := splitList(env.Host.Setting("alice", "libera", KeyMasks))
+	got := ircutil.SplitList(env.Host.Setting("alice", "libera", KeyMasks))
 	if len(got) != n {
 		t.Fatalf("concurrent addMasks lost entries: got %d (%v), want %d", len(got), got, n)
 	}
