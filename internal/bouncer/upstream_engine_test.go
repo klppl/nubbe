@@ -26,6 +26,7 @@ import (
 // IRC server connection.
 type fakeEngine struct {
 	path string
+	ln   net.Listener
 	reqs chan *fakeEngineReq
 }
 
@@ -41,14 +42,18 @@ func newFakeEngine(t *testing.T) *fakeEngine {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	path := filepath.Join(dir, "engine.sock")
+	return newFakeEngineAt(t, filepath.Join(dir, "engine.sock"))
+}
+
+// newFakeEngineAt starts a fake engine listening on path.
+func newFakeEngineAt(t *testing.T, path string) *fakeEngine {
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("failed to listen on %v: %v", path, err)
 	}
 	t.Cleanup(func() { ln.Close() })
 
-	e := &fakeEngine{path: path, reqs: make(chan *fakeEngineReq, 16)}
+	e := &fakeEngine{path: path, ln: ln, reqs: make(chan *fakeEngineReq, 16)}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -879,5 +884,36 @@ func TestEngine_resumeUnregisteredDialsFresh(t *testing.T) {
 
 	if nick := networkState(t, env, func(uc *upstreamConn) string { return uc.nick }); nick != testUsername {
 		t.Errorf("nick = %q, want %q", nick, testUsername)
+	}
+}
+
+// TestEngine_retriesWhileEngineIsDown checks that a network retries within
+// seconds while nubbe-engine isn't running (as during an engine restart),
+// instead of backing off for minutes, and that clients aren't told about an
+// outage shorter than engineUnavailableGrace.
+func TestEngine_retriesWhileEngineIsDown(t *testing.T) {
+	var path string
+	env := newEngineTestEnv(t, func(env *engineTestEnv) {
+		path = env.engine.path
+		env.engine.ln.Close() // removes the socket: the engine is down
+	}, nil)
+	defer env.srv.Shutdown()
+
+	dc := createTestDownstream(t, env.srv)
+	defer dc.Close()
+	registerDownstreamConn(t, dc, env.network)
+
+	// Let the first attempts fail, then start the engine.
+	time.Sleep(engineRetryDelay + time.Second)
+	env.engine = newFakeEngineAt(t, path)
+	req := env.engine.next(t, engineproto.OpConnect)
+	uc := req.reply(t, &engineproto.Reply{OK: true, LocalAddr: "127.0.0.1:40000", RemoteAddr: "127.0.0.1:6667"})
+	registerUpstreamConn(t, uc)
+	roundtrip(t, uc)
+
+	for _, msg := range roundtrip(t, dc) {
+		if msg.Command == "NOTICE" && strings.Contains(msg.Trailing(), "failed connecting") {
+			t.Errorf("client told about a short engine outage: %v", msg)
+		}
 	}
 }

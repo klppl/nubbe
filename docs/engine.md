@@ -135,6 +135,15 @@ lines buffered during the restart. When you intentionally upgrade
 `nubbe-engine`, bump its pinned tag and run `docker compose up -d nubbe-engine`
 (with `-buffer-dir` enabled, detached buffers are recovered on reconnect).
 
+While `nubbe-engine` isn't running, for example while it restarts, `nubbed`
+retries each network every 2 seconds instead of backing off, so networks are
+back within seconds of the engine. Clients are told only if the engine stays
+away for more than 30 seconds:
+
+```
+failed connecting/registering to Libera: nubbe-engine isn't running at /run/nubbe-engine/engine.sock (or is restarting); retrying every 2s
+```
+
 The web admin **Server** page, `nubbectl api server info`, and
 `nubbectl engine list` show the running engine version. Engines from 0.6 or
 earlier appear as `unknown (0.6 or older)`. With a reachable admin API,

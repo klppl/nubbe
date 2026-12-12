@@ -509,6 +509,10 @@ The following directives are supported:
 	closed on the engine it was dialed through, even if _upstream-engine_
 	was changed or removed since.
 
+	While nothing answers on the socket (the engine isn't running, or is
+	restarting), each network retries every 2 seconds, and clients are
+	told only once that has lasted 30 seconds.
+
 	Keep the socket private (mode 0600, owned by the same user as nubbed):
 	anyone able to open it controls every upstream IRC connection.
 

@@ -34,9 +34,14 @@ import (
 )
 
 var (
-	retryConnectMinDelay           = time.Minute
-	retryConnectMaxDelay           = 10 * time.Minute
-	retryConnectJitter             = time.Minute
+	retryConnectMinDelay = time.Minute
+	retryConnectMaxDelay = 10 * time.Minute
+	retryConnectJitter   = time.Minute
+	// engineRetryDelay is how often a network retries while nubbe-engine
+	// isn't running, typically because it is restarting. Clients hear about
+	// it only once that has lasted engineUnavailableGrace.
+	engineRetryDelay               = 2 * time.Second
+	engineUnavailableGrace         = 30 * time.Second
 	connectTimeout                 = 15 * time.Second
 	engineCloseTimeout             = 10 * time.Second
 	engineGapNoticeWindow          = 15 * time.Minute

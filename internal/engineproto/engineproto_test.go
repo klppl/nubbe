@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -236,4 +237,36 @@ func TestReplyVersionCompatibility(t *testing.T) {
 			t.Fatalf("reply = %+v, error = %v", reply, err)
 		}
 	})
+}
+
+// TestClientUnavailable checks that a missing socket, and one nothing
+// listens on, both report UnavailableError with a readable message.
+func TestClientUnavailable(t *testing.T) {
+	dir, err := os.MkdirTemp("", "nubbe-engine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+
+	missing := filepath.Join(dir, "missing.sock")
+	stale := filepath.Join(dir, "stale.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: stale, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	ln.Close() // the socket file stays, nothing accepts
+
+	for _, path := range []string{missing, stale} {
+		c := &Client{Path: path, Timeout: time.Second}
+		_, err := c.List(context.Background())
+		var unavailable *UnavailableError
+		if !errors.As(err, &unavailable) {
+			t.Errorf("%s: err = %v, want UnavailableError", filepath.Base(path), err)
+			continue
+		}
+		if want := "nubbe-engine isn't running at " + path + " (or is restarting)"; err.Error() != want {
+			t.Errorf("%s: message = %q, want %q", filepath.Base(path), err.Error(), want)
+		}
+	}
 }

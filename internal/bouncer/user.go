@@ -376,14 +376,24 @@ func (n *network) run() {
 	}()
 
 	var lastTry time.Time
+	// engineDownSince is set while nubbe-engine isn't running: the network
+	// retries every engineRetryDelay instead of backing off, so it is back
+	// within seconds of an engine restart.
+	var engineDownSince time.Time
+	var engineDownReported bool
 	backoff := newBackoffer(retryConnectMinDelay, retryConnectMaxDelay, retryConnectJitter)
 	for {
 		if n.isStopped() {
 			return
 		}
 
-		delay := backoff.Next() - time.Now().Sub(lastTry)
-		if delay > 0 {
+		if !engineDownSince.IsZero() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(engineRetryDelay):
+			}
+		} else if delay := backoff.Next() - time.Now().Sub(lastTry); delay > 0 {
 			n.logger.Info("waiting before trying to reconnect", "delay", delay.Truncate(time.Second), "addr", n.Addr)
 			select {
 			case <-ctx.Done():
@@ -404,6 +414,24 @@ func (n *network) run() {
 				lastTry = time.Time{}
 				continue
 			}
+			var unavailable *engineproto.UnavailableError
+			if errors.As(err, &unavailable) {
+				if engineDownSince.IsZero() {
+					engineDownSince = time.Now()
+					engineDownReported = false
+					n.logger.Info("nubbe-engine isn't running, retrying", "addr", n.Addr, "socket", unavailable.Path, "every", engineRetryDelay)
+				}
+				if !engineDownReported && time.Since(engineDownSince) >= engineUnavailableGrace {
+					// Once per outage: a restart shorter than the grace
+					// period is not worth a notice.
+					engineDownReported = true
+					n.logger.Warn("connection error", "addr", n.Addr, "err", unavailable)
+					n.user.sendEvent(eventUpstreamConnectionError{n, fmt.Errorf("%v; retrying every %v", unavailable, engineRetryDelay)})
+					n.user.srv.metrics.upstreamConnectErrorsTotal.Inc()
+				}
+				continue
+			}
+			engineDownSince = time.Time{}
 			text := err.Error()
 			temp := true
 			var regErr registrationError
@@ -420,6 +448,7 @@ func (n *network) run() {
 				return
 			}
 		} else {
+			engineDownSince = time.Time{}
 			backoff.Reset()
 		}
 	}

@@ -635,6 +635,10 @@ func resumedNick(st *engineproto.SessionState) string {
 
 // engineError formats an error from nubbe-engine for the network status.
 func engineError(path string, err error) error {
+	var unavailable *engineproto.UnavailableError
+	if errors.As(err, &unavailable) {
+		return err // already says what and where
+	}
 	var engineErr *engineproto.Error
 	if errors.As(err, &engineErr) {
 		switch engineErr.Code {

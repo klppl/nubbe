@@ -47,6 +47,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -293,6 +294,21 @@ func SessionID(userID, networkID int64) string {
 }
 
 // Error is a failed Reply.
+// UnavailableError reports that nothing accepts connections on the engine
+// socket: nubbe-engine isn't running, or is restarting.
+type UnavailableError struct {
+	Path string
+	Err  error
+}
+
+func (err *UnavailableError) Error() string {
+	return fmt.Sprintf("nubbe-engine isn't running at %s (or is restarting)", err.Path)
+}
+
+func (err *UnavailableError) Unwrap() error {
+	return err.Err
+}
+
 type Error struct {
 	Code    string
 	Message string
@@ -415,6 +431,9 @@ func (c *Client) roundTrip(ctx context.Context, req *Request) (net.Conn, *bufio.
 	var dialer net.Dialer
 	netConn, err := dialer.DialContext(ctx, "unix", c.Path)
 	if err != nil {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, nil, nil, &UnavailableError{Path: c.Path, Err: err}
+		}
 		return nil, nil, nil, fmt.Errorf("failed to connect to nubbe-engine at %q: %v", c.Path, err)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
