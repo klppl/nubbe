@@ -474,6 +474,7 @@ func (s *server) handleUserEditPost(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
+	s.sessions.invalidateUser(target)
 
 	if ac.user.Admin {
 		http.Redirect(w, r, s.url("/users"), http.StatusSeeOther)
@@ -488,6 +489,7 @@ func (s *server) handleUserDeletePost(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
+	s.sessions.invalidateUser(target)
 	http.Redirect(w, r, s.url("/users"), http.StatusSeeOther)
 }
 

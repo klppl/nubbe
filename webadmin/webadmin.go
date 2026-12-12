@@ -32,6 +32,9 @@ type Options struct {
 	SecureCookies bool
 	BasePath      string        // default "/"
 	SessionTTL    time.Duration // default 12h
+	// SessionVerifyCacheTTL caches verified session identities per session
+	// to avoid repeating GetUser lookups on every request. Zero disables caching.
+	SessionVerifyCacheTTL time.Duration
 }
 
 type authContext struct {
@@ -44,12 +47,13 @@ type contextKey int
 const authCtxKey contextKey = 1
 
 type server struct {
-	svc           adminapi.Service
-	logger        *slog.Logger
-	secureCookies bool
-	prefix        string // "" for "/", or "/admin" (no trailing slash)
-	cookiePath    string // "/" or "/admin"
-	sessionTTL    time.Duration
+	svc                   adminapi.Service
+	logger                *slog.Logger
+	secureCookies         bool
+	prefix                string // "" for "/", or "/admin" (no trailing slash)
+	cookiePath            string // "/" or "/admin"
+	sessionTTL            time.Duration
+	sessionVerifyCacheTTL time.Duration
 
 	sessions  *sessionStore
 	ipRL      *rateLimiter
@@ -93,18 +97,19 @@ func New(svc adminapi.Service, opts Options) (http.Handler, error) {
 	}
 
 	s := &server{
-		svc:           svc,
-		logger:        logger,
-		secureCookies: opts.SecureCookies,
-		prefix:        prefix,
-		cookiePath:    cookiePath,
-		sessionTTL:    ttl,
-		sessions:      newSessionStore(ttl, time.Now),
-		authSlots:     make(chan struct{}, maxConcurrentLogins),
-		ipRL:          newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
-		userRL:        newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
-		tmpls:         tmpls,
-		mux:           http.NewServeMux(),
+		svc:                   svc,
+		logger:                logger,
+		secureCookies:         opts.SecureCookies,
+		prefix:                prefix,
+		cookiePath:            cookiePath,
+		sessionTTL:            ttl,
+		sessionVerifyCacheTTL: opts.SessionVerifyCacheTTL,
+		sessions:              newSessionStore(ttl, time.Now),
+		authSlots:             make(chan struct{}, maxConcurrentLogins),
+		ipRL:                  newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
+		userRL:                newRateLimiter(defaultLoginLimit, defaultLoginWindow, time.Now),
+		tmpls:                 tmpls,
+		mux:                   http.NewServeMux(),
 	}
 
 	if registrar, ok := svc.(interface {
@@ -308,22 +313,33 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		us, err := s.svc.GetUser(r.Context(), sess.Username)
-		if err != nil {
-			if errors.Is(err, adminapi.ErrNotFound) {
+		var user *adminapi.User
+		if s.sessionVerifyCacheTTL > 0 {
+			user, _ = s.sessions.cachedUser(sess.ID)
+		}
+		if user == nil {
+			us, err := s.svc.GetUser(r.Context(), sess.Username)
+			if err != nil {
+				if errors.Is(err, adminapi.ErrNotFound) {
+					s.sessions.delete(sess.ID)
+					s.clearSessionCookie(w)
+					s.redirectToLogin(w, r)
+					return
+				}
+				s.handleServiceError(w, r, err)
+				return
+			}
+			if !us.Enabled || sess.Identity.Generation == 0 || sess.Identity != us.Session {
 				s.sessions.delete(sess.ID)
 				s.clearSessionCookie(w)
 				s.redirectToLogin(w, r)
 				return
 			}
-			s.handleServiceError(w, r, err)
-			return
-		}
-		if !us.Enabled || sess.Identity.Generation == 0 || sess.Identity != us.Session {
-			s.sessions.delete(sess.ID)
-			s.clearSessionCookie(w)
-			s.redirectToLogin(w, r)
-			return
+			userCopy := us.User
+			user = &userCopy
+			if s.sessionVerifyCacheTTL > 0 {
+				s.sessions.setVerifiedUser(sess.ID, userCopy, s.sessionVerifyCacheTTL)
+			}
 		}
 
 		// Verify per-session CSRF token on every state-changing request.
@@ -335,12 +351,11 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 			}
 		}
 
-		userCopy := us.User
 		ctx := context.WithValue(r.Context(), authCtxKey, &authContext{
 			session: sess,
-			user:    &userCopy,
+			user:    user,
 		})
-		ctx = adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "web", Name: us.Username})
+		ctx = adminapi.WithAuditActor(ctx, adminapi.AuditActor{Surface: "web", Name: user.Username})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

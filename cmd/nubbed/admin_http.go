@@ -59,9 +59,10 @@ func listenAndServeWebAdmin(srv *bouncer.Server, label string, u *url.URL, tlsCf
 
 	uiLogger := logger.With("component", "webadmin", "listen", label)
 	h, err := webadmin.New(srv.AdminService(), webadmin.Options{
-		Logger:        uiLogger,
-		SecureCookies: secureCookies,
-		BasePath:      "/",
+		Logger:                uiLogger,
+		SecureCookies:         secureCookies,
+		BasePath:              "/",
+		SessionVerifyCacheTTL: 5 * time.Second,
 	})
 	if err != nil {
 		fatal("failed to create web admin UI", "listen", label, "err", err)

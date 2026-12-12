@@ -471,7 +471,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		t.Fatalf("GET / = %d, want 200", dashRec.Code)
 	}
 	dashBody := dashRec.Body.String()
-	if !strings.Contains(dashBody, `hx-trigger="every 5s"`) || !strings.Contains(dashBody, `hx-headers="`) {
+	if !strings.Contains(dashBody, `hx-trigger="every 30s"`) || !strings.Contains(dashBody, `hx-headers="`) {
 		t.Errorf("dashboard missing htmx polling or hx-headers")
 	}
 
