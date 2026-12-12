@@ -1,8 +1,5 @@
-Nubbe
 Copyright (C) 2020 The soju Contributors
+Copyright (C) 2026 The Nubbe Contributors
 
-Nubbe is a modified version of soju (https://codeberg.org/emersion/soju),
-changed by the Nubbe contributors since December 2026. It is not
-affiliated with the soju project.
-
-Licensed under the GNU Affero General Public License v3.0; see LICENSE.
+Nubbe started as a modified version of soju (https://codeberg.org/emersion/soju)
+in December 2026. Licensed under the AGPLv3; see LICENSE.
