@@ -5,24 +5,24 @@ import (
 	"time"
 )
 
-func serviceAccountTarget(ctx *serviceContext, args []string) (string, error) {
-	if len(args) > 1 {
+func serviceAccountTarget(ctx *serviceContext, params []string) (string, error) {
+	if len(params) > 1 {
 		return "", fmt.Errorf("expected at most one username")
 	}
-	if len(args) == 1 && ctx.admin {
-		return args[0], nil
+	if len(params) == 1 && ctx.admin {
+		return params[0], nil
 	}
 	if ctx.user == nil {
 		return "", fmt.Errorf("a username is required")
 	}
-	if len(args) == 1 && args[0] != ctx.user.Username {
+	if len(params) == 1 && params[0] != ctx.user.Username {
 		return "", fmt.Errorf("administrator privileges are required to manage other accounts")
 	}
 	return ctx.user.Username, nil
 }
 
-func handleUserSessions(ctx *serviceContext, args []string) error {
-	username, err := serviceAccountTarget(ctx, args)
+func handleUserSessions(ctx *serviceContext, params []string) error {
+	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -44,15 +44,15 @@ func handleUserSessions(ctx *serviceContext, args []string) error {
 	return nil
 }
 
-func handleUserRevokeSession(ctx *serviceContext, args []string) error {
-	if len(args) == 0 {
+func handleUserRevokeSession(ctx *serviceContext, params []string) error {
+	if len(params) == 0 {
 		return fmt.Errorf("a session ID or all is required")
 	}
-	username, err := serviceAccountTarget(ctx, args[1:])
+	username, err := serviceAccountTarget(ctx, params[1:])
 	if err != nil {
 		return err
 	}
-	count, err := ctx.adminService().RevokeSessions(ctx, username, args[0])
+	count, err := ctx.adminService().RevokeSessions(ctx, username, params[0])
 	if err != nil {
 		return err
 	}

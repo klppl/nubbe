@@ -1172,11 +1172,11 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 	}
 }
 
-func (u *user) notifyBouncerNetworkState(ctx context.Context, netID int64, attrs irc.Tags) {
+func (u *user) notifyBouncerNetworkState(ctx context.Context, networkID int64, attrs irc.Tags) {
 	// Don't send state updates for removed networks
 	found := false
 	for _, network := range u.networks {
-		if network.ID == netID {
+		if network.ID == networkID {
 			found = true
 			break
 		}
@@ -1185,7 +1185,7 @@ func (u *user) notifyBouncerNetworkState(ctx context.Context, netID int64, attrs
 		return
 	}
 
-	netIDStr := fmt.Sprintf("%v", netID)
+	netIDStr := fmt.Sprintf("%v", networkID)
 	for _, dc := range u.downstreamConns {
 		if dc.caps.IsEnabled(capSojuBouncerNetworksNotify) {
 			dc.SendMessage(ctx, &irc.Message{

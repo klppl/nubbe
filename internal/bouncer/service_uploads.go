@@ -2,17 +2,17 @@ package bouncer
 
 import "fmt"
 
-func handleUserUploads(ctx *serviceContext, args []string) error {
-	username, err := serviceAccountTarget(ctx, args)
+func handleUserUploads(ctx *serviceContext, params []string) error {
+	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
 	}
 	return printUploadUsage(ctx, username)
 }
 
-func handleServerUploads(ctx *serviceContext, args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("unexpected argument: %v", args[0])
+func handleServerUploads(ctx *serviceContext, params []string) error {
+	if len(params) != 0 {
+		return fmt.Errorf("unexpected argument: %v", params[0])
 	}
 	return printUploadUsage(ctx, "")
 }
@@ -33,15 +33,15 @@ func printUploadUsage(ctx *serviceContext, username string) error {
 	return nil
 }
 
-func handleUserDeleteUpload(ctx *serviceContext, args []string) error {
-	if len(args) == 0 {
+func handleUserDeleteUpload(ctx *serviceContext, params []string) error {
+	if len(params) == 0 {
 		return fmt.Errorf("an upload ID is required")
 	}
-	username, err := serviceAccountTarget(ctx, args[1:])
+	username, err := serviceAccountTarget(ctx, params[1:])
 	if err != nil {
 		return err
 	}
-	if err := ctx.adminService().DeleteUpload(ctx, username, args[0]); err != nil {
+	if err := ctx.adminService().DeleteUpload(ctx, username, params[0]); err != nil {
 		return err
 	}
 	ctx.print("Upload deleted.")

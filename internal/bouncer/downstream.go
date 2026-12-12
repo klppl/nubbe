@@ -702,13 +702,13 @@ func (dc *downstreamConn) advanceMessageWithID(ctx context.Context, msg *irc.Mes
 
 // ackMsgID acknowledges that a message has been received.
 func (dc *downstreamConn) ackMsgID(id string) {
-	netID, entity, err := msgstore.ParseMsgID(id, nil)
+	networkID, entity, err := msgstore.ParseMsgID(id, nil)
 	if err != nil {
 		dc.logger.Error("failed to ACK message ID", "id", id, "err", err)
 		return
 	}
 
-	network := dc.user.getNetworkByID(netID)
+	network := dc.user.getNetworkByID(networkID)
 	if network == nil {
 		return
 	}
