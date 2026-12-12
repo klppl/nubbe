@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"hash"
 	"strings"
 )
@@ -57,7 +58,7 @@ func challengeResponse(algorithm, username, password, challenge string) string {
 		h.Write([]byte(s))
 		return hex.EncodeToString(h.Sum(nil))
 	}
-	key := sum(ircLower(username) + ":" + sum(truncatePassword(password)))
+	key := sum(ircutil.Fold(username) + ":" + sum(truncatePassword(password)))
 	mac := hmac.New(fn, []byte(key))
 	mac.Write([]byte(challenge))
 	return hex.EncodeToString(mac.Sum(nil))
@@ -70,25 +71,4 @@ func truncatePassword(pass string) string {
 		return pass[:10]
 	}
 	return pass
-}
-
-// ircLower lowercases s with RFC 1459 casemapping ([]\~ are the uppercase
-// forms of {}|^), which QuakeNet (ircu) uses for account names.
-func ircLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		switch {
-		case c >= 'A' && c <= 'Z':
-			b[i] = c + ('a' - 'A')
-		case c == '[':
-			b[i] = '{'
-		case c == ']':
-			b[i] = '}'
-		case c == '\\':
-			b[i] = '|'
-		case c == '~':
-			b[i] = '^'
-		}
-	}
-	return string(b)
 }
