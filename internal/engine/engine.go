@@ -358,13 +358,17 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 		}
 		unlock := e.lockOperation(req.Session)
 		defer unlock()
-		if e.persist != nil {
-			// A buffer saved by an earlier session or engine is not wanted
-			// any more either
-			defer e.persist.remove(req.Session)
+		// A buffer saved by an earlier session or engine is not wanted any
+		// more either. It is removed before the reply, so a client sees it
+		// gone.
+		removeFile := func() {
+			if e.persist != nil {
+				e.persist.remove(req.Session)
+			}
 		}
 		s := e.lookup(req.Session)
 		if s == nil {
+			removeFile()
 			replyError(conn, version, engineproto.CodeNotFound, errors.New("session not found"))
 			return
 		}
@@ -373,6 +377,7 @@ func (e *Engine) handle(ctx context.Context, conn net.Conn) {
 			quit = "Leaving"
 		}
 		s.quit(quit, time.Now().Add(closeTimeout))
+		removeFile()
 		engineproto.WriteReply(conn, &engineproto.Reply{Version: version, OK: true})
 	case engineproto.OpList:
 		var infos []engineproto.SessionInfo
