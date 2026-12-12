@@ -25,6 +25,10 @@ connects through the proxy, which resolves the server's host name.
 
 # OPTIONS
 
+*-config* <path>
+	Read settings from this file, and re-read it on SIGHUP. See
+	*CONFIGURATION FILE*.
+
 *-listen* <path>
 	Path to the Unix domain socket to listen on. Created with permissions
 	0600. Defaults to _/run/nubbe-engine/engine.sock_.
@@ -84,6 +88,30 @@ connects through the proxy, which resolves the server's host name.
 *-version*
 	Print the version and exit.
 
+# CONFIGURATION FILE
+
+The file given with *-config* holds one setting per line: a flag name
+(without or with the leading dash) and its value, separated by a space.
+Lines starting with _#_ are comments. A boolean flag without a value means
+_true_. Flags given on the command line are the defaults and the file
+overrides them; *allow-uid* lines in the file replace every *-allow-uid*
+flag.
+
+```
+buffer-lines 50000
+max-detach 48h
+allow-uid 1001
+```
+
+On SIGHUP the file is read again and *-buffer-lines*, *-buffer-bytes*,
+*-max-detach*, *-ping-interval*, *-ping-timeout*, *-buffer-sync*,
+*-allow-uid* and *-debug* change without dropping any connection. New
+buffer limits apply from the next buffered line; a detached session that
+holds more than a lowered limit overflows, as if it had reached the limit.
+*-listen*, *-buffer-dir*, *-metrics-listen* and *-metrics-insecure* only
+change on restart: a reload that changes them logs a warning. If the file
+cannot be read or parsed, the error is logged and the current settings stay.
+
 # BUFFER PERSISTENCE
 
 With *-buffer-dir*, a detached session appends what it buffers to a file
@@ -140,6 +168,10 @@ to inspect and close sessions over the socket.
 
 *SIGTERM*
 	Send QUIT to every connected IRC server, close all sessions and exit.
+
+*SIGHUP*
+	Re-read the *-config* file and apply the settings that can change
+	live. Without *-config*, nothing changes.
 
 # SECURITY
 

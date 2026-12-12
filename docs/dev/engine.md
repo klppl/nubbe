@@ -116,6 +116,26 @@ gap into a new detach is not counted again.
 `nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
 `engineproto.Client` directly.
 
+## Reconfiguration
+
+`Engine.config` is an `atomic.Pointer` to an immutable `config` snapshot
+(`Options` plus a `changed` channel); read it with `Engine.opts()` and never
+modify it. `Engine.Reconfigure` stores a new snapshot (keeping `BufferDir`,
+`Logger` and `Now`), closes the old `changed` channel, passes `BufferSync` to
+the persister (`persister.setSync` wakes `syncLoop`) and calls
+`session.trimBuffer` on every session, which overflows a detached buffer over
+the new limits. `watchLiveness` and `Engine.expire` re-read the options each
+round and also wake on `changed`, so a disabled liveness check or `MaxDetach`
+can be turned on later.
+
+`cmd/nubbe-engine/config.go` builds the settings: `defineFlags` defines
+each reloadable flag on a `flag.FlagSet` with the current value as default,
+so the command line (`flag.CommandLine`) gives the base settings and
+`parseConfig` applies the `-config` file on a copy through a second FlagSet.
+On `SIGHUP`, `reload` re-reads the file, logs restart-only differences
+(`restartOnly`) and keeps their running values, sets the `slog.LevelVar` and
+calls `Reconfigure`.
+
 ## Resume diagnostics
 
 When a connection is in place (`eventUpstreamConnected`), `nubbed` stores

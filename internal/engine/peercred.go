@@ -42,7 +42,7 @@ func (e *Engine) checkPeer(conn net.Conn) error {
 	} else if err != nil {
 		return fmt.Errorf("failed to read peer credentials: %w", err)
 	}
-	if uid == e.uid || slices.Contains(e.options.AllowedUIDs, uid) {
+	if uid == e.uid || slices.Contains(e.opts().AllowedUIDs, uid) {
 		return nil
 	}
 	return fmt.Errorf("peer uid %d is not allowed", uid)

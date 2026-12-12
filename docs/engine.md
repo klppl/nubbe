@@ -111,6 +111,7 @@ Pass flags as the container `command:` or on the command line when running
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `-config <path>` | — | Read settings from this file and re-read it on `SIGHUP` ([live reconfiguration](#live-reconfiguration)) |
 | `-listen <path>` | `/run/nubbe-engine/engine.sock` | Unix socket path (created with mode `0600`) |
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
 | `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
@@ -126,7 +127,57 @@ Pass flags as the container `command:` or on the command line when running
 | `-version` | — | Print version and exit |
 
 Sending `SIGTERM` stops `nubbe-engine` cleanly and sends `QUIT` to every
-connected IRC network.
+connected IRC network. `SIGHUP` reloads the settings without dropping any
+connection.
+
+## Live reconfiguration
+
+Restarting `nubbe-engine` drops every IRC connection, so its tunables can
+change while it runs. Put them in a file passed with `-config`, edit it, and
+send `SIGHUP`:
+
+```
+# /etc/nubbe-engine.conf: one "flag value" per line, flag names without "-"
+buffer-lines 50000
+buffer-bytes 16777216
+max-detach 48h
+ping-interval 3m
+allow-uid 1001
+debug true
+```
+
+- Flags on the command line are the defaults; the file overrides them. An
+  `allow-uid` line replaces all `-allow-uid` flags. `#` starts a comment
+  only at the beginning of a line. A boolean flag alone means `true`.
+- Reloaded live: `buffer-lines`, `buffer-bytes`, `max-detach`,
+  `ping-interval`, `ping-timeout`, `buffer-sync`, `allow-uid` and `debug`.
+- New buffer limits apply from the next buffered line. A detached session
+  already holding more than a lowered limit overflows to a gap, as if the
+  limit had been reached.
+- `listen`, `buffer-dir`, `metrics-listen` and `metrics-insecure` are read
+  at startup only; a reload that changes them logs that they need a
+  restart.
+- A file that fails to parse is ignored with an error in the log, and the
+  current settings stay. Without `-config`, `SIGHUP` changes nothing.
+
+With Docker, mount the file read-only and signal the container:
+
+```yaml
+  nubbe-engine:
+    image: ghcr.io/klppl/nubbe-engine:0.7
+    command: ["-config", "/etc/nubbe-engine.conf"]
+    volumes:
+      - engine_sock:/run/nubbe-engine
+      - ./nubbe-engine.conf:/etc/nubbe-engine.conf:ro
+```
+
+```sh
+docker kill -s HUP nubbe-engine           # container named nubbe-engine
+docker compose kill -s HUP nubbe-engine   # or the Compose service
+```
+
+Edit the file in place (or mount its directory instead): some editors
+replace the file, and a single-file bind mount keeps showing the old one.
 
 ## Buffer persistence
 
