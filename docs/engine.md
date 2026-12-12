@@ -106,7 +106,14 @@ lines buffered during the restart.
 
 The web admin **Server** page, `nubbectl api server info`, and
 `nubbectl engine list` show the running engine version. Engines from 0.6 or
-earlier appear as `unknown (0.6 or older)`.
+earlier appear as `unknown (0.6 or older)`. With a reachable admin API,
+`nubbectl engine list` also shows the running `nubbed` version.
+
+An older engine can keep running across routine `nubbed` upgrades. When both
+versions are known, Nubbe shows an update note if the engine is older. Plan
+an engine restart when you need an engine-specific fix or feature. Schedule
+it for a maintenance window because restarting the engine disconnects every
+IRC network it holds.
 
 ## Engine flags
 
