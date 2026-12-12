@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/plugin"
@@ -12,6 +13,60 @@ import (
 type hookPluginDataDB struct {
 	database.Database
 	onStore func(ctx context.Context, userID int64, row *database.PluginData) error
+	onGet   func(ctx context.Context, username string) (*database.User, error)
+}
+
+func (h *hookPluginDataDB) GetUser(ctx context.Context, username string) (*database.User, error) {
+	if h.onGet != nil {
+		return h.onGet(ctx, username)
+	}
+	return h.Database.GetUser(ctx, username)
+}
+
+func TestPluginDataCacheColdLoadIsolation(t *testing.T) {
+	baseDB := createTempSqliteDB(t)
+	user := createTestUser(t, baseDB)
+	entered := make(chan struct{})
+	proceed := make(chan struct{})
+	cache := newPluginDataCache(&hookPluginDataDB{
+		Database: baseDB,
+		onGet: func(ctx context.Context, username string) (*database.User, error) {
+			if username == "slow" {
+				close(entered)
+				<-proceed
+			}
+			return baseDB.GetUser(ctx, username)
+		},
+	})
+	if err := baseDB.StorePluginData(context.Background(), user.ID, &database.PluginData{
+		Plugin: "watch", Kind: plugin.KindSetting, Key: "k", Value: "fresh",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	slowDone := make(chan struct{})
+	go func() {
+		defer close(slowDone)
+		cache.get("watch", plugin.KindSetting, "slow", "", "k")
+	}()
+	t.Cleanup(func() {
+		close(proceed)
+		<-slowDone
+	})
+	<-entered
+	got := make(chan string, 1)
+	go func() {
+		value, _ := cache.get("watch", plugin.KindSetting, testUsername, "", "k")
+		got <- value
+	}()
+	select {
+	case value := <-got:
+		if value != "fresh" {
+			t.Fatalf("other user's cached value = %q", value)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("one user's cold load blocked another user's read")
+	}
 }
 
 func (h *hookPluginDataDB) StorePluginData(ctx context.Context, userID int64, row *database.PluginData) error {
