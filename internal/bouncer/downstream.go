@@ -3153,7 +3153,7 @@ func (dc *downstreamConn) handleMessageRegistered(ctx context.Context, msg *irc.
 				})
 			}
 			if mt != nil {
-				if err := dc.srv.db.StoreMessageTarget(ctx, dc.network.ID, mt); err != nil {
+				if err := dc.network.storeMessageTarget(ctx, dc.network.casemap(target), mt); err != nil {
 					dc.logger.Error("failed to store the message target", "target", target, "err", err)
 					return ircError{&irc.Message{
 						Command: "FAIL",

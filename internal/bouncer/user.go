@@ -202,6 +202,8 @@ type network struct {
 
 	pushTargetsMutex sync.Mutex
 	pushTargets      xirc.CaseMappingMap[time.Time]
+
+	targetFlagsCache targetFlagsCache
 }
 
 func newNetwork(user *user, record *database.Network, channels []database.Channel) *network {

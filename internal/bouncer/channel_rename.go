@@ -53,6 +53,7 @@ func (uc *upstreamConn) handleRename(ctx context.Context, msg *irc.Message) erro
 			uc.logger.Error("failed to move history of renamed channel", "channel", oldName, "new", newName, "err", err)
 		}
 	}
+	net.forgetTargetFlags(oldCM, newCM)
 
 	if detached {
 		return nil

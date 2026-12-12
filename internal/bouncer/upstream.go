@@ -1049,18 +1049,16 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		sendWebPush := !self && !detached && isText && (highlight || directMessage) && !uc.isMultilineContinuation(batchName, msgBatch)
 
 		sourceCM := uc.network.casemap(msg.Prefix.Name)
-		mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
+		flags, err := uc.network.targetFlags(ctx, sourceCM)
 		if err != nil {
 			uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 		}
-		if mt != nil {
-			if mt.Muted || mt.Blocked {
-				sendWebPush = false
-			}
-			if mt.Blocked {
-				// Used by uc.produce
-				ctx = context.WithValue(ctx, contextSourceBlockedKey, true)
-			}
+		if flags.muted || flags.blocked {
+			sendWebPush = false
+		}
+		if flags.blocked {
+			// Used by uc.produce
+			ctx = context.WithValue(ctx, contextSourceBlockedKey, true)
 		}
 
 		if sendWebPush {
@@ -2075,13 +2073,11 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			}
 
 			sourceCM := uc.network.casemap(msg.Prefix.Name)
-			mt, err := uc.srv.db.GetMessageTarget(ctx, uc.network.ID, sourceCM)
+			flags, err := uc.network.targetFlags(ctx, sourceCM)
 			if err != nil {
 				uc.logger.Error("failed to get the message target", "target", sourceCM, "err", err)
 			}
-			if mt != nil && mt.Blocked {
-				blocked = true
-			}
+			blocked = flags.blocked
 		}
 
 		uc.forEachDownstream(func(dc *downstreamConn) {
