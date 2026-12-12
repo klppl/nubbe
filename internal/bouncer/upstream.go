@@ -764,10 +764,7 @@ func (uc *upstreamConn) abortPendingCommands() {
 					Params:  []string{dc.nick, "SASL authentication aborted"},
 				})
 			case "REGISTER", "VERIFY":
-				dc.SendMessage(ctx, &irc.Message{
-					Command: "FAIL",
-					Params:  []string{pendingCmd.msg.Command, "TEMPORARILY_UNAVAILABLE", pendingCmd.msg.Params[0], "Command aborted"},
-				})
+				dc.SendMessage(ctx, failReply(pendingCmd.msg.Command, "TEMPORARILY_UNAVAILABLE", pendingCmd.msg.Params[0], "Command aborted"))
 			default:
 				panic(fmt.Errorf("Unsupported pending command %q", pendingCmd.msg.Command))
 			}
@@ -1609,7 +1606,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 			Username: msg.Prefix.User,
 			Hostname: msg.Prefix.Host,
 		}
-		if uc.caps.IsEnabled("away-notify") {
+		if uc.caps.IsEnabled(capAwayNotify) {
 			// we have enough info to build the user flags in a best-effort manner:
 			// - the H/G flag is set to Here first, will be replaced by Gone later if the user is AWAY
 			uu.Flags = "H"
@@ -2081,7 +2078,7 @@ func (uc *upstreamConn) handleMessage(ctx context.Context, msg *irc.Message) err
 		}
 
 		uc.forEachDownstream(func(dc *downstreamConn) {
-			if !weAreInvited && !dc.caps.IsEnabled("invite-notify") {
+			if !weAreInvited && !dc.caps.IsEnabled(capInviteNotify) {
 				return
 			}
 			if blocked && !dc.metadataSubs["soju.im/blocked"] {
@@ -2390,9 +2387,9 @@ func (uc *upstreamConn) requestCaps(ctx context.Context, skipSASL bool) {
 	}
 
 	echoMessage := uc.caps.IsAvailable("labeled-response")
-	if !uc.caps.IsEnabled("echo-message") && echoMessage {
+	if !uc.caps.IsEnabled(capEchoMessage) && echoMessage {
 		requestCaps = append(requestCaps, "echo-message")
-	} else if uc.caps.IsEnabled("echo-message") && !echoMessage {
+	} else if uc.caps.IsEnabled(capEchoMessage) && !echoMessage {
 		requestCaps = append(requestCaps, "-echo-message")
 	}
 
@@ -2579,7 +2576,7 @@ func (uc *upstreamConn) SendMessage(ctx context.Context, msg *irc.Message) {
 }
 
 func (uc *upstreamConn) sendRawUpstream(ctx context.Context, msg *irc.Message) {
-	if !uc.caps.IsEnabled("message-tags") {
+	if !uc.caps.IsEnabled(capMessageTags) {
 		msg = msg.Copy()
 		msg.Tags = nil
 	}
@@ -2604,7 +2601,7 @@ func (uc *upstreamConn) SendMessageLabeled(ctx context.Context, downstreamID uin
 		label = labelCtx.label
 		labelCtx.label = ""
 	}
-	if uc.caps.IsEnabled("labeled-response") {
+	if uc.caps.IsEnabled(capLabeledResponse) {
 		if msg.Tags == nil {
 			msg.Tags = make(irc.Tags)
 		}
@@ -2699,7 +2696,7 @@ func (uc *upstreamConn) produce(ctx context.Context, target string, msg *irc.Mes
 			return
 		}
 		echo := dc.id == originID && msg.Prefix != nil && uc.isOurNick(msg.Prefix.Name)
-		if !detached && (!echo || dc.caps.IsEnabled("echo-message")) {
+		if !detached && (!echo || dc.caps.IsEnabled(capEchoMessage)) {
 			dc.sendMessageWithID(ctx, msg, msgID)
 		} else {
 			dc.advanceMessageWithID(ctx, msg, msgID)
@@ -3043,10 +3040,10 @@ func (uc *upstreamConn) getCachedWHO(mask, fields string) (l []*upstreamUser, ok
 	// TODO: Avoid storing fields we cannot keep up to date, instead of storing them
 	//       then failing here. eg if we don't have account-notify, avoid storing the ACCOUNT
 	//       in the first place.
-	if strings.IndexByte(fields, 'a') >= 0 && !uc.caps.IsEnabled("account-notify") {
+	if strings.IndexByte(fields, 'a') >= 0 && !uc.caps.IsEnabled(capAccountNotify) {
 		return nil, false
 	}
-	if strings.IndexByte(fields, 'f') >= 0 && !uc.caps.IsEnabled("away-notify") {
+	if strings.IndexByte(fields, 'f') >= 0 && !uc.caps.IsEnabled(capAwayNotify) {
 		return nil, false
 	}
 

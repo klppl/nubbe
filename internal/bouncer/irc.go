@@ -181,7 +181,7 @@ var stdMemberships = []xirc.Membership{
 }
 
 func formatMemberPrefix(ms xirc.MembershipSet, dc *downstreamConn) string {
-	if !dc.caps.IsEnabled("multi-prefix") {
+	if !dc.caps.IsEnabled(capMultiPrefix) {
 		if len(ms) == 0 {
 			return ""
 		}

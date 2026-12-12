@@ -59,7 +59,7 @@ func (uc *upstreamConn) handleRename(ctx context.Context, msg *irc.Message) erro
 		return nil
 	}
 	uc.forEachDownstream(func(dc *downstreamConn) {
-		if dc.caps.IsEnabled("draft/channel-rename") {
+		if dc.caps.IsEnabled(capDraftChannelRename) {
 			dc.SendMessage(ctx, msg)
 			return
 		}

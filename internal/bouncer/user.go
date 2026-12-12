@@ -875,7 +875,7 @@ func (u *user) run() {
 			uc.forEachDownstream(func(dc *downstreamConn) {
 				dc.updateSupportedCaps(ctx)
 
-				if !dc.caps.IsEnabled("soju.im/bouncer-networks") {
+				if !dc.caps.IsEnabled(capSojuBouncerNetworks) {
 					sendServiceNOTICE(ctx, dc, fmt.Sprintf("connected to %s", uc.network.GetName()))
 				}
 
@@ -1165,7 +1165,7 @@ func (u *user) handleUpstreamDisconnected(ctx context.Context, uc *upstreamConn)
 
 	if uc.network.lastError == nil {
 		uc.forEachDownstream(func(dc *downstreamConn) {
-			if !dc.caps.IsEnabled("soju.im/bouncer-networks") {
+			if !dc.caps.IsEnabled(capSojuBouncerNetworks) {
 				sendServiceNOTICE(ctx, dc, fmt.Sprintf("disconnected from %s", uc.network.GetName()))
 			}
 		})
@@ -1187,7 +1187,7 @@ func (u *user) notifyBouncerNetworkState(ctx context.Context, netID int64, attrs
 
 	netIDStr := fmt.Sprintf("%v", netID)
 	for _, dc := range u.downstreamConns {
-		if dc.caps.IsEnabled("soju.im/bouncer-networks-notify") {
+		if dc.caps.IsEnabled(capSojuBouncerNetworksNotify) {
 			dc.SendMessage(ctx, &irc.Message{
 				Command: "BOUNCER",
 				Params:  []string{"NETWORK", netIDStr, attrs.String()},
@@ -1440,7 +1440,7 @@ func (u *user) deleteNetwork(ctx context.Context, id int64) error {
 
 	idStr := fmt.Sprintf("%v", network.ID)
 	for _, dc := range u.downstreamConns {
-		if dc.caps.IsEnabled("soju.im/bouncer-networks-notify") {
+		if dc.caps.IsEnabled(capSojuBouncerNetworksNotify) {
 			dc.SendMessage(ctx, &irc.Message{
 				Command: "BOUNCER",
 				Params:  []string{"NETWORK", idStr, "*"},
@@ -1495,7 +1495,7 @@ func (u *user) updateUser(ctx context.Context, update database.UserUpdate) error
 
 				// We only need to call updateNetwork for upstreams that don't
 				// support setname
-				if uc := net.conn; uc != nil && uc.caps.IsEnabled("setname") {
+				if uc := net.conn; uc != nil && uc.caps.IsEnabled(capSetname) {
 					uc.SendMessage(ctx, &irc.Message{
 						Command: "SETNAME",
 						Params:  []string{database.GetRealname(&u.User, &net.Network)},

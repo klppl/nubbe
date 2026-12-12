@@ -118,13 +118,13 @@ func multilineText(msg *irc.Message) string {
 }
 
 func (dc *downstreamConn) multilineEnabled() bool {
-	return dc.caps.IsEnabled(multilineCap) && dc.caps.IsEnabled("batch")
+	return dc.caps.IsEnabled(multilineCap) && dc.caps.IsEnabled(capBatch)
 }
 
 // updateMultilineCap advertises draft/multiline with the upstream server's
 // limits when the server has it.
 func (dc *downstreamConn) updateMultilineCap(ctx context.Context) {
-	if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled(multilineCap) && uc.caps.IsEnabled("batch") {
+	if uc := dc.upstream(); uc != nil && uc.caps.IsEnabled(multilineCap) && uc.caps.IsEnabled(capBatch) {
 		// Advertise the limits Nubbe enforces: the server's, capped.
 		dc.setSupportedCap(ctx, multilineCap, parseMultilineLimits(uc.caps.Available[multilineCap]).String())
 	} else {
@@ -381,7 +381,7 @@ func (uc *upstreamConn) produceMultiline(ctx context.Context, target string, lin
 			return
 		}
 		echo := dc.id == originID && first.Prefix != nil && uc.isOurNick(first.Prefix.Name)
-		if detached || (echo && !dc.caps.IsEnabled("echo-message")) {
+		if detached || (echo && !dc.caps.IsEnabled(capEchoMessage)) {
 			dc.advanceMessageWithID(ctx, first, lastID)
 			if dc.id == originID && label != "" && outerBatch == "" {
 				dc.FlushBatch(downstreamLabelContextWith(ctx, dc.id, &downstreamLabelContext{label: label}))
@@ -407,7 +407,7 @@ func (uc *upstreamConn) produceMultiline(ctx context.Context, target string, lin
 		if labeled && outerBatch == "" && !dc.multilineEnabled() {
 			dc.FlushBatch(dcCtx)
 		}
-		if lastID != "" && dc.messageSupportsBacklog(first) && !dc.caps.IsEnabled("draft/chathistory") {
+		if lastID != "" && dc.messageSupportsBacklog(first) && !dc.caps.IsEnabled(capDraftChathistory) {
 			dc.sendPing(downstreamLabelContextWith(ctx, dc.id, nil), lastID)
 		}
 	})
@@ -592,7 +592,7 @@ func (dc *downstreamConn) flushMultilineInput(ctx context.Context, b *downstream
 
 	labelCtx := &downstreamLabelContext{label: b.label}
 	upstreamCtx := downstreamLabelContextWith(ctx, dc.id, labelCtx)
-	echo := uc.caps.IsEnabled("echo-message")
+	echo := uc.caps.IsEnabled(capEchoMessage)
 	if !echo {
 		upstreamCtx = downstreamLabelContextWith(ctx, dc.id, nil)
 	}
