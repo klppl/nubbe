@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -370,7 +369,7 @@ func (p *Plugin) handleJoin(ev *plugin.MessageEvent) {
 	}
 
 	host, user, network := ev.Host, ev.User, ev.Network
-	delaySecs := parseDelay(host.Setting(user, network, KeyDelay))
+	delaySecs := host.SettingInt(user, network, KeyDelay, 0, maxDelaySecs)
 	sendMode := func() {
 		if !p.isOp(user, network, channel) {
 			return
@@ -406,17 +405,6 @@ func (p *Plugin) handleJoin(ev *plugin.MessageEvent) {
 		sendMode()
 	})
 	p.mu.Unlock()
-}
-
-func parseDelay(raw string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n <= 0 {
-		return 0
-	}
-	if n > maxDelaySecs {
-		return maxDelaySecs
-	}
-	return n
 }
 
 // validateHostMask enforces a full nick!user@host mask with a concrete

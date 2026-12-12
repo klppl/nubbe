@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/irc.v4"
+
+	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 // Kinds of values stored through Backend.
@@ -87,16 +89,24 @@ func (e *pluginEntry) enabledFor(user, network string) bool {
 	return e.host.Enabled(user, network)
 }
 
+func parseSettingInt(value string) (int64, error) {
+	return strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+}
+
+func parseSettingBool(value string) (bool, error) {
+	return strconv.ParseBool(strings.TrimSpace(value))
+}
+
 func normalizeSettingValue(st Setting, value string) (string, error) {
 	switch st.Type {
 	case SettingNumber:
-		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		n, err := parseSettingInt(value)
 		if err != nil {
 			return "", fmt.Errorf("%q is not a number", value)
 		}
 		return strconv.FormatInt(n, 10), nil
 	case SettingBool:
-		b, err := strconv.ParseBool(strings.TrimSpace(value))
+		b, err := parseSettingBool(value)
 		if err != nil {
 			return "", fmt.Errorf("%q is not a boolean", value)
 		}
@@ -107,13 +117,7 @@ func normalizeSettingValue(st Setting, value string) (string, error) {
 		}
 		return value, nil
 	case SettingList:
-		var lines []string
-		for _, l := range strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				lines = append(lines, l)
-			}
-		}
-		return strings.Join(lines, "\n"), nil
+		return strings.Join(ircutil.SplitList(value), "\n"), nil
 	default:
 		if strings.ContainsAny(value, "\r\n") {
 			return "", fmt.Errorf("value must be a single line")
@@ -168,6 +172,26 @@ func (h *scopedHost) Setting(user, network, key string) string {
 		return v
 	}
 	return st.Default
+}
+
+func (h *scopedHost) SettingBool(user, network, key string) bool {
+	value, err := parseSettingBool(h.Setting(user, network, key))
+	if err != nil {
+		value, _ = parseSettingBool(h.entry.settingByKey[key].Default)
+	}
+	return value
+}
+
+func (h *scopedHost) SettingInt(user, network, key string, lo, hi int) int {
+	n, err := parseSettingInt(h.Setting(user, network, key))
+	if err != nil {
+		n, _ = parseSettingInt(h.entry.settingByKey[key].Default)
+	}
+	return int(min(max(n, int64(lo)), int64(hi)))
+}
+
+func (h *scopedHost) SettingList(user, network, key string) []string {
+	return ircutil.SplitList(h.Setting(user, network, key))
 }
 
 func (h *scopedHost) SetSetting(ctx context.Context, user, network, key, value string) error {

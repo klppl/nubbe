@@ -532,7 +532,7 @@ func (p *Plugin) syncSilence(host plugin.Host, user, network string) {
 	}
 	p.mu.Unlock()
 
-	enabled := host.Enabled(user, network) && host.Setting(user, network, KeyUseSilence) == "true"
+	enabled := host.Enabled(user, network) && host.SettingBool(user, network, KeyUseSilence)
 
 	desired := make(map[string]string)
 	var desiredOrder []string
@@ -553,10 +553,10 @@ func (p *Plugin) syncSilence(host plugin.Host, user, network string) {
 			desired[folded] = wire
 			desiredOrder = append(desiredOrder, folded)
 		}
-		for _, m := range ircutil.SplitList(host.Setting(user, network, KeyMasks)) {
+		for _, m := range host.SettingList(user, network, KeyMasks) {
 			addCandidate(m)
 		}
-		for _, m := range ircutil.SplitList(host.Setting(user, "", KeyGlobalMasks)) {
+		for _, m := range host.SettingList(user, "", KeyGlobalMasks) {
 			addCandidate(m)
 		}
 		for _, r := range activeRules(host, user, network, now) {

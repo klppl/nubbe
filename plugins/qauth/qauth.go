@@ -328,7 +328,7 @@ func (p *Plugin) toQ(user, network string, s *session, text string) {
 func (p *Plugin) loggedInLocked(user, network string, s *session, account string) {
 	s.account = account
 	s.lastResultAt = p.now()
-	if s.host.Setting(user, network, keyHidehost) == "true" && !s.hidden && s.nick != "" {
+	if s.host.SettingBool(user, network, keyHidehost) && !s.hidden && s.nick != "" {
 		msg := &irc.Message{Command: "MODE", Params: []string{s.nick, "+x"}}
 		if err := s.host.SendToUpstream(user, network, msg); err == nil {
 			p.setPhaseLocked(user, network, s, phaseHide, p.hideTimeout)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/klppl/nubbe/plugin"
-	"github.com/klppl/nubbe/plugin/ircutil"
 )
 
 const (
@@ -389,7 +388,7 @@ func (p *Plugin) addRule(ctx context.Context, h plugin.Host, user, kind, pattern
 
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := ircutil.SplitList(h.Setting(user, "", settingKey))
+	list := h.SettingList(user, "", settingKey)
 	if slices.ContainsFunc(list, func(existing string) bool {
 		if settingKey == KeyKeywords {
 			return strings.EqualFold(existing, pattern)
@@ -417,7 +416,7 @@ func (p *Plugin) removeRule(ctx context.Context, h plugin.Host, user, kind, patt
 
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := ircutil.SplitList(h.Setting(user, "", settingKey))
+	list := h.SettingList(user, "", settingKey)
 	idx := slices.IndexFunc(list, func(existing string) bool {
 		if settingKey == KeyKeywords {
 			return strings.EqualFold(existing, pattern)

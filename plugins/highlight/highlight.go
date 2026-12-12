@@ -293,7 +293,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 
 	// Record in persistent inbox (non-blocking background flush).
 	if h != nil && ev.User != "" {
-		limit := parseInboxLimit(h.Setting(ev.User, "", KeyInboxLimit))
+		limit := h.SettingInt(ev.User, "", KeyInboxLimit, 0, maxInboxLimit)
 		if limit > 0 {
 			p.recordInbox(h, ev.User, inboxEntry{
 				ID:       p.nextEntryID(),
@@ -309,7 +309,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	sendNotice := true
-	if h != nil && ev.User != "" && h.Setting(ev.User, "", KeyNotice) == "false" {
+	if h != nil && ev.User != "" && !h.SettingBool(ev.User, "", KeyNotice) {
 		sendNotice = false
 	}
 	if !sendNotice {
@@ -352,13 +352,13 @@ func (p *Plugin) matchMessage(h plugin.Host, user, curNick, text string) string 
 	clean := ircutil.StripFormat(text)
 
 	if h != nil && user != "" {
-		if h.Setting(user, "", KeyNickOnly) == "true" {
+		if h.SettingBool(user, "", KeyNickOnly) {
 			if curNick != "" && ircutil.ContainsWordFold(clean, curNick) {
 				return curNick
 			}
 			return ""
 		}
-		if h.Setting(user, "", KeyNick) == "true" && curNick != "" && ircutil.ContainsWordFold(clean, curNick) {
+		if h.SettingBool(user, "", KeyNick) && curNick != "" && ircutil.ContainsWordFold(clean, curNick) {
 			return curNick
 		}
 	}

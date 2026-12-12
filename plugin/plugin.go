@@ -79,6 +79,12 @@ type Host interface {
 	// declared settings: the stored value for user (and network, for
 	// network-scoped settings), else the declared default.
 	Setting(user, network, key string) string
+	// SettingBool returns the effective boolean setting.
+	SettingBool(user, network, key string) bool
+	// SettingInt returns the effective integer setting clamped to [min, max].
+	SettingInt(user, network, key string, min, max int) int
+	// SettingList returns the non-empty, trimmed lines of a setting.
+	SettingList(user, network, key string) []string
 	// SetSetting stores a setting value. Network-scoped settings require a
 	// network; an empty value resets the setting to its default.
 	SetSetting(ctx context.Context, user, network, key, value string) error

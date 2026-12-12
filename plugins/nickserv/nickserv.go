@@ -271,7 +271,7 @@ func (p *Plugin) OnUpstreamConnected(_ context.Context, ev *plugin.ConnEvent) {
 	}
 	s.release = release
 	p.identifyLocked(ev.User, ev.Network, s)
-	if s.phase != phaseFailed && s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.Setting(ev.User, ev.Network, keyGhost) == "true" {
+	if s.phase != phaseFailed && s.desired != "" && !nickEqual(s.nick, s.desired) && s.host.SettingBool(ev.User, ev.Network, keyGhost) {
 		p.ghostLocked(ev.User, ev.Network, s)
 	}
 }
@@ -511,7 +511,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if s == nil {
 		return plugin.Continue
 	}
-	keepnick := func() bool { return s.host.Setting(ev.User, ev.Network, keyKeepnick) == "true" }
+	keepnick := func() bool { return s.host.SettingBool(ev.User, ev.Network, keyKeepnick) }
 
 	switch msg.Command {
 	case "NICK":
@@ -769,7 +769,7 @@ func (p *Plugin) regainNick(h plugin.Host, user, network string) (string, error)
 	if nickEqual(s.nick, s.desired) {
 		return "Already using desired nick " + s.nick, nil
 	}
-	if h.Setting(user, network, keyGhost) == "true" && h.Setting(user, network, keyPassword) != "" {
+	if h.SettingBool(user, network, keyGhost) && h.Setting(user, network, keyPassword) != "" {
 		if service := h.Setting(user, network, keyService); !validServiceNick(service) {
 			return "", fmt.Errorf("invalid service nick %q: must be a single nick without spaces, commas, or channel prefixes", service)
 		}

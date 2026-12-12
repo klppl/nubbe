@@ -930,23 +930,21 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	isPrivate := curNick != "" && strings.EqualFold(target, curNick)
 	var kind string
 	if isPrivate {
-		if ev.Host.Setting(ev.User, ev.Network, "private") != "true" {
+		if !ev.Host.SettingBool(ev.User, ev.Network, "private") {
 			return plugin.Continue
 		}
 		kind = "private"
 	} else {
-		if ev.Host.Setting(ev.User, ev.Network, "highlights") != "true" {
+		if !ev.Host.SettingBool(ev.User, ev.Network, "highlights") {
 			return plugin.Continue
 		}
 		clean := ircutil.StripFormat(text)
 		matched := curNick != "" && ircutil.ContainsWordFold(clean, curNick)
 		if !matched {
-			if kwList := ev.Host.Setting(ev.User, ev.Network, "keywords"); kwList != "" {
-				for _, kw := range strings.Split(kwList, "\n") {
-					if kw = strings.TrimSpace(kw); kw != "" && ircutil.ContainsWordFold(clean, kw) {
-						matched = true
-						break
-					}
+			for _, kw := range ev.Host.SettingList(ev.User, ev.Network, "keywords") {
+				if ircutil.ContainsWordFold(clean, kw) {
+					matched = true
+					break
 				}
 			}
 		}

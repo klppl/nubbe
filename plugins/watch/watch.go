@@ -303,7 +303,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 		return plugin.Continue
 	}
 	notify := msg.Command != "PRIVMSG" && msg.Command != "NOTICE" &&
-		ev.Host.Setting(ev.User, ev.Network, keyNotify) == "true"
+		ev.Host.SettingBool(ev.User, ev.Network, keyNotify)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	set := p.watchedLocked(raw, ev.User, ev.Network)
@@ -524,7 +524,7 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 	if len(args) != 0 {
 		return fmt.Errorf("usage: watch list [-network <name>]")
 	}
-	nicks := splitNicks(cc.Host.Setting(cc.User, network, keyNicks))
+	nicks := cc.Host.SettingList(cc.User, network, keyNicks)
 	if len(nicks) == 0 {
 		cc.Reply("watch: not watching anyone on " + network + " (use \"watch add <nick>\")")
 		return nil
@@ -543,7 +543,7 @@ func (p *Plugin) cmdList(_ context.Context, cc *plugin.CommandContext, args []st
 func (p *Plugin) addNicks(ctx context.Context, h plugin.Host, user, network string, candidates []string, strict bool) ([]string, error) {
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	nicks := splitNicks(h.Setting(user, network, keyNicks))
+	nicks := h.SettingList(user, network, keyNicks)
 	have := make(map[string]bool, len(nicks))
 	for _, n := range nicks {
 		have[ircutil.Fold(n)] = true
@@ -586,7 +586,7 @@ func (p *Plugin) removeNicks(ctx context.Context, h plugin.Host, user, network s
 		}
 	}
 	var keep, removed []string
-	for _, n := range splitNicks(h.Setting(user, network, keyNicks)) {
+	for _, n := range h.SettingList(user, network, keyNicks) {
 		if del[ircutil.Fold(n)] {
 			removed = append(removed, n)
 		} else {
@@ -668,7 +668,7 @@ func (p *Plugin) cmdSeen(_ context.Context, cc *plugin.CommandContext, args []st
 		return nil
 	}
 	watched := false
-	for _, n := range splitNicks(cc.Host.Setting(cc.User, network, keyNicks)) {
+	for _, n := range cc.Host.SettingList(cc.User, network, keyNicks) {
 		if ircutil.Fold(n) == ircutil.Fold(nick) {
 			watched = true
 		}
@@ -690,7 +690,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	if h == nil {
 		return nil, nil
 	}
-	nicks := splitNicks(h.Setting(req.User, req.Network, keyNicks))
+	nicks := h.SettingList(req.User, req.Network, keyNicks)
 	rows := make([]plugin.PanelRow, 0, len(nicks))
 	for _, n := range nicks {
 		lastSeen := "Never"

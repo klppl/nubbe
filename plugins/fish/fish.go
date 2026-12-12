@@ -197,7 +197,7 @@ func (f *fish) OnUpstreamSend(_ context.Context, ev *plugin.MessageEvent) plugin
 	default:
 		return plugin.Continue
 	}
-	if len(msg.Params) != 2 || ev.Host.Setting(ev.User, ev.Network, "encrypt-outgoing") != "true" {
+	if len(msg.Params) != 2 || !ev.Host.SettingBool(ev.User, ev.Network, "encrypt-outgoing") {
 		return plugin.Continue
 	}
 	if msg.Command == "TOPIC" && msg.Params[1] == "" {

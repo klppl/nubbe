@@ -271,12 +271,12 @@ func (p *Plugin) handleKick(ev *plugin.MessageEvent) {
 		return
 	}
 	channel := msg.Params[0]
-	if !channelAllowed(channel, ev.Host.Setting(ev.User, ev.Network, KeyChannels)) {
+	if !channelAllowed(channel, ev.Host.SettingList(ev.User, ev.Network, KeyChannels)) {
 		return
 	}
 
-	delaySecs := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyDelay), defaultDelaySecs, minDelaySecs, maxDelaySecs)
-	maxAttempts := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyMaxAttempts), defaultMaxAttempts, 1, maxMaxAttempts)
+	delaySecs := ev.Host.SettingInt(ev.User, ev.Network, KeyDelay, minDelaySecs, maxDelaySecs)
+	maxAttempts := ev.Host.SettingInt(ev.User, ev.Network, KeyMaxAttempts, 1, maxMaxAttempts)
 
 	ck := chanKey{ev.User, ev.Network, ircutil.FoldUTF8(channel)}
 	now := p.now().UTC()
@@ -385,27 +385,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 	}}, nil
 }
 
-func parseIntClamped(raw string, def, minVal, maxVal int) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil {
-		return def
-	}
-	if n < minVal {
-		return minVal
-	}
-	if n > maxVal {
-		return maxVal
-	}
-	return n
-}
-
-func channelAllowed(ch, filterRaw string) bool {
-	var pats []string
-	for _, l := range strings.Split(strings.ReplaceAll(filterRaw, "\r\n", "\n"), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			pats = append(pats, l)
-		}
-	}
+func channelAllowed(ch string, pats []string) bool {
 	if len(pats) == 0 {
 		return true
 	}

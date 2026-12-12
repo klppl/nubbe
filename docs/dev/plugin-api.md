@@ -170,8 +170,11 @@ the loaded plugins apply to their networks, like ZNC user and network modules.
   (`plugin.Setting`: key, label, help, type `text|number|bool|select|secret|list`,
   scope `user|network`, options, default). The web admin UI, BouncerServ and
   the JSON API render and validate them generically. Read them with
-  `Host.Setting(user, network, key)` (stored value or default) and write them
-  with `Host.SetSetting`. `secret` values are write-only for users.
+  `Host.Setting(user, network, key)` or use `Host.SettingBool`,
+  `Host.SettingInt(user, network, key, min, max)` or `Host.SettingList`.
+  The getters use the stored value or the declared default. The integer
+  getter clamps the result to the supplied bounds. Write with
+  `Host.SetSetting`. `secret` values are write-only for users.
 - **Storage.** `Host.Store()` is persistent key-value storage private to the
   plugin, per user and optionally per network (`network ""` is user-wide),
   stored in `PluginData` and deleted with the user or network. Passing both

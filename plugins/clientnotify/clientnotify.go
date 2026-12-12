@@ -434,7 +434,7 @@ func (p *Plugin) OnDownstreamConnected(ctx context.Context, ev *plugin.ConnEvent
 		isNew = p.recordIP(ev.Host.Store(), ev.User, ip)
 	}
 
-	newIPOnly := ev.Host.Setting(ev.User, ev.Network, "new-ip-only") != "false"
+	newIPOnly := ev.Host.SettingBool(ev.User, ev.Network, "new-ip-only")
 	if newIPOnly && !isNew {
 		return
 	}
@@ -453,7 +453,7 @@ func (p *Plugin) OnDownstreamDisconnected(_ context.Context, ev *plugin.ConnEven
 	if ev == nil || ev.Host == nil || ev.User == "" {
 		return
 	}
-	if ev.Host.Setting(ev.User, ev.Network, "notify-disconnect") != "true" {
+	if !ev.Host.SettingBool(ev.User, ev.Network, "notify-disconnect") {
 		return
 	}
 	displayIP := normalizeIP(ev.RemoteIP)

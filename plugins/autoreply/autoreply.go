@@ -257,7 +257,7 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	// Check detached requirement.
-	if ev.Host.Setting(ev.User, ev.Network, "only-detached") != "false" {
+	if ev.Host.SettingBool(ev.User, ev.Network, "only-detached") {
 		if ev.Host.ClientCount(ev.User, ev.Network) > 0 {
 			return plugin.Continue
 		}

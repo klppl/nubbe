@@ -382,7 +382,7 @@ func parseArgs(cmdCtx *plugin.CommandContext, args []string) (parsedFlags, []str
 }
 
 func (p *Plugin) current(cmdCtx *plugin.CommandContext, t target) []string {
-	return ircutil.SplitList(cmdCtx.Host.Setting(cmdCtx.User, t.network, t.key()))
+	return cmdCtx.Host.SettingList(cmdCtx.User, t.network, t.key())
 }
 
 func (p *Plugin) handleList(_ context.Context, cmdCtx *plugin.CommandContext, args []string) error {
@@ -442,7 +442,7 @@ func (p *Plugin) addMasks(ctx context.Context, host plugin.Host, user string, t 
 	}
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := ircutil.SplitList(host.Setting(user, t.network, t.key()))
+	list := host.SettingList(user, t.network, t.key())
 	for _, m := range masks {
 		if slices.ContainsFunc(list, func(e string) bool { return foldEqual(e, m) }) {
 			skipped = append(skipped, m)
@@ -466,7 +466,7 @@ func (p *Plugin) removeMasks(ctx context.Context, host plugin.Host, user string,
 	}
 	p.editMu.Lock()
 	defer p.editMu.Unlock()
-	list := ircutil.SplitList(host.Setting(user, t.network, t.key()))
+	list := host.SettingList(user, t.network, t.key())
 	for _, m := range masks {
 		i := slices.IndexFunc(list, func(e string) bool { return foldEqual(e, m) })
 		if i < 0 {
@@ -631,7 +631,7 @@ func (p *Plugin) Panels(_ context.Context, req *plugin.UIRequest) ([]plugin.Pane
 		return nil, nil
 	}
 	now := p.now()
-	masks := ircutil.SplitList(h.Setting(req.User, t.network, t.key()))
+	masks := h.SettingList(req.User, t.network, t.key())
 	rules := activeRules(h, req.User, t.network, now)
 	rows := make([]plugin.PanelRow, 0, len(masks)+len(rules))
 	for _, m := range masks {

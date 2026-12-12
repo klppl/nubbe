@@ -232,13 +232,13 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	if !ok {
 		return plugin.Continue
 	}
-	if channelExcluded(ch, ev.Host.Setting(ev.User, ev.Network, KeyExclude)) {
+	if channelExcluded(ch, ev.Host.SettingList(ev.User, ev.Network, KeyExclude)) {
 		return plugin.Continue
 	}
 
-	lines := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyLines), defaultLines, minLines, maxLines)
-	windowSecs := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyWindow), defaultWindow, minWindow, maxWindow)
-	durSecs := parseIntClamped(ev.Host.Setting(ev.User, ev.Network, KeyDuration), defaultDuration, minDuration, maxDuration)
+	lines := ev.Host.SettingInt(ev.User, ev.Network, KeyLines, minLines, maxLines)
+	windowSecs := ev.Host.SettingInt(ev.User, ev.Network, KeyWindow, minWindow, maxWindow)
+	durSecs := ev.Host.SettingInt(ev.User, ev.Network, KeyDuration, minDuration, maxDuration)
 
 	window := p.secsToDuration(windowSecs)
 	pauseDur := p.secsToDuration(durSecs)
@@ -354,9 +354,9 @@ func (p *Plugin) checkResume(ck chanKey, gen uint64, host plugin.Host) {
 		p.mu.Unlock()
 		return
 	}
-	lines := parseIntClamped(host.Setting(ck.user, ck.network, KeyLines), defaultLines, minLines, maxLines)
-	windowSecs := parseIntClamped(host.Setting(ck.user, ck.network, KeyWindow), defaultWindow, minWindow, maxWindow)
-	durSecs := parseIntClamped(host.Setting(ck.user, ck.network, KeyDuration), defaultDuration, minDuration, maxDuration)
+	lines := host.SettingInt(ck.user, ck.network, KeyLines, minLines, maxLines)
+	windowSecs := host.SettingInt(ck.user, ck.network, KeyWindow, minWindow, maxWindow)
+	durSecs := host.SettingInt(ck.user, ck.network, KeyDuration, minDuration, maxDuration)
 
 	window := p.secsToDuration(windowSecs)
 	st.timestamps = pruneTimestamps(st.timestamps, now.Add(-window))
@@ -649,31 +649,14 @@ func (p *Plugin) RunAction(_ context.Context, key string, req *plugin.UIRequest)
 	return &plugin.ActionResult{Message: msg}, nil
 }
 
-func channelExcluded(ch, excludeRaw string) bool {
-	if excludeRaw == "" {
-		return false
-	}
+func channelExcluded(ch string, patterns []string) bool {
 	folded := ircutil.FoldUTF8(ch)
-	for _, l := range strings.Split(strings.ReplaceAll(excludeRaw, "\r\n", "\n"), "\n") {
-		if l = strings.TrimSpace(l); l != "" && ircutil.GlobMatch(ircutil.FoldUTF8(l), folded) {
+	for _, pattern := range patterns {
+		if ircutil.GlobMatch(ircutil.FoldUTF8(pattern), folded) {
 			return true
 		}
 	}
 	return false
-}
-
-func parseIntClamped(raw string, def, minVal, maxVal int) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil {
-		return def
-	}
-	if n < minVal {
-		return minVal
-	}
-	if n > maxVal {
-		return maxVal
-	}
-	return n
 }
 
 func foldEqual(a, b string) bool {

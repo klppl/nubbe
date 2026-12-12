@@ -2,11 +2,44 @@ package plugin_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
+
+func TestTypedSettings(t *testing.T) {
+	env := plugintest.New(t, func() plugin.Plugin { return &settingsPlugin{} }, nil)
+	ctx := context.Background()
+	h := env.Host
+	if got := h.SettingInt("u", "net", "count", 1, 5); got != 3 {
+		t.Fatalf("default count = %d, want 3", got)
+	}
+	for _, tt := range []struct {
+		raw  string
+		want int
+	}{{" -10 ", 1}, {"9223372036854775807", 5}, {"4", 4}} {
+		if err := h.SetSetting(ctx, "u", "net", "count", tt.raw); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.SettingInt("u", "other", "count", 1, 5); got != tt.want {
+			t.Errorf("count %q = %d, want %d", tt.raw, got, tt.want)
+		}
+	}
+	if err := h.SetSetting(ctx, "u", "", "on", " TRUE "); err != nil || !h.SettingBool("u", "net", "on") {
+		t.Fatalf("typed bool write or read failed: %v", err)
+	}
+	if err := h.SetSetting(ctx, "u", "net", "nicks", " alice\r\n\n bob "); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.SettingList("u", "net", "nicks"); !slices.Equal(got, []string{"alice", "bob"}) {
+		t.Errorf("typed list = %q", got)
+	}
+	if got := h.SettingList("u", "other", "nicks"); len(got) != 0 {
+		t.Errorf("other network list = %q", got)
+	}
+}
 
 type settingsPlugin struct{ optIn bool }
 
