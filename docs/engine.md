@@ -65,6 +65,12 @@ serves clients behind a reverse proxy or Cloudflare Tunnel (no published
 `ports`), `clients` can be marked `internal: true` so `nubbe` has no direct
 outbound internet access at all.
 
+The `nubbe-engine` image includes a Docker `HEALTHCHECK` that runs
+`nubbe-engine -check` against the default `-listen` socket
+(`/run/nubbe-engine/engine.sock`) every 30 seconds (10s timeout, 10s start
+period, 3 retries). If you override `-listen`, override the container's
+`healthcheck:` to pass the same `-listen` path too.
+
 Point `nubbed` at the shared socket in your `config` file:
 
 ```

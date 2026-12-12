@@ -22,11 +22,14 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 FROM alpine:3.24 AS engine
 RUN apk add --no-cache ca-certificates tzdata \
 	&& adduser -D -H -u 1000 nubbe \
-	&& mkdir -p /run/nubbe-engine \
-	&& chown nubbe:nubbe /run/nubbe-engine
+	&& mkdir -p /run/nubbe-engine /var/lib/nubbe-engine \
+	&& chown nubbe:nubbe /run/nubbe-engine /var/lib/nubbe-engine \
+	&& chmod 0700 /var/lib/nubbe-engine
 COPY --from=build /out-engine/nubbe-engine /usr/local/bin/
 USER nubbe
 VOLUME /run/nubbe-engine
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+	CMD ["nubbe-engine", "-check"]
 ENTRYPOINT ["nubbe-engine"]
 
 FROM alpine:3.24
