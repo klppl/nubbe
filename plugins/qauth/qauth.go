@@ -286,10 +286,7 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	p.setPhaseLocked(user, network, s, phaseFailed, 0)
 	s.lastError = reason
 	s.lastResultAt = p.nowFn()
-	if s.release != nil {
-		s.release()
-		s.release = nil
-	}
+	// Tell clients why before releasing the held joins.
 	notice := &irc.Message{
 		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE",
@@ -297,6 +294,10 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	}
 	if err := s.host.SendToDownstreams(user, network, notice); err != nil {
 		s.host.Logger().Warn("qauth: failed to notify clients", "user", user, "network", network, "err", err)
+	}
+	if s.release != nil {
+		s.release()
+		s.release = nil
 	}
 }
 

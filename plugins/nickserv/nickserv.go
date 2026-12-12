@@ -321,8 +321,7 @@ func (p *Plugin) endIdentifyLocked(s *session, ph phase) {
 }
 
 func (p *Plugin) failLocked(user, network string, s *session, reason string) {
-	p.endIdentifyLocked(s, phaseFailed)
-	s.lastError = reason
+	// Tell clients why before endIdentifyLocked releases the held joins.
 	notice := &irc.Message{
 		Prefix:  plugin.BouncerServPrefix(),
 		Command: "NOTICE",
@@ -331,6 +330,8 @@ func (p *Plugin) failLocked(user, network string, s *session, reason string) {
 	if err := s.host.SendToDownstreams(user, network, notice); err != nil {
 		s.host.Logger().Warn("nickserv: failed to notify clients", "user", user, "network", network, "err", err)
 	}
+	p.endIdentifyLocked(s, phaseFailed)
+	s.lastError = reason
 }
 
 // ghostLocked asks services to disconnect whoever holds the desired nick,
