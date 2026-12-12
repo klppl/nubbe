@@ -369,7 +369,7 @@ client's 30-second timeout.
 (`Text`/`From`, in one target or all of them, up to 200) load pages through
 `msgstore.HistoryPager.LoadPage` per target and merge by (time, target,
 sequence number). The core reads the store on the user goroutine
-(`internal/bouncer/admin_history.go`), like `CHATHISTORY`. The memory store
+(`internal/bouncer/admin_service_history.go`), like `CHATHISTORY`. The memory store
 returns `ErrHistoryUnavailable`.
 
 Paging uses a stable cursor, never a bare time, so messages that share a

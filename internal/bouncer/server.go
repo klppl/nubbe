@@ -67,9 +67,9 @@ const upstreamQueueSize = 512
 // a session (network stopped, deleted or reconnected).
 const engineQuitMessage = "Connection closed"
 
-var errWebPushSubscriptionExpired = fmt.Errorf("Web Push subscription expired")
+var errWebPushSubscriptionExpired = errors.New("web push subscription expired")
 
-var errWebPushToInternalIP = fmt.Errorf("cannot connect to internal IP address")
+var errWebPushToInternalIP = errors.New("cannot connect to internal IP address")
 
 var webPushHTTPClient webpush.HTTPClient = buildWebPushHTTPClient()
 

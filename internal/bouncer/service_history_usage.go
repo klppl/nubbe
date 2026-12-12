@@ -2,7 +2,7 @@ package bouncer
 
 import "fmt"
 
-func handleUserHistoryUsage(ctx *serviceContext, params []string) error {
+func handleServiceUserHistoryUsage(ctx *serviceContext, params []string) error {
 	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
@@ -10,7 +10,7 @@ func handleUserHistoryUsage(ctx *serviceContext, params []string) error {
 	return printHistoryUsage(ctx, username, "")
 }
 
-func handleServerHistoryUsage(ctx *serviceContext, params []string) error {
+func handleServiceServerHistoryUsage(ctx *serviceContext, params []string) error {
 	var expiry string
 	if len(params) > 1 {
 		return fmt.Errorf("unexpected argument: %v", params[1])

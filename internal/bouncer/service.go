@@ -384,63 +384,63 @@ func init() {
 				"sessions": {
 					usage:  "[username]",
 					desc:   "list active IRC and browser sessions",
-					handle: handleUserSessions,
+					handle: handleServiceUserSessions,
 					global: true,
 				},
 				"history-usage": {
 					usage:  "[username]",
 					desc:   "show history storage and the current retention preview",
-					handle: handleUserHistoryUsage,
+					handle: handleServiceUserHistoryUsage,
 					global: true,
 				},
 				"uploads": {
 					usage:  "[username]",
 					desc:   "list uploads and storage usage",
-					handle: handleUserUploads,
+					handle: handleServiceUserUploads,
 					global: true,
 				},
 				"delete-upload": {
 					usage:  "<upload-id> [username]",
 					desc:   "delete an uploaded file",
-					handle: handleUserDeleteUpload,
+					handle: handleServiceUserDeleteUpload,
 					global: true,
 				},
 				"revoke-session": {
 					usage:  "<session-id|all> [username]",
 					desc:   "revoke an active session or all sessions",
-					handle: handleUserRevokeSession,
+					handle: handleServiceUserRevokeSession,
 					global: true,
 				},
 				"status": {
 					usage:  "[username]",
 					desc:   "show a list of users and their current status",
-					handle: handleUserStatus,
+					handle: handleServiceUserStatus,
 					admin:  true,
 					global: true,
 				},
 				"create": {
 					usage:  "-username <username> -password <password> [-disable-password] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-buffextras true|false] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "create a new nubbe user",
-					handle: handleUserCreate,
+					handle: handleServiceUserCreate,
 					admin:  true,
 					global: true,
 				},
 				"update": {
 					usage:  "[username] [-password <password>] [-disable-password] [-revoke-all-sessions] [-admin true|false] [-nick <nick>] [-realname <realname>] [-away-message <msg>] [-away-delay <duration>] [-away-nick <nick>] [-buffextras true|false] [-enabled true|false] [-max-networks <max-networks>]",
 					desc:   "update a user",
-					handle: handleUserUpdate,
+					handle: handleServiceUserUpdate,
 					global: true,
 				},
 				"delete": {
 					usage:  "<username> [confirmation token]",
 					desc:   "delete a user",
-					handle: handleUserDelete,
+					handle: handleServiceUserDelete,
 					global: true,
 				},
 				"run": {
 					usage:  "<username> <command>",
 					desc:   "run a command as another user",
-					handle: handleUserRun,
+					handle: handleServiceUserRun,
 					admin:  true,
 					global: true,
 				},
@@ -541,9 +541,9 @@ func init() {
 		},
 		"app-password": {
 			children: serviceCommandSet{
-				"list":   {usage: "[username]", desc: "list app passwords", handle: handleAppPasswordList, global: true},
-				"create": {usage: "<device-name> [username]", desc: "create an app password", handle: handleAppPasswordCreate, global: true},
-				"revoke": {usage: "<id> [username]", desc: "revoke an app password and disconnect its sessions", handle: handleAppPasswordRevoke, global: true},
+				"list":   {usage: "[username]", desc: "list app passwords", handle: handleServiceAppPasswordList, global: true},
+				"create": {usage: "<device-name> [username]", desc: "create an app password", handle: handleServiceAppPasswordCreate, global: true},
+				"revoke": {usage: "<id> [username]", desc: "revoke an app password and disconnect its sessions", handle: handleServiceAppPasswordRevoke, global: true},
 			},
 		},
 		"device-certificate": {
@@ -569,13 +569,13 @@ func init() {
 				"history-usage": {
 					usage:  "[duration]",
 					desc:   "show history storage and preview a retention duration",
-					handle: handleServerHistoryUsage,
+					handle: handleServiceServerHistoryUsage,
 					admin:  true,
 					global: true,
 				},
 				"uploads": {
 					desc:   "show global upload storage usage",
-					handle: handleServerUploads,
+					handle: handleServiceServerUploads,
 					admin:  true,
 					global: true,
 				},
@@ -1414,7 +1414,7 @@ func serviceUserError(err error, username string) error {
 	return err
 }
 
-func handleUserStatus(ctx *serviceContext, params []string) error {
+func handleServiceUserStatus(ctx *serviceContext, params []string) error {
 	if len(params) > 1 {
 		return fmt.Errorf("expected zero or one argument")
 	}
@@ -1481,7 +1481,7 @@ func handleUserStatus(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func handleUserCreate(ctx *serviceContext, params []string) error {
+func handleServiceUserCreate(ctx *serviceContext, params []string) error {
 	fs := newFlagSet()
 	username := fs.String("username", "", "")
 	password := fs.String("password", "", "")
@@ -1543,7 +1543,7 @@ func popArg(params []string) (string, []string) {
 	return "", params
 }
 
-func handleUserUpdate(ctx *serviceContext, params []string) error {
+func handleServiceUserUpdate(ctx *serviceContext, params []string) error {
 	var password, nick, realname, awayMessage, awayNick *string
 	var admin, enabled, buffextras *bool
 	var disablePassword, revokeAllSessions bool
@@ -1616,7 +1616,7 @@ func handleUserUpdate(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func handleUserDelete(ctx *serviceContext, params []string) error {
+func handleServiceUserDelete(ctx *serviceContext, params []string) error {
 	if len(params) != 1 && len(params) != 2 {
 		return fmt.Errorf("expected one or two arguments")
 	}
@@ -1664,7 +1664,7 @@ type userRunMsg struct {
 	err     error
 }
 
-func handleUserRun(ctx *serviceContext, params []string) error {
+func handleServiceUserRun(ctx *serviceContext, params []string) error {
 	if len(params) < 2 {
 		return fmt.Errorf("expected at least two arguments")
 	}

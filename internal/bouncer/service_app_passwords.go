@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func handleAppPasswordList(ctx *serviceContext, params []string) error {
+func handleServiceAppPasswordList(ctx *serviceContext, params []string) error {
 	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
@@ -23,7 +23,7 @@ func handleAppPasswordList(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func handleAppPasswordCreate(ctx *serviceContext, params []string) error {
+func handleServiceAppPasswordCreate(ctx *serviceContext, params []string) error {
 	if len(params) == 0 {
 		return fmt.Errorf("a device name is required")
 	}
@@ -40,7 +40,7 @@ func handleAppPasswordCreate(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func handleAppPasswordRevoke(ctx *serviceContext, params []string) error {
+func handleServiceAppPasswordRevoke(ctx *serviceContext, params []string) error {
 	if len(params) == 0 {
 		return fmt.Errorf("an app password ID is required")
 	}

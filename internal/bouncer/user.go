@@ -688,7 +688,7 @@ func (n *network) broadcastWebPush(msg *irc.Message) {
 				P256dh: sub.Keys.P256DH,
 			},
 		}, sub.Keys.VAPID, msg)
-		if err == errWebPushSubscriptionExpired {
+		if errors.Is(err, errWebPushSubscriptionExpired) {
 			if err := n.user.srv.db.DeleteWebPushSubscription(ctx, sub.ID); err != nil {
 				n.logger.Error("failed to delete expired Web Push subscription", "endpoint", sub.Endpoint, "err", err)
 			} else {

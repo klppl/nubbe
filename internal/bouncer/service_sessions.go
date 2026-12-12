@@ -21,7 +21,7 @@ func serviceAccountTarget(ctx *serviceContext, params []string) (string, error) 
 	return ctx.user.Username, nil
 }
 
-func handleUserSessions(ctx *serviceContext, params []string) error {
+func handleServiceUserSessions(ctx *serviceContext, params []string) error {
 	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func handleUserSessions(ctx *serviceContext, params []string) error {
 	return nil
 }
 
-func handleUserRevokeSession(ctx *serviceContext, params []string) error {
+func handleServiceUserRevokeSession(ctx *serviceContext, params []string) error {
 	if len(params) == 0 {
 		return fmt.Errorf("a session ID or all is required")
 	}

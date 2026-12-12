@@ -2,7 +2,7 @@ package bouncer
 
 import "fmt"
 
-func handleUserUploads(ctx *serviceContext, params []string) error {
+func handleServiceUserUploads(ctx *serviceContext, params []string) error {
 	username, err := serviceAccountTarget(ctx, params)
 	if err != nil {
 		return err
@@ -10,7 +10,7 @@ func handleUserUploads(ctx *serviceContext, params []string) error {
 	return printUploadUsage(ctx, username)
 }
 
-func handleServerUploads(ctx *serviceContext, params []string) error {
+func handleServiceServerUploads(ctx *serviceContext, params []string) error {
 	if len(params) != 0 {
 		return fmt.Errorf("unexpected argument: %v", params[0])
 	}
@@ -33,7 +33,7 @@ func printUploadUsage(ctx *serviceContext, username string) error {
 	return nil
 }
 
-func handleUserDeleteUpload(ctx *serviceContext, params []string) error {
+func handleServiceUserDeleteUpload(ctx *serviceContext, params []string) error {
 	if len(params) == 0 {
 		return fmt.Errorf("an upload ID is required")
 	}
