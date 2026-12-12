@@ -78,7 +78,7 @@ func nonNilSlice(s []string) []string {
 }
 
 // FromServerInfo converts an adminapi.ServerInfo to its JSON DTO.
-func FromServerInfo(info *adminapi.ServerInfo) ServerInfo {
+func FromServerInfo(info adminapi.ServerInfo) ServerInfo {
 	return ServerInfo{
 		Hostname:          info.Hostname,
 		Title:             info.Title,
@@ -93,8 +93,8 @@ func FromServerInfo(info *adminapi.ServerInfo) ServerInfo {
 	}
 }
 
-func (i ServerInfo) toAPI() *adminapi.ServerInfo {
-	return &adminapi.ServerInfo{
+func (i ServerInfo) toAPI() adminapi.ServerInfo {
+	return adminapi.ServerInfo{
 		Hostname:          i.Hostname,
 		Title:             i.Title,
 		Listeners:         slices.Clone(i.Listeners),

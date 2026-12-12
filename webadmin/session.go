@@ -25,6 +25,8 @@ type session struct {
 	totpSecret    string
 	totpDeadline  time.Time
 	configPreview *accountConfigPreview
+	verifiedUser  *adminapi.User
+	verifiedUntil time.Time
 }
 
 type sessionStore struct {
@@ -125,6 +127,56 @@ func (s *sessionStore) delete(id string) {
 	s.mu.Lock()
 	delete(s.sessions, id)
 	s.mu.Unlock()
+}
+
+// cachedUser returns the session's recently verified user if it is still within
+// its verification cache window.
+func (s *sessionStore) cachedUser(id string) (*adminapi.User, bool) {
+	if id == "" {
+		return nil, false
+	}
+	now := s.now()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess, ok := s.sessions[id]
+	if !ok || !now.Before(sess.ExpiresAt) || sess.verifiedUser == nil || !now.Before(sess.verifiedUntil) {
+		return nil, false
+	}
+	u := *sess.verifiedUser
+	return &u, true
+}
+
+// setVerifiedUser caches a freshly verified user snapshot on the session for ttl.
+func (s *sessionStore) setVerifiedUser(id string, user adminapi.User, ttl time.Duration) {
+	if id == "" || ttl <= 0 {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok || !now.Before(sess.ExpiresAt) || sess.Identity != user.Session {
+		return
+	}
+	u := user
+	sess.verifiedUser = &u
+	sess.verifiedUntil = now.Add(ttl)
+}
+
+// invalidateUser drops cached identity snapshots for every session belonging
+// to username so the next request re-verifies against the service.
+func (s *sessionStore) invalidateUser(username string) {
+	if username == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if sess.Username == username {
+			sess.verifiedUser = nil
+			sess.verifiedUntil = time.Time{}
+		}
+	}
 }
 
 func constantTimeEqual(a, b string) bool {

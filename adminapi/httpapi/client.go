@@ -105,7 +105,8 @@ func (c *Client) ServerStatus(ctx context.Context) (*adminapi.ServerStatus, erro
 	if err := c.do(ctx, http.MethodGet, "/v1/status", nil, &dto); err != nil {
 		return nil, err
 	}
-	return dto.toAPI(), nil
+	st := dto.toAPI()
+	return &st, nil
 }
 
 func (c *Client) ListUsers(ctx context.Context) ([]adminapi.UserStatus, error) {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -31,36 +32,33 @@ func runAPIPlugin(ctx context.Context, opts *apiOptions, args []string) error {
 		return runAPIPluginUI(ctx, opts, action, rest[1:])
 	}
 
-	fs := newSubFlagSet("nubbectl api plugin "+action, opts.stderr)
-	opts.addCommonFlags(fs)
-	var networkID int64
-	fs.Int64Var(&networkID, "network", 0, "network ID (default: user-wide settings)")
-	var stdinKey string
-	var usage string
-	var minArgs, maxArgs int
+	var (
+		networkID        int64
+		stdinKey         string
+		usage            string
+		minArgs, maxArgs int
+	)
 	switch action {
 	case "list":
 		usage, minArgs, maxArgs = "<user> [-network ID]", 1, 1
 	case "enable", "disable", "inherit":
 		usage, minArgs, maxArgs = "<user> <plugin> [-network ID]", 2, 2
 	case "set":
-		fs.StringVar(&stdinKey, "stdin", "", "read the value of this setting from stdin (for secrets)")
 		usage, minArgs, maxArgs = "<user> <plugin> [key=value...] [-stdin KEY] [-network ID]", 2, -1
 	default:
 		return fmt.Errorf("unknown plugin subcommand %q (expected list, enable, disable, inherit, set, ui or run)", action)
 	}
-	pos, err := parseMixedArgs(fs, rest[1:])
+	pos, err := opts.parseSubCmd("nubbectl api plugin "+action, fmt.Sprintf("usage: nubbectl api plugin %s %s", action, usage), rest[1:], minArgs, maxArgs, func(fs *flag.FlagSet) {
+		fs.Int64Var(&networkID, "network", 0, "network ID (default: user-wide settings)")
+		if action == "set" {
+			fs.StringVar(&stdinKey, "stdin", "", "read the value of this setting from stdin (for secrets)")
+		}
+	})
 	if err != nil {
 		return err
 	}
-	if len(pos) < minArgs || (maxArgs >= 0 && len(pos) > maxArgs) {
-		return fmt.Errorf("usage: nubbectl api plugin %s %s", action, usage)
-	}
 	if networkID < 0 {
-		return fmt.Errorf("invalid network ID %d", networkID)
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
+		return fmt.Errorf("invalid id %d", networkID)
 	}
 
 	var values map[string]string
@@ -84,62 +82,58 @@ func runAPIPlugin(ctx context.Context, opts *apiOptions, args []string) error {
 		}
 	}
 
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	user := pos[0]
-	updated := map[string]any{"user": user}
-	if networkID != 0 {
-		updated["network"] = networkID
-	}
-	scope := "all networks"
-	if networkID != 0 {
-		scope = fmt.Sprintf("network %d", networkID)
-	}
-	switch action {
-	case "list":
-		plugins, err := client.ListUserPlugins(ctx, user, networkID)
-		if err != nil {
-			return err
+	return opts.withClient(func(client adminapi.Service) error {
+		user := pos[0]
+		updated := map[string]any{"user": user}
+		if networkID != 0 {
+			updated["network"] = networkID
 		}
-		if opts.output == "json" {
-			out := make([]httpapi.UserPlugin, len(plugins))
-			for i, p := range plugins {
-				out[i] = httpapi.FromUserPlugin(p)
+		scope := "all networks"
+		if networkID != 0 {
+			scope = fmt.Sprintf("network %d", networkID)
+		}
+		switch action {
+		case "list":
+			plugins, err := client.ListUserPlugins(ctx, user, networkID)
+			if err != nil {
+				return err
 			}
-			return writeIndentedJSON(opts.stdout, out)
+			if opts.output == "json" {
+				out := make([]httpapi.UserPlugin, len(plugins))
+				for i, p := range plugins {
+					out[i] = httpapi.FromUserPlugin(p)
+				}
+				return writeIndentedJSON(opts.stdout, out)
+			}
+			return writeUserPluginsText(opts.stdout, plugins)
+		case "enable", "disable", "inherit":
+			var enabled *bool
+			text := fmt.Sprintf("Plugin %s now inherits its state for %s", pos[1], scope)
+			if action != "inherit" {
+				b := action == "enable"
+				enabled = &b
+				text = fmt.Sprintf("Plugin %s %sd for %s", pos[1], action, scope)
+			}
+			if err := client.SetUserPluginEnabled(ctx, user, networkID, pos[1], enabled); err != nil {
+				return err
+			}
+			updated["plugin"] = pos[1]
+			updated["enabled"] = enabled
+			return formatActionResult(opts.stdout, opts.output, text, updated)
+		case "set":
+			if err := client.SetUserPluginSettings(ctx, user, networkID, pos[1], values); err != nil {
+				return err
+			}
+			keys := make([]string, 0, len(values))
+			for k := range values {
+				keys = append(keys, k)
+			}
+			updated["plugin"] = pos[1]
+			updated["keys"] = keys
+			return formatActionResult(opts.stdout, opts.output, fmt.Sprintf("Updated %d setting(s) of plugin %s for %s", len(values), pos[1], scope), updated)
 		}
-		return writeUserPluginsText(opts.stdout, plugins)
-	case "enable", "disable", "inherit":
-		var enabled *bool
-		text := fmt.Sprintf("Plugin %s now inherits its state for %s", pos[1], scope)
-		if action != "inherit" {
-			b := action == "enable"
-			enabled = &b
-			text = fmt.Sprintf("Plugin %s %sd for %s", pos[1], action, scope)
-		}
-		if err := client.SetUserPluginEnabled(ctx, user, networkID, pos[1], enabled); err != nil {
-			return err
-		}
-		updated["plugin"] = pos[1]
-		updated["enabled"] = enabled
-		return formatActionResult(opts.stdout, opts.output, text, updated)
-	case "set":
-		if err := client.SetUserPluginSettings(ctx, user, networkID, pos[1], values); err != nil {
-			return err
-		}
-		keys := make([]string, 0, len(values))
-		for k := range values {
-			keys = append(keys, k)
-		}
-		updated["plugin"] = pos[1]
-		updated["keys"] = keys
-		return formatActionResult(opts.stdout, opts.output, fmt.Sprintf("Updated %d setting(s) of plugin %s for %s", len(values), pos[1], scope), updated)
-	}
-	return fmt.Errorf("unknown plugin subcommand %q", action)
+		return fmt.Errorf("unknown plugin subcommand %q", action)
+	})
 }
 
 // parsePluginValues parses key=value arguments. Repeating a key builds a

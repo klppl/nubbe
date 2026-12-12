@@ -312,6 +312,10 @@ CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
 		ALTER TABLE Network ADD COLUMN sts_port INTEGER;
 		ALTER TABLE Network ADD COLUMN sts_expires_at TEXT;
 	`,
+	`
+		CREATE INDEX MessageTimeIndex ON Message(time);
+		DROP INDEX IF EXISTS Message_target_index;
+	`,
 }
 
 const sqliteMessageIDMigration = `

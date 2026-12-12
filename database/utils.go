@@ -1,6 +1,117 @@
 package database
 
-import "strings"
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"time"
+)
+
+func withTimeout(ctx context.Context, d time.Duration, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return fn(ctx)
+}
+
+func withTimeoutValue[T any](ctx context.Context, d time.Duration, fn func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return fn(ctx)
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+const userSelectColumns = `id, history_id, username, password, admin, nick, realname, enabled,
+	downstream_interacted_at, max_networks, away_message, away_delay, away_nick, buffextras, created_at`
+
+func scanUser[DT, CT any](s rowScanner, downstream *DT, created *CT, asDownstream func(*DT) time.Time, asCreated func(*CT) time.Time) (User, error) {
+	var user User
+	var password, nick, realname, awayMessage, awayNick sql.NullString
+	err := s.Scan(
+		&user.ID, &user.HistoryID, &user.Username, &password, &user.Admin,
+		&nick, &realname, &user.Enabled, downstream, &user.MaxNetworks,
+		&awayMessage, &user.AwayDelay, &awayNick, &user.Buffextras, created,
+	)
+	if err != nil {
+		return User{}, err
+	}
+	user.Password = password.String
+	user.Nick = nick.String
+	user.Realname = realname.String
+	user.AwayMessage = awayMessage.String
+	user.AwayNick = awayNick.String
+	user.DownstreamInteractedAt = asDownstream(downstream)
+	user.CreatedAt = asCreated(created)
+	return user, nil
+}
+
+const networkSelectColumns = `id, history_id, name, addr, nick, username, realname, certfp, pass,
+	connect_commands, sasl_mechanism, sasl_plain_username, sasl_plain_password,
+	sasl_external_cert, sasl_external_key, auto_away, enabled,
+	tls_insecure_skip_verify, proxy, away_message, away_delay, away_nick, buffextras`
+
+func scanNetwork(s rowScanner) (Network, error) {
+	var net Network
+	var name, nick, username, realname, certfp, pass, connectCommands sql.NullString
+	var saslMechanism, saslPlainUsername, saslPlainPassword, proxy sql.NullString
+	var awayMessage, awayNick sql.NullString
+	var buffextras sql.NullBool
+	err := s.Scan(
+		&net.ID, &net.HistoryID, &name, &net.Addr, &nick, &username, &realname, &certfp,
+		&pass, &connectCommands, &saslMechanism, &saslPlainUsername, &saslPlainPassword,
+		&net.SASL.External.CertBlob, &net.SASL.External.PrivKeyBlob, &net.AutoAway, &net.Enabled,
+		&net.TLSInsecureSkipVerify, &proxy, &awayMessage, &net.AwayDelay, &awayNick, &buffextras,
+	)
+	if err != nil {
+		return Network{}, err
+	}
+	net.Name = name.String
+	net.Nick = nick.String
+	net.Username = username.String
+	net.Realname = realname.String
+	net.CertFP = certfp.String
+	net.Pass = pass.String
+	net.Proxy = proxy.String
+	net.AwayMessage = awayMessage.String
+	net.AwayNick = awayNick.String
+	if buffextras.Valid {
+		v := buffextras.Bool
+		net.Buffextras = &v
+	}
+	if connectCommands.Valid {
+		net.ConnectCommands = strings.Split(connectCommands.String, "\r\n")
+	}
+	net.SASL.Mechanism = saslMechanism.String
+	net.SASL.Plain.Username = saslPlainUsername.String
+	net.SASL.Plain.Password = saslPlainPassword.String
+	return net, nil
+}
+
+const deleteMessagesBatchSize = 5000
+
+func deleteMessagesBeforeBatched(ctx context.Context, db *sql.DB, query string, before any, batchSize int) error {
+	if batchSize <= 0 {
+		batchSize = deleteMessagesBatchSize
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		res, err := db.ExecContext(ctx, query, before, batchSize)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n < int64(batchSize) {
+			return nil
+		}
+	}
+}
 
 func startsHexColor(s string) bool {
 	if len(s) < 6 {

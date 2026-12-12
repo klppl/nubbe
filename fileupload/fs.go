@@ -24,11 +24,11 @@ type fileuploadFS struct {
 
 var _ Uploader = (*fileuploadFS)(nil)
 
-func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error) {
+func (u *fileuploadFS) load(ctx context.Context, filename string) (basename string, modTime time.Time, content io.ReadSeekCloser, err error) {
 	if strings.EqualFold(strings.SplitN(filename, "/", 2)[0], stagingDir) {
 		return "", time.Time{}, nil, os.ErrNotExist
 	}
-	root, err := os.OpenRoot(fs.dir)
+	root, err := os.OpenRoot(u.dir)
 	var f *os.File
 	if err == nil {
 		defer root.Close()
@@ -50,7 +50,7 @@ func (fs *fileuploadFS) load(ctx context.Context, filename string) (basename str
 		return "", time.Time{}, nil, fmt.Errorf("upload is not a regular file")
 	}
 
-	if isManagedUpload(filename) && fs.expired(fi.ModTime(), time.Now()) {
+	if isManagedUpload(filename) && u.expired(fi.ModTime(), time.Now()) {
 		f.Close()
 		return "", time.Time{}, nil, os.ErrNotExist
 	}
@@ -67,11 +67,11 @@ func uploadAccountDir(user *database.User) string {
 	return fmt.Sprintf("accounts/%x", key)
 }
 
-func (fs *fileuploadFS) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string, size int64) (string, error) {
-	return fs.storeFile(ctx, r, uploadAccountDir(user), mimeType, origBasename, size)
+func (u *fileuploadFS) store(ctx context.Context, r io.Reader, user *database.User, mimeType, origBasename string, size int64) (string, error) {
+	return u.storeFile(ctx, r, uploadAccountDir(user), mimeType, origBasename, size)
 }
 
-func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, mimeType, origBasename string, size int64) (string, error) {
+func (u *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, mimeType, origBasename string, size int64) (string, error) {
 	var suffix string
 	if filepath.Ext(origBasename) == "" && mimeType != "" {
 		if ext, ok := primaryExts[mimeType]; ok {
@@ -94,10 +94,10 @@ func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, 
 		}
 	}
 
-	if err := os.MkdirAll(fs.dir, 0700); err != nil {
+	if err := os.MkdirAll(u.dir, 0700); err != nil {
 		return "", fmt.Errorf("failed to create upload directory: %w", err)
 	}
-	root, err := os.OpenRoot(fs.dir)
+	root, err := os.OpenRoot(u.dir)
 	if err != nil {
 		return "", fmt.Errorf("failed to open upload directory: %w", err)
 	}
@@ -115,7 +115,7 @@ func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, 
 		}
 	}
 
-	reservation, err := fs.reserve(ctx, root, accountDir, size)
+	reservation, err := u.reserve(ctx, root, accountDir, size)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +135,8 @@ func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, 
 	defer root.Remove(temp)
 	defer f.Close()
 
-	if _, err := io.CopyN(f, r, reservation.bytes); err != nil && (!errors.Is(err, io.EOF) || size >= 0) {
+	written, err := io.CopyN(f, r, reservation.bytes)
+	if err != nil && (!errors.Is(err, io.EOF) || size >= 0) {
 		return "", fmt.Errorf("write upload: %w", err)
 	} else if err == nil {
 		var extra [1]byte
@@ -154,15 +155,15 @@ func (fs *fileuploadFS) storeFile(ctx context.Context, r io.Reader, accountDir, 
 		basename += "-" + origBasename
 	}
 	filename := filepath.Join(accountDir, basename+suffix)
-	reservations.Lock()
-	defer reservations.Unlock()
+	reservation.st.mu.Lock()
+	defer reservation.st.mu.Unlock()
 	// Link publishes the completed file without replacing an existing upload.
 	if err := root.Link(temp, filename); err != nil {
 		return "", err
 	}
-	// Remove the staged name before releasing the quota reservation.
+	// Remove the staged name before committing the quota reservation.
 	root.Remove(temp)
-	reservation.releaseLocked()
+	reservation.commitLocked(written)
 	link := url.URL{Path: filepath.ToSlash(filename)}
 	return link.EscapedPath(), nil
 }

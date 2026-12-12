@@ -62,7 +62,7 @@ func fatal(msg string, args ...any) {
 	os.Exit(1)
 }
 
-func loadConfig() (*config.Server, *bouncer.Config, error) {
+func loadConfig(ctx context.Context) (*config.Server, *bouncer.Config, error) {
 	var raw *config.Server
 	if configPath != "" {
 		var err error
@@ -100,7 +100,7 @@ func loadConfig() (*config.Server, *bouncer.Config, error) {
 
 	var authenticator auth.Authenticator
 	for _, authCfg := range raw.Auth {
-		a, err := auth.New(authCfg.Driver, authCfg.Source)
+		a, err := auth.New(ctx, authCfg.Driver, authCfg.Source)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create authenticator %v: %v", authCfg.Driver, err)
 		}
@@ -180,7 +180,7 @@ func main() {
 	flag.BoolVar(&debug, "debug", false, "enable debug logging")
 	flag.Parse()
 
-	cfg, serverCfg, err := loadConfig()
+	cfg, serverCfg, err := loadConfig(context.Background())
 	if err != nil {
 		fatal("failed to load configuration", "err", err)
 	}
@@ -429,7 +429,7 @@ func main() {
 			if err := logs.Reopen(); err != nil {
 				logger.Error("failed to reopen log file", "err", err)
 			}
-			raw, serverCfg, err := loadConfig()
+			raw, serverCfg, err := loadConfig(context.Background())
 			if err != nil {
 				logger.Error("failed to reload configuration", "err", err)
 			} else {

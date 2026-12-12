@@ -13,7 +13,8 @@ func (c *Client) ServerInfo(ctx context.Context) (*adminapi.ServerInfo, error) {
 	if err := c.do(ctx, http.MethodGet, "/v1/server/info", nil, &dto); err != nil {
 		return nil, err
 	}
-	return dto.toAPI(), nil
+	info := dto.toAPI()
+	return &info, nil
 }
 
 func (c *Client) ListPlugins(ctx context.Context) ([]adminapi.PluginInfo, error) {

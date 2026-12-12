@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/klppl/nubbe/adminapi"
@@ -19,10 +18,10 @@ func init() {
 // per-user plugin pages for the user-wide scope and for each network.
 func (s *server) registerUserPluginRoutes() {
 	for _, base := range []string{"/users/{username}/plugins", "/users/{username}/networks/{id}/plugins"} {
-		s.mux.Handle("GET "+base, s.requireAuth(http.HandlerFunc(s.handlePluginsPage)))
-		s.mux.Handle("POST "+base+"/{plugin}/enabled", s.requireAuth(http.HandlerFunc(s.handlePluginEnabledPost)))
-		s.mux.Handle("POST "+base+"/{plugin}/settings", s.requireAuth(http.HandlerFunc(s.handlePluginSettingsPost)))
-		s.mux.Handle("POST "+base+"/{plugin}/clear", s.requireAuth(http.HandlerFunc(s.handlePluginClearPost)))
+		s.handleAuth("GET "+base, s.handlePluginsPage)
+		s.handleAuth("POST "+base+"/{plugin}/enabled", s.handlePluginEnabledPost)
+		s.handleAuth("POST "+base+"/{plugin}/settings", s.handlePluginSettingsPost)
+		s.handleAuth("POST "+base+"/{plugin}/clear", s.handlePluginClearPost)
 	}
 }
 
@@ -69,21 +68,15 @@ type pluginsPageData struct {
 // pluginScope authorizes the request and returns the target user and
 // network ID (0 for the user-wide scope).
 func (s *server) pluginScope(w http.ResponseWriter, r *http.Request) (string, int64, bool) {
+	if r.PathValue("id") != "" {
+		return s.parseNetworkTarget(w, r, "You do not have permission to manage this account.")
+	}
 	user := r.PathValue("username")
 	if !canAccessUser(getAuthContext(r).user, user) {
 		s.renderError(w, r, http.StatusForbidden, "You do not have permission to manage this account.")
 		return "", 0, false
 	}
-	raw := r.PathValue("id")
-	if raw == "" {
-		return user, 0, true
-	}
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
-		s.renderError(w, r, http.StatusBadRequest, "Invalid network ID.")
-		return "", 0, false
-	}
-	return user, id, true
+	return user, 0, true
 }
 
 func pluginsBasePath(user string, networkID int64) string {

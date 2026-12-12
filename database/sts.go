@@ -22,55 +22,55 @@ func (p *STSPolicy) Active(host string, now time.Time) bool {
 }
 
 func (db *SqliteDB) GetNetworkSTS(ctx context.Context, networkID int64) (*STSPolicy, error) {
-	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
-	defer cancel()
-	var host sql.NullString
-	var port sql.NullInt64
-	var expires sqliteTime
-	err := db.db.QueryRowContext(ctx, `SELECT sts_host, sts_port, sts_expires_at
-		FROM Network WHERE id = ?`, networkID).Scan(&host, &port, &expires)
-	if err != nil {
-		return nil, err
-	}
-	return stsPolicyFromColumns(host, port, expires.Time), nil
+	return withTimeoutValue(ctx, sqliteQueryTimeout, func(ctx context.Context) (*STSPolicy, error) {
+		var host sql.NullString
+		var port sql.NullInt64
+		var expires sqliteTime
+		err := db.db.QueryRowContext(ctx, `SELECT sts_host, sts_port, sts_expires_at
+			FROM Network WHERE id = ?`, networkID).Scan(&host, &port, &expires)
+		if err != nil {
+			return nil, err
+		}
+		return stsPolicyFromColumns(host, port, expires.Time), nil
+	})
 }
 
 func (db *SqliteDB) StoreNetworkSTS(ctx context.Context, networkID int64, policy *STSPolicy) error {
-	ctx, cancel := context.WithTimeout(ctx, sqliteQueryTimeout)
-	defer cancel()
-	host, port, expires := stsPolicyColumns(policy)
-	res, err := db.db.ExecContext(ctx, `UPDATE Network
-		SET sts_host = ?, sts_port = ?, sts_expires_at = ? WHERE id = ?`,
-		host, port, sqliteTime{expires}, networkID)
-	return checkPendingCertUpdate(res, err)
+	return withTimeout(ctx, sqliteQueryTimeout, func(ctx context.Context) error {
+		host, port, expires := stsPolicyColumns(policy)
+		res, err := db.db.ExecContext(ctx, `UPDATE Network
+			SET sts_host = ?, sts_port = ?, sts_expires_at = ? WHERE id = ?`,
+			host, port, sqliteTime{expires}, networkID)
+		return checkPendingCertUpdate(res, err)
+	})
 }
 
 func (db *PostgresDB) GetNetworkSTS(ctx context.Context, networkID int64) (*STSPolicy, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	var host sql.NullString
-	var port sql.NullInt64
-	var expires sql.NullTime
-	err := db.db.QueryRowContext(ctx, `SELECT sts_host, sts_port, sts_expires_at
-		FROM "Network" WHERE id = $1`, networkID).Scan(&host, &port, &expires)
-	if err != nil {
-		return nil, err
-	}
-	return stsPolicyFromColumns(host, port, expires.Time), nil
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) (*STSPolicy, error) {
+		var host sql.NullString
+		var port sql.NullInt64
+		var expires sql.NullTime
+		err := db.db.QueryRowContext(ctx, `SELECT sts_host, sts_port, sts_expires_at
+			FROM "Network" WHERE id = $1`, networkID).Scan(&host, &port, &expires)
+		if err != nil {
+			return nil, err
+		}
+		return stsPolicyFromColumns(host, port, expires.Time), nil
+	})
 }
 
 func (db *PostgresDB) StoreNetworkSTS(ctx context.Context, networkID int64, policy *STSPolicy) error {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	host, port, expires := stsPolicyColumns(policy)
-	var expiresAt sql.NullTime
-	if !expires.IsZero() {
-		expiresAt = sql.NullTime{Time: expires, Valid: true}
-	}
-	res, err := db.db.ExecContext(ctx, `UPDATE "Network"
-		SET sts_host = $1, sts_port = $2, sts_expires_at = $3 WHERE id = $4`,
-		host, port, expiresAt, networkID)
-	return checkPendingCertUpdate(res, err)
+	return withTimeout(ctx, postgresQueryTimeout, func(ctx context.Context) error {
+		host, port, expires := stsPolicyColumns(policy)
+		var expiresAt sql.NullTime
+		if !expires.IsZero() {
+			expiresAt = sql.NullTime{Time: expires, Valid: true}
+		}
+		res, err := db.db.ExecContext(ctx, `UPDATE "Network"
+			SET sts_host = $1, sts_port = $2, sts_expires_at = $3 WHERE id = $4`,
+			host, port, expiresAt, networkID)
+		return checkPendingCertUpdate(res, err)
+	})
 }
 
 func stsPolicyColumns(p *STSPolicy) (sql.NullString, sql.NullInt64, time.Time) {

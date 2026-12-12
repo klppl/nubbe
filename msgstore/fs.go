@@ -2,6 +2,7 @@ package msgstore
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,9 +26,11 @@ import (
 var ErrCleanup = errors.New("msgstore cleanup error")
 
 const (
-	fsMessageStoreMaxFiles = 20
-	fsMessageStoreMaxTries = 100
-	fsQuarantinePrefix     = ".nubbe-deleted@"
+	fsMessageStoreMaxFiles   = 20
+	fsMessageStoreMaxTries   = 100
+	fsQuarantinePrefix       = ".nubbe-deleted@"
+	fsReverseScanChunkSize   = 64 * 1024
+	fsListTargetsMaxStatDays = 30
 )
 
 func EscapeFilename(unsafe string) (safe string) {
@@ -226,108 +230,254 @@ func (ms *fsMessageStore) parseMessage(line string, network *database.Network, e
 	return znclog.UnmarshalLine(line, ms.user, network, entity, ref, events)
 }
 
-func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, options *LoadMessageOptions, afterOffset int64, selector func(m *irc.Message) bool) ([]*irc.Message, error) {
-	path := ms.logPath(options.Network, options.Entity, ref)
+type dayScanOptions struct {
+	network          *database.Network
+	entity           string
+	day              time.Time
+	events           bool
+	startOffset      int64 // byte offset to begin at; <0 means 0
+	skipFirst        bool  // skip the line starting at startOffset
+	requireLineStart bool  // when startOffset > 0, require preceding byte to be '\n'
+	reverse          bool  // scan lines from EOF backwards down to minOffset
+	maxLines         int   // if >0, inspect at most this many raw lines
+}
+
+// scanDayFile reads a single day's log file and invokes visit for each parsed
+// message with its byte offset and timestamp. Returning false from visit stops
+// scanning. A missing log file is not an error (returns nil without calling visit).
+func (ms *fsMessageStore) scanDayFile(opts dayScanOptions, visit func(lineOffset int64, msg *irc.Message, t time.Time) bool) error {
+	path := ms.logPath(opts.network, opts.entity, opts.day)
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil
 		}
-		return nil, fmt.Errorf("failed to parse messages before ref: %v", err)
+		return err
 	}
 	defer f.Close()
 
-	historyRing := make([]*irc.Message, options.Limit)
-	cur := 0
-
-	sc := bufio.NewScanner(f)
-
-	var offset int64
-	if afterOffset >= 0 {
-		if _, err := f.Seek(afterOffset, io.SeekStart); err != nil {
-			return nil, nil
+	var minOffset int64
+	if opts.startOffset > 0 {
+		if opts.requireLineStart {
+			if _, err := f.Seek(opts.startOffset-1, io.SeekStart); err != nil {
+				return ErrUnknownMsgID
+			}
+			var b [1]byte
+			if _, err := io.ReadFull(f, b[:]); err != nil || b[0] != '\n' {
+				return ErrUnknownMsgID
+			}
+		} else {
+			if _, err := f.Seek(opts.startOffset, io.SeekStart); err != nil {
+				return nil
+			}
 		}
-		offset = afterOffset
-		if sc.Scan() { // skip till next newline
-			offset += int64(len(sc.Bytes())) + 1
-		}
+		minOffset = opts.startOffset
 	}
 
-	for sc.Scan() {
-		lineOffset := offset
-		offset += int64(len(sc.Bytes())) + 1
-		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
+	if opts.skipFirst && opts.startOffset >= 0 {
+		r := bufio.NewReader(f)
+		skipped, err := r.ReadBytes('\n')
+		if len(skipped) == 0 && errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		minOffset += int64(len(skipped))
+	}
+
+	emitLine := func(lineOffset int64, raw []byte) (bool, error) {
+		raw = bytes.TrimSuffix(raw, []byte{'\n'})
+		raw = bytes.TrimSuffix(raw, []byte{'\r'})
+		msg, t, err := ms.parseMessage(string(raw), opts.network, opts.entity, opts.day, opts.events)
 		if err != nil {
-			return nil, err
-		} else if msg == nil || !t.After(end) {
-			continue
-		} else if !t.Before(ref) {
-			break
+			return false, err
 		}
-		if selector != nil && !selector(msg) {
-			continue
+		if msg == nil {
+			return true, nil
 		}
-		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
-
-		historyRing[cur%options.Limit] = msg
-		cur++
-	}
-	if sc.Err() != nil {
-		return nil, fmt.Errorf("failed to parse messages before ref: scanner error: %v", sc.Err())
+		msg.Tags["msgid"] = formatFSMsgID(opts.network.ID, opts.entity, opts.day, lineOffset)
+		return visit(lineOffset, msg, t), nil
 	}
 
-	n := options.Limit
-	if cur < options.Limit {
-		n = cur
-	}
-	start := (cur - n + options.Limit) % options.Limit
+	if opts.reverse {
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		end := fi.Size()
+		if end <= minOffset {
+			return nil
+		}
 
-	if start+n <= options.Limit { // ring doesnt wrap
-		return historyRing[start : start+n], nil
-	} else { // ring wraps
-		history := make([]*irc.Message, n)
-		r := copy(history, historyRing[start:])
-		copy(history[r:], historyRing[:n-r])
-		return history, nil
+		chunkBuf := make([]byte, fsReverseScanChunkSize)
+		var tail []byte
+		firstChunk := true
+		linesRead := 0
+
+		for end > minOffset {
+			start := max(minOffset, end-int64(len(chunkBuf)))
+			n := int(end - start)
+			if _, err := f.ReadAt(chunkBuf[:n], start); err != nil && !errors.Is(err, io.EOF) {
+				return err
+			}
+
+			var buf []byte
+			if len(tail) == 0 {
+				buf = chunkBuf[:n]
+			} else {
+				buf = make([]byte, n+len(tail))
+				copy(buf, chunkBuf[:n])
+				copy(buf[n:], tail)
+				tail = nil
+			}
+
+			if firstChunk {
+				firstChunk = false
+				if len(buf) > 0 && buf[len(buf)-1] == '\n' {
+					buf = buf[:len(buf)-1]
+				}
+			}
+
+			for {
+				idx := bytes.LastIndexByte(buf, '\n')
+				if idx < 0 {
+					break
+				}
+				lineOffset := start + int64(idx+1)
+				more, err := emitLine(lineOffset, buf[idx+1:])
+				if err != nil {
+					return err
+				}
+				linesRead++
+				if !more || (opts.maxLines > 0 && linesRead >= opts.maxLines) {
+					return nil
+				}
+				buf = buf[:idx]
+			}
+
+			if start == minOffset {
+				if len(buf) > 0 {
+					if _, err := emitLine(start, buf); err != nil {
+						return err
+					}
+				}
+				break
+			}
+			tail = append(tail[:0], buf...)
+			end = start
+		}
+		return nil
+	}
+
+	if opts.skipFirst && opts.startOffset >= 0 {
+		if _, err := f.Seek(minOffset, io.SeekStart); err != nil {
+			return err
+		}
+	}
+
+	r := bufio.NewReader(f)
+	offset := minOffset
+	linesRead := 0
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			lineOffset := offset
+			offset += int64(len(line))
+			more, parseErr := emitLine(lineOffset, line)
+			if parseErr != nil {
+				return parseErr
+			}
+			linesRead++
+			if !more || (opts.maxLines > 0 && linesRead >= opts.maxLines) {
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 	}
 }
 
-func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, options *LoadMessageOptions, selector func(m *irc.Message) bool) ([]*irc.Message, error) {
-	path := ms.logPath(options.Network, options.Entity, ref)
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+func makeMessageFilter(from, text string, chatOnly bool) func(*irc.Message) bool {
+	needle := strings.ToLower(text)
+	return func(msg *irc.Message) bool {
+		if chatOnly && (msg.Command != "PRIVMSG" && msg.Command != "NOTICE" || len(msg.Params) < 2) {
+			return false
 		}
-		return nil, fmt.Errorf("failed to parse messages after ref: %v", err)
+		if from != "" && (msg.Prefix == nil || msg.Prefix.Name != from) {
+			return false
+		}
+		if needle != "" && (len(msg.Params) < 2 || !strings.Contains(strings.ToLower(msg.Params[1]), needle)) {
+			return false
+		}
+		return true
 	}
-	defer f.Close()
+}
 
+func (ms *fsMessageStore) parseMessagesBefore(ref time.Time, end time.Time, options *LoadMessageOptions, afterOffset int64, selector func(m *irc.Message) bool) ([]*irc.Message, error) {
+	if options.Limit <= 0 {
+		return nil, nil
+	}
 	var history []*irc.Message
-	sc := bufio.NewScanner(f)
-	var offset int64
-	for sc.Scan() && len(history) < options.Limit {
-		lineOffset := offset
-		offset += int64(len(sc.Bytes())) + 1
-		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, ref, options.Events)
-		if err != nil {
-			return nil, err
-		} else if msg == nil || !t.After(ref) {
-			continue
-		} else if !t.Before(end) {
-			break
+	err := ms.scanDayFile(dayScanOptions{
+		network:     options.Network,
+		entity:      options.Entity,
+		day:         ref,
+		events:      options.Events,
+		startOffset: afterOffset,
+		skipFirst:   afterOffset >= 0,
+		reverse:     true,
+	}, func(_ int64, msg *irc.Message, t time.Time) bool {
+		if !t.Before(ref) {
+			return true
+		}
+		if !t.After(end) {
+			return false
 		}
 		if selector != nil && !selector(msg) {
-			continue
+			return true
 		}
-		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, ref, lineOffset)
-
 		history = append(history, msg)
+		return len(history) < options.Limit
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse messages before ref: %w", err)
 	}
-	if sc.Err() != nil {
-		return nil, fmt.Errorf("failed to parse messages after ref: scanner error: %v", sc.Err())
-	}
+	slices.Reverse(history)
+	return history, nil
+}
 
+func (ms *fsMessageStore) parseMessagesAfter(ref time.Time, end time.Time, options *LoadMessageOptions, selector func(m *irc.Message) bool) ([]*irc.Message, error) {
+	if options.Limit <= 0 {
+		return nil, nil
+	}
+	var history []*irc.Message
+	err := ms.scanDayFile(dayScanOptions{
+		network:     options.Network,
+		entity:      options.Entity,
+		day:         ref,
+		events:      options.Events,
+		startOffset: -1,
+	}, func(_ int64, msg *irc.Message, t time.Time) bool {
+		if !t.After(ref) {
+			return true
+		}
+		if !t.Before(end) {
+			return false
+		}
+		if selector != nil && !selector(msg) {
+			return true
+		}
+		history = append(history, msg)
+		return len(history) < options.Limit
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse messages after ref: %w", err)
+	}
 	return history, nil
 }
 
@@ -462,48 +612,32 @@ func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Net
 	start = start.In(time.Local)
 	end = end.In(time.Local)
 	rootPath := filepath.Join(ms.root, network.HistoryID)
-	root, err := os.Open(rootPath)
+	targetEntries, err := os.ReadDir(rootPath)
 	if os.IsNotExist(err) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
 
-	// The returned targets are escaped, and there is no way to un-escape
-	// TODO: switch to ReadDir (Go 1.16+)
-	targetNames, err := root.Readdirnames(0)
-	root.Close()
-	if err != nil {
-		return nil, err
+	lo, hi := start, end
+	if hi.Before(lo) {
+		lo, hi = hi, lo
 	}
 
 	var targets []ChatHistoryTarget
-	for _, target := range targetNames {
+	for _, entry := range targetEntries {
+		target := entry.Name()
 		// target is already escaped here
 		targetPath := filepath.Join(rootPath, target)
-		targetDir, err := os.Open(targetPath)
+		t, err := latestTargetModTime(targetPath, lo, hi)
 		if err != nil {
 			return nil, err
-		}
-
-		entries, err := targetDir.Readdir(0)
-		targetDir.Close()
-		if err != nil {
-			return nil, err
-		}
-
-		// We use mtime here, which may give imprecise or incorrect results
-		var t time.Time
-		for _, entry := range entries {
-			if entry.ModTime().After(t) {
-				t = entry.ModTime()
-			}
 		}
 
 		// The timestamps we get from logs have second granularity
 		t = truncateSecond(t)
 
-		// Filter out targets that don't fullfil the time bounds
+		// Filter out targets that don't fulfill the time bounds
 		if !isTimeBetween(t, start, end) {
 			continue
 		}
@@ -520,13 +654,12 @@ func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Net
 
 	// Sort targets by latest message time, backwards or forwards depending on
 	// the order of the time bounds
-	sort.Slice(targets, func(i, j int) bool {
+	sort.SliceStable(targets, func(i, j int) bool {
 		t1, t2 := targets[i].LatestMessage, targets[j].LatestMessage
 		if start.Before(end) {
 			return t1.Before(t2)
-		} else {
-			return !t1.Before(t2)
 		}
+		return t1.After(t2)
 	})
 
 	// Truncate the result if necessary
@@ -537,6 +670,113 @@ func (ms *fsMessageStore) ListTargets(ctx context.Context, network *database.Net
 	return targets, nil
 }
 
+// latestTargetModTime returns the modification time of the newest log file in
+// targetPath. For small bounded date ranges up to the present, it stats only
+// the date files in [lo, hi] without reading the directory. Otherwise it reads
+// directory names without per-file stats and stats only the latest day file.
+func latestTargetModTime(targetPath string, lo, hi time.Time) (time.Time, error) {
+	today := truncateDay(time.Now())
+	if !lo.IsZero() && !hi.IsZero() && !hi.Before(today) {
+		startDay := truncateDay(lo)
+		endDay := truncateDay(hi)
+		if endDay.After(today) {
+			endDay = today
+		}
+		if !endDay.Before(startDay) && endDay.Sub(startDay) <= fsListTargetsMaxStatDays*24*time.Hour {
+			for d := endDay; !d.Before(startDay); d = d.AddDate(0, 0, -1) {
+				fi, err := os.Stat(filepath.Join(targetPath, d.Format("2006-01-02")+".log"))
+				if err == nil {
+					return fi.ModTime(), nil
+				}
+				if !os.IsNotExist(err) {
+					return time.Time{}, err
+				}
+			}
+			return time.Time{}, nil
+		}
+	}
+
+	entries, err := os.ReadDir(targetPath)
+	if err != nil {
+		return time.Time{}, err
+	}
+	// os.ReadDir returns entries sorted by name; the last YYYY-MM-DD.log is the newest day.
+	for i := len(entries) - 1; i >= 0; i-- {
+		if _, ok := parseLogDayFilename(entries[i].Name()); !ok {
+			continue
+		}
+		info, err := entries[i].Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return time.Time{}, err
+		}
+		return info.ModTime(), nil
+	}
+	var latest time.Time
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return time.Time{}, err
+		}
+		if info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+	}
+	return latest, nil
+}
+
+func parseLogDayFilename(name string) (time.Time, bool) {
+	dayStr, ok := strings.CutSuffix(name, ".log")
+	if !ok || len(dayStr) != len("2006-01-02") {
+		return time.Time{}, false
+	}
+	day, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return day, true
+}
+
+// targetLogDayBounds returns the earliest and latest day log files for entity,
+// or ok=false if the target has no log files.
+func (ms *fsMessageStore) targetLogDayBounds(network *database.Network, entity string) (oldest, newest time.Time, ok bool, err error) {
+	dir := filepath.Join(ms.root, network.HistoryID, EscapeFilename(entity))
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return time.Time{}, time.Time{}, false, nil
+	} else if err != nil {
+		return time.Time{}, time.Time{}, false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if day, valid := parseLogDayFilename(entry.Name()); valid {
+			oldest = day
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return time.Time{}, time.Time{}, false, nil
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].IsDir() {
+			continue
+		}
+		if day, valid := parseLogDayFilename(entries[i].Name()); valid {
+			newest = day
+			break
+		}
+	}
+	return oldest, newest, true, nil
+}
+
 // FindMsgID implements MsgIDStore. The filesystem store does not keep the
 // msgid tags of upstream messages: it only knows the store-local IDs it puts
 // on the history lines it returns.
@@ -545,56 +785,59 @@ func (ms *fsMessageStore) FindMsgID(ctx context.Context, network *database.Netwo
 	if err != nil || netID != network.ID || idEntity != entity || offset < 0 {
 		return nil, ErrUnknownMsgID
 	}
-	f, err := os.Open(ms.logPath(network, entity, day))
-	if os.IsNotExist(err) {
-		return nil, ErrUnknownMsgID
-	} else if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if offset > 0 {
-		// The ID must point at the start of a line.
-		if _, err := f.Seek(offset-1, io.SeekStart); err != nil {
-			return nil, ErrUnknownMsgID
-		}
-		var b [1]byte
-		if _, err := io.ReadFull(f, b[:]); err != nil || b[0] != '\n' {
-			return nil, ErrUnknownMsgID
-		}
-	}
-	sc := bufio.NewScanner(f)
-	if !sc.Scan() {
+	var found *irc.Message
+	err = ms.scanDayFile(dayScanOptions{
+		network:          network,
+		entity:           entity,
+		day:              day,
+		events:           true,
+		startOffset:      offset,
+		requireLineStart: true,
+		maxLines:         1,
+	}, func(_ int64, msg *irc.Message, _ time.Time) bool {
+		found = msg
+		return false
+	})
+	if err != nil || found == nil {
 		return nil, ErrUnknownMsgID
 	}
-	msg, _, err := ms.parseMessage(sc.Text(), network, entity, day, true)
-	if err != nil || msg == nil {
-		return nil, ErrUnknownMsgID
-	}
-	msg.Tags["msgid"] = msgID
-	return msg, nil
+	found.Tags["msgid"] = msgID
+	return found, nil
 }
 
 func (ms *fsMessageStore) Search(ctx context.Context, network *database.Network, opts *SearchMessageOptions) ([]*irc.Message, error) {
-	text := strings.ToLower(opts.Text)
-	selector := func(m *irc.Message) bool {
-		if opts.From != "" && m.Name != opts.From {
-			return false
-		}
-		if text != "" && !strings.Contains(strings.ToLower(m.Params[1]), text) {
-			return false
-		}
-		return true
-	}
+	selector := makeMessageFilter(opts.From, opts.Text, false)
 	loadOptions := LoadMessageOptions{
 		Network: network,
 		Entity:  opts.In,
 		Limit:   opts.Limit,
 	}
-	if !opts.Start.IsZero() {
-		return ms.getAfterTime(ctx, opts.Start, opts.End, &loadOptions, selector)
-	} else {
-		return ms.getBeforeTime(ctx, opts.End, opts.Start, &loadOptions, selector)
+
+	oldest, newest, hasLogs, err := ms.targetLogDayBounds(network, opts.In)
+	if err != nil {
+		return nil, err
 	}
+	if !hasLogs {
+		return nil, nil
+	}
+
+	if !opts.Start.IsZero() {
+		end := opts.End
+		if end.IsZero() {
+			end = time.Now()
+		} else {
+			end = end.In(time.Local)
+		}
+		newestBound := newest.AddDate(0, 0, 1)
+		if newestBound.Before(end) {
+			end = newestBound
+		}
+		return ms.getAfterTime(ctx, opts.Start, end, &loadOptions, selector)
+	}
+
+	// Stop early once we pass the oldest available log day (or start bound).
+	lowerBound := oldest.Add(-time.Nanosecond)
+	return ms.getBeforeTime(ctx, opts.End, lowerBound, &loadOptions, selector)
 }
 
 func isHistoryArchive(name string) bool {

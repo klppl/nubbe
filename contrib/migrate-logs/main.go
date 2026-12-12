@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/msgstore"
 	"github.com/klppl/nubbe/msgstore/znclog"
@@ -89,30 +89,38 @@ func migrateNetwork(ctx context.Context, db database.Database, user *database.Us
 			}
 			ref := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
 
-			entry, err := os.Open(entryPath)
-			if err != nil {
-				return fmt.Errorf("unable to open entry: %s", entryPath)
+			if err := migrateLogEntry(ctx, db, user, network, target, entryPath, ref); err != nil {
+				return err
 			}
-			sc := bufio.NewScanner(entry)
-			var msgs []*irc.Message
-			for sc.Scan() {
-				msg, _, err := znclog.UnmarshalLine(sc.Text(), user, network, target, ref, true)
-				if err != nil {
-					return fmt.Errorf("unable to parse entry: %s: %s", entryPath, sc.Text())
-				} else if msg == nil {
-					continue
-				}
-				msgs = append(msgs, msg)
-			}
-			if sc.Err() != nil {
-				return fmt.Errorf("unable to parse entry: %s: %v", entryPath, sc.Err())
-			}
-			_, err = db.StoreMessages(ctx, network.ID, target, msgs)
-			if err != nil {
-				return fmt.Errorf("unable to store messages: %s: %s: %v", entryPath, sc.Text(), err)
-			}
-			entry.Close()
 		}
+	}
+	return nil
+}
+
+func migrateLogEntry(ctx context.Context, db database.Database, user *database.User, network *database.Network, target, entryPath string, ref time.Time) error {
+	entry, err := os.Open(entryPath)
+	if err != nil {
+		return fmt.Errorf("unable to open entry: %s", entryPath)
+	}
+	defer entry.Close()
+
+	sc := bufio.NewScanner(entry)
+	var msgs []*irc.Message
+	for sc.Scan() {
+		msg, _, err := znclog.UnmarshalLine(sc.Text(), user, network, target, ref, true)
+		if err != nil {
+			return fmt.Errorf("unable to parse entry: %s: %s", entryPath, sc.Text())
+		} else if msg == nil {
+			continue
+		}
+		msgs = append(msgs, msg)
+	}
+	if sc.Err() != nil {
+		return fmt.Errorf("unable to parse entry: %s: %v", entryPath, sc.Err())
+	}
+	_, err = db.StoreMessages(ctx, network.ID, target, msgs)
+	if err != nil {
+		return fmt.Errorf("unable to store messages: %s: %s: %v", entryPath, sc.Text(), err)
 	}
 	return nil
 }
@@ -131,13 +139,12 @@ func main() {
 	} else if !os.IsNotExist(err) {
 		log.Fatalf("unable to detect filesystem history layout: %v", err)
 	}
-	dbParams := strings.SplitN(flag.Arg(1), ":", 2)
-
-	if len(dbParams) != 2 {
-		log.Fatalf("database not properly specified: %s", flag.Arg(1))
+	dbDriver, dbSource, err := config.ParseDriverSource(flag.Arg(1))
+	if err != nil {
+		log.Fatalf("database not properly specified: %v", err)
 	}
 
-	db, err := database.Open(database.Driver(dbParams[0]), dbParams[1])
+	db, err := database.Open(database.Driver(dbDriver), dbSource)
 	if err != nil {
 		log.Fatalf("failed to open database: %v", err)
 	}

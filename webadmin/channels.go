@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,14 +20,14 @@ func init() {
 // registerChannelRoutes registers the web routes of the channels area.
 func (s *server) registerChannelRoutes() {
 	const base = "/users/{username}/networks/{id}/channels"
-	s.mux.Handle("GET "+base, s.requireAuth(http.HandlerFunc(s.handleChannelsList)))
-	s.mux.Handle("GET /fragments"+base, s.requireAuth(http.HandlerFunc(s.handleChannelsFragment)))
-	s.mux.Handle("POST "+base, s.requireAuth(http.HandlerFunc(s.handleChannelCreatePost)))
-	s.mux.Handle("GET "+base+"/{name}/edit", s.requireAuth(http.HandlerFunc(s.handleChannelEditGet)))
-	s.mux.Handle("POST "+base+"/{name}/edit", s.requireAuth(http.HandlerFunc(s.handleChannelEditPost)))
-	s.mux.Handle("POST "+base+"/{name}/delete", s.requireAuth(http.HandlerFunc(s.handleChannelDeletePost)))
-	s.mux.Handle("POST "+base+"/{name}/detach", s.requireAuth(http.HandlerFunc(s.handleChannelDetachPost(true))))
-	s.mux.Handle("POST "+base+"/{name}/attach", s.requireAuth(http.HandlerFunc(s.handleChannelDetachPost(false))))
+	s.handleAuth("GET "+base, s.handleChannelsList)
+	s.handleAuth("GET /fragments"+base, s.handleChannelsFragment)
+	s.handleAuth("POST "+base, s.handleChannelCreatePost)
+	s.handleAuth("GET "+base+"/{name}/edit", s.handleChannelEditGet)
+	s.handleAuth("POST "+base+"/{name}/edit", s.handleChannelEditPost)
+	s.handleAuth("POST "+base+"/{name}/delete", s.handleChannelDeletePost)
+	s.handleAuth("POST "+base+"/{name}/detach", s.handleChannelDetachPost(true))
+	s.handleAuth("POST "+base+"/{name}/attach", s.handleChannelDetachPost(false))
 }
 
 // channelFilters lists the values accepted by the channel message filters.
@@ -63,15 +62,8 @@ type channelFormData struct {
 // channelTarget checks access to the network of a channel route and loads it.
 // It writes an error response and returns nil on failure.
 func (s *server) channelTarget(w http.ResponseWriter, r *http.Request) (string, *adminapi.NetworkStatus) {
-	ac := getAuthContext(r)
-	target := r.PathValue("username")
-	if !canAccessUser(ac.user, target) {
-		s.renderError(w, r, http.StatusForbidden, "You do not have permission to manage these channels.")
-		return "", nil
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.renderError(w, r, http.StatusBadRequest, "Invalid network ID.")
+	target, id, ok := s.parseNetworkTarget(w, r, "You do not have permission to manage these channels.")
+	if !ok {
 		return "", nil
 	}
 	ns, err := s.svc.GetNetwork(r.Context(), target, id)

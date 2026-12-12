@@ -22,8 +22,8 @@ func init() {
 // users' messages here.
 func (s *server) registerHistoryRoutes() {
 	const base = "/users/{username}/networks/{id}/history"
-	s.mux.Handle("GET "+base, s.requireAuth(http.HandlerFunc(s.handleHistory)))
-	s.mux.Handle("GET "+base+"/export", s.requireAuth(http.HandlerFunc(s.handleHistoryExport)))
+	s.handleAuth("GET "+base, s.handleHistory)
+	s.handleAuth("GET "+base+"/export", s.handleHistoryExport)
 }
 
 const historyPageSize = 100

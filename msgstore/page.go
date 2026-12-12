@@ -1,7 +1,6 @@
 package msgstore
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -101,28 +100,16 @@ func (ms *fsMessageStore) LoadPage(ctx context.Context, options *PageOptions) ([
 	}
 	var days []time.Time
 	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".log")
-		if !ok || e.IsDir() {
+		if e.IsDir() {
 			continue
 		}
-		day, err := time.ParseInLocation("2006-01-02", name, time.Local)
-		if err != nil {
-			continue
+		if day, ok := parseLogDayFilename(e.Name()); ok {
+			days = append(days, day)
 		}
-		days = append(days, day)
 	}
 	slices.SortFunc(days, func(a, b time.Time) int { return b.Compare(a) })
 
-	text := strings.ToLower(options.Text)
-	keep := func(msg *irc.Message) bool {
-		if msg.Command != "PRIVMSG" && msg.Command != "NOTICE" || len(msg.Params) < 2 {
-			return false
-		}
-		if options.From != "" && (msg.Prefix == nil || msg.Prefix.Name != options.From) {
-			return false
-		}
-		return text == "" || strings.Contains(strings.ToLower(msg.Params[1]), text)
-	}
+	keep := makeMessageFilter(options.From, options.Text, true)
 
 	var out []PagedMessage
 	for _, day := range days {
@@ -153,38 +140,28 @@ func (ms *fsMessageStore) LoadPage(ctx context.Context, options *PageOptions) ([
 
 // loadDayPage returns the matching lines of one day file, oldest first.
 func (ms *fsMessageStore) loadDayPage(day time.Time, options *PageOptions, keep func(*irc.Message) bool) ([]PagedMessage, error) {
-	f, err := os.Open(ms.logPath(options.Network, options.Entity, day))
-	if os.IsNotExist(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
 	var out []PagedMessage
-	sc := bufio.NewScanner(f)
-	var offset int64
-	for sc.Scan() {
-		lineOffset := offset
-		offset += int64(len(sc.Bytes())) + 1
-		msg, t, err := ms.parseMessage(sc.Text(), options.Network, options.Entity, day, false)
-		if err != nil {
-			return nil, err
-		}
-		if msg == nil || !keep(msg) {
-			continue
+	err := ms.scanDayFile(dayScanOptions{
+		network:     options.Network,
+		entity:      options.Entity,
+		day:         day,
+		events:      false,
+		startOffset: -1,
+	}, func(lineOffset int64, msg *irc.Message, t time.Time) bool {
+		if !keep(msg) {
+			return true
 		}
 		if !options.After.IsZero() && !t.After(options.After) {
-			continue
+			return true
 		}
 		if !options.Before.Time.IsZero() && !options.Before.Precedes(t, lineOffset) {
-			continue
+			return true
 		}
-		msg.Tags["msgid"] = formatFSMsgID(options.Network.ID, options.Entity, day, lineOffset)
 		out = append(out, PagedMessage{Msg: msg, Cursor: PageCursor{Time: t, Seq: lineOffset}})
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read %q: %v", f.Name(), err)
+		return true
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %q: %v", ms.logPath(options.Network, options.Entity, day), err)
 	}
 	return out, nil
 }

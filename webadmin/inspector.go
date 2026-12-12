@@ -18,8 +18,8 @@ func init() {
 // registerInspectorRoutes registers the live traffic inspector: users see
 // their own connections, administrators anyone's.
 func (s *server) registerInspectorRoutes() {
-	s.mux.Handle("GET /users/{username}/traffic", s.requireAuth(http.HandlerFunc(s.handleTrafficPage)))
-	s.mux.Handle("GET /users/{username}/traffic/stream", s.requireAuth(http.HandlerFunc(s.handleTrafficStream)))
+	s.handleAuth("GET /users/{username}/traffic", s.handleTrafficPage)
+	s.handleAuth("GET /users/{username}/traffic/stream", s.handleTrafficStream)
 }
 
 type trafficPageData struct {

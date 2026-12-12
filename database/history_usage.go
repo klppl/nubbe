@@ -17,13 +17,13 @@ func (db *SqliteDB) HistoryUsage(ctx context.Context, user string, cutoff time.T
 }
 
 func (db *PostgresDB) HistoryUsage(ctx context.Context, user string, cutoff time.Time) ([]HistoryUsage, error) {
-	ctx, cancel := context.WithTimeout(ctx, postgresQueryTimeout)
-	defer cancel()
-	var before any
-	if !cutoff.IsZero() {
-		before = cutoff
-	}
-	return queryHistoryUsage(ctx, db.db, "octet_length(m.raw)", user, before)
+	return withTimeoutValue(ctx, postgresQueryTimeout, func(ctx context.Context) ([]HistoryUsage, error) {
+		var before any
+		if !cutoff.IsZero() {
+			before = cutoff
+		}
+		return queryHistoryUsage(ctx, db.db, "octet_length(m.raw)", user, before)
+	})
 }
 
 func queryHistoryUsage(ctx context.Context, db *sql.DB, size, user string, before any) ([]HistoryUsage, error) {

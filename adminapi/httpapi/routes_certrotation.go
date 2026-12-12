@@ -23,7 +23,7 @@ func (h *handler) registerCertRotationRoutes(mux *http.ServeMux) {
 }
 
 func (h *handler) handleNetworkCerts(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
@@ -36,7 +36,7 @@ func (h *handler) handleNetworkCerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleImportCert(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
@@ -53,7 +53,7 @@ func (h *handler) handleImportCert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleStageCert(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
@@ -70,7 +70,7 @@ func (h *handler) handleStageCert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleActivateCert(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
@@ -83,7 +83,7 @@ func (h *handler) handleActivateCert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleDiscardCert(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}

@@ -240,3 +240,24 @@ func TestUpstreamFloodDirective(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDriverSource(t *testing.T) {
+	for _, tc := range []struct {
+		spec       string
+		wantDriver string
+		wantSource string
+	}{
+		{"sqlite3:/var/lib/nubbe/main.db", "sqlite3", "/var/lib/nubbe/main.db"},
+		{"postgres:postgres://user:pass@localhost/nubbe", "postgres", "postgres://user:pass@localhost/nubbe"},
+	} {
+		driver, source, err := ParseDriverSource(tc.spec)
+		if err != nil || driver != tc.wantDriver || source != tc.wantSource {
+			t.Errorf("ParseDriverSource(%q) = (%q, %q, %v), want (%q, %q, nil)", tc.spec, driver, source, err, tc.wantDriver, tc.wantSource)
+		}
+	}
+	for _, bad := range []string{"", "sqlite3", ":source", "sqlite3:"} {
+		if _, _, err := ParseDriverSource(bad); err == nil {
+			t.Errorf("ParseDriverSource(%q) succeeded, want error", bad)
+		}
+	}
+}

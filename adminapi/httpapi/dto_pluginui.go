@@ -85,8 +85,8 @@ func FromPluginUI(ui adminapi.PluginUI) PluginUI {
 	return out
 }
 
-func (ui PluginUI) toAPI() *adminapi.PluginUI {
-	out := &adminapi.PluginUI{}
+func (ui PluginUI) toAPI() adminapi.PluginUI {
+	var out adminapi.PluginUI
 	for _, p := range ui.Panels {
 		ap := adminapi.PluginPanel{Key: p.Key, Title: p.Title, Help: p.Help, Columns: slices.Clone(p.Columns), Empty: p.Empty}
 		for _, r := range p.Rows {

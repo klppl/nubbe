@@ -1,11 +1,19 @@
 package msgstore
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/irc.v4"
+
+	"github.com/klppl/nubbe/database"
+	"github.com/klppl/nubbe/xirc"
 )
 
 func TestDeleteMessagesBefore(t *testing.T) {
@@ -206,5 +214,184 @@ func TestDeleteMessagesBeforeKeepsUnmanagedLogs(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestFSReverseScanLargeFileAndOffsets(t *testing.T) {
+	ctx := context.Background()
+	user := &database.User{ID: 1, Username: "alice", HistoryID: "u1"}
+	network := &database.Network{ID: 1, Name: "net", HistoryID: "n1"}
+	ms := NewFSStore(t.TempDir(), user)
+	defer ms.Close()
+
+	// Write > 100 KiB into today's day file so reverse scanning spans multiple 64 KiB chunks.
+	day := truncateDay(time.Now()).AddDate(0, 0, -1)
+	const total = 1500
+	padding := strings.Repeat("x", 60)
+	ids := make([]string, total)
+	for i := 0; i < total; i++ {
+		ts := day.Add(time.Duration(i) * time.Second)
+		id, err := ms.Append(ctx, network, "#big", &irc.Message{
+			Tags:    irc.Tags{"time": xirc.FormatServerTime(ts)},
+			Prefix:  &irc.Prefix{Name: "bob", User: "b", Host: "h"},
+			Command: "PRIVMSG",
+			Params:  []string{"#big", fmt.Sprintf("line-%04d %s", i, padding)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+
+	// Load last 10 lines before the end of the day.
+	got, err := ms.LoadBeforeTime(ctx, day.Add(24*time.Hour), day.Add(-time.Second), &LoadMessageOptions{
+		Network: network,
+		Entity:  "#big",
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 10 {
+		t.Fatalf("LoadBeforeTime len = %d, want 10", len(got))
+	}
+	for i, msg := range got {
+		wantIdx := total - 10 + i
+		if msg.Tags["msgid"] != ids[wantIdx] {
+			t.Fatalf("idx %d msgid = %q, want %q", i, msg.Tags["msgid"], ids[wantIdx])
+		}
+		found, err := ms.FindMsgID(ctx, network, "#big", msg.Tags["msgid"])
+		if err != nil || found.Params[1] != msg.Params[1] {
+			t.Fatalf("FindMsgID(%d) = %v, %v", i, found, err)
+		}
+	}
+
+	// LoadLatestID using an ID near the end exercises afterOffset + reverse scan.
+	after, err := ms.LoadLatestID(ctx, ids[total-5], &LoadMessageOptions{
+		Network: network,
+		Entity:  "#big",
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 4 {
+		t.Fatalf("LoadLatestID len = %d, want 4", len(after))
+	}
+	if after[0].Tags["msgid"] != ids[total-4] || after[3].Tags["msgid"] != ids[total-1] {
+		t.Fatalf("LoadLatestID boundaries mismatch: first=%q last=%q", after[0].Tags["msgid"], after[3].Tags["msgid"])
+	}
+}
+
+func TestFSSearchFilterSafetyAndEarlyStop(t *testing.T) {
+	// makeMessageFilter must not panic on messages without Params[1] or nil Prefix.
+	filter := makeMessageFilter("bob", "hello", false)
+	if filter(&irc.Message{Command: "JOIN", Params: []string{"#c"}}) {
+		t.Fatal("expected JOIN without Prefix/Params[1] not to match")
+	}
+	if filter(&irc.Message{Prefix: &irc.Prefix{Name: "bob"}, Command: "JOIN", Params: []string{"#c"}}) {
+		t.Fatal("expected 1-param message not to match text filter")
+	}
+	if !filter(&irc.Message{Prefix: &irc.Prefix{Name: "bob"}, Command: "PRIVMSG", Params: []string{"#c", "Hello world"}}) {
+		t.Fatal("expected matching PRIVMSG to pass filter")
+	}
+
+	ctx := context.Background()
+	user := &database.User{ID: 1, Username: "alice", HistoryID: "u1"}
+	network := &database.Network{ID: 1, Name: "net", HistoryID: "n1"}
+	ms := NewFSStore(t.TempDir(), user)
+	defer ms.Close()
+
+	day := time.Date(2026, 3, 10, 12, 0, 0, 0, time.Local)
+	if _, err := ms.Append(ctx, network, "#s", &irc.Message{
+		Tags:    irc.Tags{"time": xirc.FormatServerTime(day)},
+		Prefix:  &irc.Prefix{Name: "bob"},
+		Command: "PRIVMSG",
+		Params:  []string{"#s", "findme needle"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Search with Start bound after all logs stops immediately and returns empty.
+	res, err := ms.Search(ctx, network, &SearchMessageOptions{
+		In:    "#s",
+		Start: day.Add(48 * time.Hour),
+		Limit: 10,
+		Text:  "needle",
+	})
+	if err != nil || len(res) != 0 {
+		t.Fatalf("Search after newest log = %v, %v; want empty", res, err)
+	}
+
+	// Search with End bound before all logs stops immediately and returns empty.
+	res, err = ms.Search(ctx, network, &SearchMessageOptions{
+		In:    "#s",
+		End:   day.Add(-48 * time.Hour),
+		Limit: 10,
+		Text:  "needle",
+	})
+	if err != nil || len(res) != 0 {
+		t.Fatalf("Search before oldest log = %v, %v; want empty", res, err)
+	}
+
+	// Search in range finds the message.
+	res, err = ms.Search(ctx, network, &SearchMessageOptions{
+		In:    "#s",
+		Start: day.Add(-time.Hour),
+		End:   day.Add(time.Hour),
+		Limit: 10,
+		From:  "bob",
+		Text:  "NEEDLE",
+	})
+	if err != nil || len(res) != 1 || res[0].Params[1] != "findme needle" {
+		t.Fatalf("Search in range = %v, %v; want 1 match", res, err)
+	}
+}
+
+func TestFSListTargetsNarrowAndWideRange(t *testing.T) {
+	ctx := context.Background()
+	user := &database.User{ID: 1, Username: "alice", HistoryID: "u1"}
+	network := &database.Network{ID: 1, Name: "net", HistoryID: "n1"}
+	ms := NewFSStore(t.TempDir(), user)
+	defer ms.Close()
+
+	now := time.Now().Truncate(time.Second)
+	oldDay := now.AddDate(0, 0, -45)
+	recentDay := now.Add(-2 * time.Hour)
+
+	writeLog := func(entity string, day time.Time, modTime time.Time) {
+		t.Helper()
+		p := ms.logPath(network, entity, day)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("[12:00:00] <bob> hi\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeLog("#old", oldDay, oldDay)
+	writeLog("#recent", oldDay, oldDay)
+	writeLog("#recent", recentDay, recentDay)
+
+	// Narrow range near present (uses date-range stat path).
+	narrow, err := ms.ListTargets(ctx, network, now.Add(-24*time.Hour), now.Add(time.Minute), 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(narrow) != 1 || narrow[0].Name != "#recent" {
+		t.Fatalf("narrow ListTargets = %+v, want [#recent]", narrow)
+	}
+
+	// Unbounded range (uses ReadDir + single newest file stat path).
+	wide, err := ms.ListTargets(ctx, network, now.Add(time.Minute), time.Time{}, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wide) != 2 || wide[0].Name != "#recent" || wide[1].Name != "#old" {
+		t.Fatalf("wide ListTargets = %+v, want [#recent, #old]", wide)
 	}
 }

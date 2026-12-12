@@ -471,7 +471,7 @@ func TestAdminCRUDRoundTripAndLogs(t *testing.T) {
 		t.Fatalf("GET / = %d, want 200", dashRec.Code)
 	}
 	dashBody := dashRec.Body.String()
-	if !strings.Contains(dashBody, `hx-trigger="every 5s"`) || !strings.Contains(dashBody, `hx-headers="`) {
+	if !strings.Contains(dashBody, `hx-trigger="every 30s"`) || !strings.Contains(dashBody, `hx-headers="`) {
 		t.Errorf("dashboard missing htmx polling or hx-headers")
 	}
 
@@ -836,6 +836,16 @@ func TestNetworkFormFields(t *testing.T) {
 		body := env.do(req).Body.String()
 		if !strings.Contains(body, `value="irc.quakenet.org"`) || !strings.Contains(body, `value="6667"`) || !strings.Contains(body, `value="plain" checked`) {
 			t.Errorf("edit page does not show host, port and connection")
+		}
+	}
+
+	// Non-positive network IDs are rejected with 400.
+	for _, badID := range []string{"0", "-1", "abc"} {
+		req := httptest.NewRequest(http.MethodGet, "/users/alice/networks/"+badID+"/edit", nil)
+		req.AddCookie(sess)
+		rec := env.do(req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET /users/alice/networks/%s/edit = %d, want 400", badID, rec.Code)
 		}
 	}
 }

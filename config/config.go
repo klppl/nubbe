@@ -663,6 +663,16 @@ func pluginOptions(block scfg.Block) (map[string][]string, error) {
 	return cfg, nil
 }
 
+// ParseDriverSource parses a "driver:source" specification (as used by CLI
+// migration tools) and returns non-empty driver and source parts.
+func ParseDriverSource(spec string) (driver, source string, err error) {
+	driver, source, ok := strings.Cut(spec, ":")
+	if !ok || driver == "" || source == "" {
+		return "", "", fmt.Errorf("invalid driver:source %q", spec)
+	}
+	return driver, source, nil
+}
+
 func parseDriverSource(name string, params []string) (driver, source string, err error) {
 	switch len(params) {
 	case 2:

@@ -5,12 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/klppl/nubbe/database"
 )
 
+var authHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+}
+
 type httpAuth struct {
-	url string
+	url    string
+	client *http.Client
 }
 
 var (
@@ -20,7 +26,8 @@ var (
 func newHTTP(url string) (*Authenticator, error) {
 	return &Authenticator{
 		Plain: &httpAuth{
-			url: url,
+			url:    url,
+			client: authHTTPClient,
 		},
 	}, nil
 }
@@ -33,7 +40,11 @@ func (auth *httpAuth) AuthPlain(ctx context.Context, db database.Database, usern
 	req.SetBasicAuth(username, password)
 	setHTTPForwardedHeader(ctx, req)
 
-	resp, err := http.DefaultClient.Do(req)
+	client := auth.client
+	if client == nil {
+		client = authHTTPClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send HTTP auth request: %v", err)
 	}

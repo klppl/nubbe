@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -40,12 +41,12 @@ func (u *fileuploadFS) expired(updated, now time.Time) bool {
 func (u *fileuploadFS) Usage(ctx context.Context, user *database.User) (adminapi.UploadUsage, error) {
 	usage := adminapi.UploadUsage{QuotaBytes: u.limits.GlobalBytes}
 	account := ""
+	walkDir := "."
 	if user != nil {
 		account = uploadAccountDir(user)
+		walkDir = account
 		usage.QuotaBytes = u.limits.UserBytes
 	}
-	reservations.Lock()
-	defer reservations.Unlock()
 	root, err := os.OpenRoot(u.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return usage, nil
@@ -54,7 +55,7 @@ func (u *fileuploadFS) Usage(ctx context.Context, user *database.User) (adminapi
 		return usage, err
 	}
 	defer root.Close()
-	err = walkUploads(ctx, root, func(name string, info fs.FileInfo) error {
+	err = walkUploadsIn(ctx, root, walkDir, func(name string, info fs.FileInfo) error {
 		if user != nil && path.Dir(name) != account {
 			return nil
 		}
@@ -80,11 +81,19 @@ func (u *fileuploadFS) Delete(ctx context.Context, user *database.User, id strin
 	if id != path.Base(id) || strings.ContainsAny(id, "\\\x00") || !uploadBasename.MatchString(id) {
 		return adminapi.InvalidError("invalid upload ID")
 	}
-	reservations.Lock()
-	defer reservations.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	key, err := filepath.EvalSymlinks(u.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return adminapi.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	st := getRootUploads(key)
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	root, err := os.OpenRoot(u.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return adminapi.ErrNotFound
@@ -93,7 +102,8 @@ func (u *fileuploadFS) Delete(ctx context.Context, user *database.User, id strin
 		return err
 	}
 	defer root.Close()
-	for _, directory := range []string{"accounts", uploadAccountDir(user)} {
+	account := uploadAccountDir(user)
+	for _, directory := range []string{"accounts", account} {
 		info, err := root.Lstat(directory)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
 			return adminapi.ErrNotFound
@@ -102,7 +112,7 @@ func (u *fileuploadFS) Delete(ctx context.Context, user *database.User, id strin
 			return err
 		}
 	}
-	name := path.Join(uploadAccountDir(user), id)
+	name := path.Join(account, id)
 	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
 		return adminapi.ErrNotFound
@@ -110,15 +120,27 @@ func (u *fileuploadFS) Delete(ctx context.Context, user *database.User, id strin
 	if err != nil {
 		return err
 	}
-	return root.Remove(name)
+	if err := root.Remove(name); err != nil {
+		return err
+	}
+	st.recordDeleteLocked(account, info.Size())
+	return nil
 }
 
 func (u *fileuploadFS) Prune(ctx context.Context, now time.Time) error {
 	if u.limits.Expiry == 0 {
 		return nil
 	}
-	reservations.Lock()
-	defer reservations.Unlock()
+	key, err := filepath.EvalSymlinks(u.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	st := getRootUploads(key)
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	root, err := os.OpenRoot(u.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -127,10 +149,22 @@ func (u *fileuploadFS) Prune(ctx context.Context, now time.Time) error {
 		return err
 	}
 	defer root.Close()
-	return walkUploads(ctx, root, func(name string, info fs.FileInfo) error {
+	var survivingTotal int64
+	survivingUsers := make(map[string]int64)
+	err = walkUploads(ctx, root, func(name string, info fs.FileInfo) error {
 		if isManagedUpload(name) && u.expired(info.ModTime(), now) {
 			return root.Remove(name)
 		}
+		sz := info.Size()
+		survivingTotal += sz
+		survivingUsers[path.Dir(name)] += sz
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	st.diskTotal = survivingTotal
+	st.diskUsers = survivingUsers
+	st.totalLoaded = true
+	return nil
 }

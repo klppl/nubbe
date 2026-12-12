@@ -22,14 +22,14 @@ func init() {
 // registerOpsRoutes registers the web routes of the ops area. All routes under
 // /server are restricted to administrators.
 func (s *server) registerOpsRoutes() {
-	s.mux.Handle("GET /server", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerInfo))))
-	s.mux.Handle("GET /server/plugins", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPlugins))))
-	s.mux.Handle("POST /server/plugins", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPluginsPost))))
-	s.mux.Handle("POST /server/settings/{key}", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerSettingPost))))
-	s.mux.Handle("GET /server/traffic", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerTraffic))))
-	s.mux.Handle("GET /fragments/server/traffic", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerTrafficFragment))))
-	s.mux.Handle("GET /server/broadcast", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerBroadcastGet))))
-	s.mux.Handle("POST /server/broadcast", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerBroadcastPost))))
+	s.handleAdmin("GET /server", s.handleServerInfo)
+	s.handleAdmin("GET /server/plugins", s.handleServerPlugins)
+	s.handleAdmin("POST /server/plugins", s.handleServerPluginsPost)
+	s.handleAdmin("POST /server/settings/{key}", s.handleServerSettingPost)
+	s.handleAdmin("GET /server/traffic", s.handleServerTraffic)
+	s.handleAdmin("GET /fragments/server/traffic", s.handleServerTrafficFragment)
+	s.handleAdmin("GET /server/broadcast", s.handleServerBroadcastGet)
+	s.handleAdmin("POST /server/broadcast", s.handleServerBroadcastPost)
 }
 
 type serverInfoPageData struct {

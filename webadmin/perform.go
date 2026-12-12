@@ -11,16 +11,8 @@ import (
 )
 
 func (s *server) handleNetworkPerformPost(w http.ResponseWriter, r *http.Request) {
-	ac := getAuthContext(r)
-	target := r.PathValue("username")
-	if !canAccessUser(ac.user, target) {
-		s.renderError(w, r, http.StatusForbidden, "You do not have permission to edit this network.")
-		return
-	}
-
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		s.renderError(w, r, http.StatusBadRequest, "Invalid network ID.")
+	target, id, ok := s.parseNetworkTarget(w, r, "You do not have permission to edit this network.")
+	if !ok {
 		return
 	}
 

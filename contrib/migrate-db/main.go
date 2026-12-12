@@ -5,8 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"strings"
 
+	"github.com/klppl/nubbe/config"
 	"github.com/klppl/nubbe/database"
 )
 
@@ -32,20 +32,22 @@ func main() {
 
 	ctx := context.Background()
 
-	source := strings.SplitN(flag.Arg(0), ":", 2)
-	destination := strings.SplitN(flag.Arg(1), ":", 2)
-
-	if len(source) != 2 || len(destination) != 2 {
-		log.Fatalf("source or destination not properly specified: %s %s", flag.Arg(0), flag.Arg(1))
+	srcDriver, srcSource, err := config.ParseDriverSource(flag.Arg(0))
+	if err != nil {
+		log.Fatalf("source not properly specified: %v", err)
+	}
+	dstDriver, dstSource, err := config.ParseDriverSource(flag.Arg(1))
+	if err != nil {
+		log.Fatalf("destination not properly specified: %v", err)
 	}
 
-	sourcedb, err := database.Open(database.Driver(source[0]), source[1])
+	sourcedb, err := database.Open(database.Driver(srcDriver), srcSource)
 	if err != nil {
 		log.Fatalf("failed to open database: %v", err)
 	}
 	defer sourcedb.Close()
 
-	destinationdb, err := database.Open(database.Driver(destination[0]), destination[1])
+	destinationdb, err := database.Open(database.Driver(dstDriver), dstSource)
 	if err != nil {
 		log.Fatalf("failed to open database: %v", err)
 	}

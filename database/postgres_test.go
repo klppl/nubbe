@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"os"
 	"testing"
 )
@@ -97,6 +98,18 @@ func TestPostgresMigrations(t *testing.T) {
 	testBuffextrasRoundTrip(t, db)
 	testPendingNetworkCertRoundTrip(t, db)
 	testNetworkSTSRoundTrip(t, db)
+	assertPostgresMessageIndexes(t, db.db)
+}
+
+func assertPostgresMessageIndexes(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	var count int
+	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM pg_indexes WHERE lower(indexname) = 'messagetimeindex'`).Scan(&count); err != nil {
+		t.Fatalf("query pg_indexes: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected MessageTimeIndex to exist, count = %d", count)
+	}
 }
 
 func TestPostgresNetworkTLSInsecureSkipVerify(t *testing.T) {

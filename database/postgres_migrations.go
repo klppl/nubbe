@@ -208,6 +208,7 @@ CREATE INDEX AdminAuditTimeIndex ON AdminAudit(time);
 		ALTER TABLE "Network" ADD COLUMN sts_port INTEGER;
 		ALTER TABLE "Network" ADD COLUMN sts_expires_at TIMESTAMP WITH TIME ZONE;
 	`,
+	`CREATE INDEX MessageTimeIndex ON "Message" (time);`,
 }
 
 const postgresIndexedMsgIDMigration = `

@@ -193,7 +193,7 @@ type NetworkParams struct {
 }
 
 // FromServerStatus converts an adminapi.ServerStatus to its JSON DTO.
-func FromServerStatus(s *adminapi.ServerStatus) ServerStatus {
+func FromServerStatus(s adminapi.ServerStatus) ServerStatus {
 	return ServerStatus{
 		Hostname:    s.Hostname,
 		Version:     s.Version,
@@ -204,8 +204,8 @@ func FromServerStatus(s *adminapi.ServerStatus) ServerStatus {
 	}
 }
 
-func (s ServerStatus) toAPI() *adminapi.ServerStatus {
-	return &adminapi.ServerStatus{
+func (s ServerStatus) toAPI() adminapi.ServerStatus {
+	return adminapi.ServerStatus{
 		Hostname:    s.Hostname,
 		Version:     s.Version,
 		StartedAt:   s.StartedAt,

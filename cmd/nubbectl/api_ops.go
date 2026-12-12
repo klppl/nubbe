@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -46,120 +47,64 @@ func runAPIServer(ctx context.Context, opts *apiOptions, args []string) error {
 }
 
 func runAPIServerInfo(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api server info", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 0 {
-		return fmt.Errorf("usage: nubbectl api server info")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	info, err := client.ServerInfo(ctx)
-	if err != nil {
-		return err
-	}
-	return formatServerInfo(opts.stdout, opts.output, info)
+	return opts.runSubCmd("nubbectl api server info", "usage: nubbectl api server info", args, 0, 0, nil, func(client adminapi.Service, _ []string) error {
+		info, err := client.ServerInfo(ctx)
+		if err != nil {
+			return err
+		}
+		return formatServerInfo(opts.stdout, opts.output, info)
+	})
 }
 
 func runAPIServerPlugins(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api server plugins", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 0 {
-		return fmt.Errorf("usage: nubbectl api server plugins")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	plugins, err := client.ListPlugins(ctx)
-	if err != nil {
-		return err
-	}
-	return formatPlugins(opts.stdout, opts.output, plugins)
+	return opts.runSubCmd("nubbectl api server plugins", "usage: nubbectl api server plugins", args, 0, 0, nil, func(client adminapi.Service, _ []string) error {
+		plugins, err := client.ListPlugins(ctx)
+		if err != nil {
+			return err
+		}
+		return formatPlugins(opts.stdout, opts.output, plugins)
+	})
 }
 
 func runAPIServerTraffic(ctx context.Context, opts *apiOptions, args []string) error {
 	var username string
-	fs := newSubFlagSet("nubbectl api server traffic", opts.stderr)
-	opts.addCommonFlags(fs)
-	fs.StringVar(&username, "user", "", "filter traffic to a single user")
-	pos, err := parseMixedArgs(fs, args)
+	pos, err := opts.parseSubCmd("nubbectl api server traffic", "usage: nubbectl api server traffic [-user <name>]", args, 0, 1, func(fs *flag.FlagSet) {
+		fs.StringVar(&username, "user", "", "filter traffic to a single user")
+	})
 	if err != nil {
 		return err
 	}
-	if len(pos) > 1 || (len(pos) == 1 && username != "") {
+	if len(pos) == 1 && username != "" {
 		return fmt.Errorf("usage: nubbectl api server traffic [-user <name>]")
 	}
 	if len(pos) == 1 {
 		username = pos[0]
 	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	stats, err := client.Traffic(ctx, username)
-	if err != nil {
-		return err
-	}
-	return formatTraffic(opts.stdout, opts.output, stats)
+	return opts.withClient(func(client adminapi.Service) error {
+		stats, err := client.Traffic(ctx, username)
+		if err != nil {
+			return err
+		}
+		return formatTraffic(opts.stdout, opts.output, stats)
+	})
 }
 
 func runAPIServerBroadcast(ctx context.Context, opts *apiOptions, args []string) error {
-	fs := newSubFlagSet("nubbectl api server broadcast", opts.stderr)
-	opts.addCommonFlags(fs)
-	pos, err := parseMixedArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) == 0 {
-		return fmt.Errorf("usage: nubbectl api server broadcast <message...>")
-	}
-	if err := opts.validateOutput(); err != nil {
-		return err
-	}
-	text := strings.Join(pos, " ")
-	client, cleanup, err := opts.getClient()
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := client.Broadcast(ctx, text); err != nil {
-		return err
-	}
-	return formatActionResult(opts.stdout, opts.output,
-		"broadcast sent",
-		map[string]any{"broadcast": true, "text": text},
-	)
+	return opts.runSubCmd("nubbectl api server broadcast", "usage: nubbectl api server broadcast <message...>", args, 1, -1, nil, func(client adminapi.Service, pos []string) error {
+		text := strings.Join(pos, " ")
+		if err := client.Broadcast(ctx, text); err != nil {
+			return err
+		}
+		return formatActionResult(opts.stdout, opts.output,
+			"broadcast sent",
+			map[string]any{"broadcast": true, "text": text},
+		)
+	})
 }
 
 func formatServerInfo(w io.Writer, format string, info *adminapi.ServerInfo) error {
 	if format == "json" {
-		return writeIndentedJSON(w, httpapi.FromServerInfo(info))
+		return writeIndentedJSON(w, httpapi.FromServerInfo(*info))
 	}
 	tw := newTabWriter(w)
 	fmt.Fprintf(tw, "Hostname:\t%s\n", info.Hostname)

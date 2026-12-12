@@ -121,6 +121,7 @@ func (s *server) handleTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sessions.delete(ac.session.ID)
+	s.sessions.invalidateUser(username)
 	s.clearSessionCookie(w)
 	w.Header().Set("Cache-Control", "no-store")
 	data := totpPage{
@@ -136,5 +137,6 @@ func (s *server) handleTOTPReset(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
+	s.sessions.invalidateUser(username)
 	http.Redirect(w, r, s.url("/users/"+url.PathEscape(username)+"/two-factor"), http.StatusSeeOther)
 }

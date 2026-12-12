@@ -9,7 +9,7 @@ import (
 // registerCertRotationRoutes registers the staged client certificate
 // actions of the network authentication page.
 func (s *server) registerCertRotationRoutes() {
-	s.mux.Handle("POST /users/{username}/networks/{id}/auth/cert/{action}", s.requireAuth(http.HandlerFunc(s.handleCertRotationPost)))
+	s.handleAuth("POST /users/{username}/networks/{id}/auth/cert/{action}", s.handleCertRotationPost)
 }
 
 func (s *server) handleCertRotationPost(w http.ResponseWriter, r *http.Request) {
