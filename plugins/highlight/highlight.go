@@ -14,12 +14,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugins/internal/lru"
 )
 
@@ -38,7 +37,6 @@ const (
 	defaultInboxLimit = 50
 	maxInboxLimit     = 500
 	maxCompiledCache  = 256
-	stdChannelTypes   = "#&!+"
 )
 
 var bouncerPrefix = &irc.Prefix{
@@ -269,14 +267,14 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 	}
 
 	target := ev.Msg.Params[0]
-	text, isAction, ok := parseCTCP(ev.Msg.Params[1])
+	text, isAction, ok := ircutil.ParseCTCP(ev.Msg.Params[1])
 	if !ok {
 		return plugin.Continue
 	}
 
 	// Apply per-channel include/exclude filters when configured for this network.
 	if h != nil && ev.User != "" && ev.Network != "" {
-		if ch, isChan := extractChannel(target, ev.ChannelTypes, ev.StatusMsg); isChan {
+		if ch, isChan := ircutil.ChannelTarget(target, ev.ChannelTypes, ev.StatusMsg); isChan {
 			if !channelAllowed(ch, p.settingList(h.Setting(ev.User, ev.Network, KeyIncludeChannels)), p.settingList(h.Setting(ev.User, ev.Network, KeyExcludeChannels))) {
 				return plugin.Continue
 			}
@@ -351,16 +349,16 @@ func (p *Plugin) OnUpstreamMessage(_ context.Context, ev *plugin.MessageEvent) p
 }
 
 func (p *Plugin) matchMessage(h plugin.Host, user, curNick, text string) string {
-	clean := stripIRCFormat(text)
+	clean := ircutil.StripFormat(text)
 
 	if h != nil && user != "" {
 		if h.Setting(user, "", KeyNickOnly) == "true" {
-			if curNick != "" && containsWordFold(clean, curNick) {
+			if curNick != "" && ircutil.ContainsWordFold(clean, curNick) {
 				return curNick
 			}
 			return ""
 		}
-		if h.Setting(user, "", KeyNick) == "true" && curNick != "" && containsWordFold(clean, curNick) {
+		if h.Setting(user, "", KeyNick) == "true" && curNick != "" && ircutil.ContainsWordFold(clean, curNick) {
 			return curNick
 		}
 	}
@@ -380,7 +378,7 @@ func (p *Plugin) matchMessage(h plugin.Host, user, curNick, text string) string 
 
 	if rawKWs := h.Setting(user, "", KeyKeywords); rawKWs != "" {
 		for _, kw := range p.settingList(rawKWs) {
-			if containsWordFold(clean, kw) {
+			if ircutil.ContainsWordFold(clean, kw) {
 				return kw
 			}
 		}
@@ -401,7 +399,7 @@ func (p *Plugin) settingList(raw string) []string {
 	if raw == "" {
 		return nil
 	}
-	return p.listCache.Get(raw, maxCompiledCache, splitList)
+	return p.listCache.Get(raw, maxCompiledCache, ircutil.SplitList)
 }
 
 func (p *Plugin) compileRegexList(raw string) []compiledRegex {
@@ -430,30 +428,10 @@ func compileUserRegex(pattern string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-func extractChannel(target, chanTypes, statusMsg string) (string, bool) {
-	if target == "" {
-		return "", false
-	}
-	s := target
-	if statusMsg != "" {
-		s = strings.TrimLeft(s, statusMsg)
-	}
-	if s == "" {
-		return "", false
-	}
-	if chanTypes == "" {
-		chanTypes = stdChannelTypes
-	}
-	if strings.ContainsRune(chanTypes, rune(s[0])) {
-		return s, true
-	}
-	return "", false
-}
-
 func channelAllowed(ch string, includes, excludes []string) bool {
 	folded := strings.ToLower(ch)
 	for _, pat := range excludes {
-		if globMatch(strings.ToLower(pat), folded) {
+		if ircutil.GlobMatch(strings.ToLower(pat), folded) {
 			return false
 		}
 	}
@@ -461,7 +439,7 @@ func channelAllowed(ch string, includes, excludes []string) bool {
 		return true
 	}
 	for _, pat := range includes {
-		if globMatch(strings.ToLower(pat), folded) {
+		if ircutil.GlobMatch(strings.ToLower(pat), folded) {
 			return true
 		}
 	}
@@ -483,138 +461,4 @@ func parseInboxLimit(raw string) int {
 		return maxInboxLimit
 	}
 	return n
-}
-
-func splitList(v string) []string {
-	var out []string
-	for _, l := range strings.Split(strings.ReplaceAll(v, "\r\n", "\n"), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-// globMatch reports whether s matches pattern, where "*" matches any sequence
-// of bytes and "?" matches a single byte.
-func globMatch(pattern, s string) bool {
-	px, sx := 0, 0
-	starPx, starSx := -1, 0
-	for sx < len(s) {
-		switch {
-		case px < len(pattern) && pattern[px] == '*':
-			starPx, starSx = px, sx
-			px++
-		case px < len(pattern) && (pattern[px] == '?' || pattern[px] == s[sx]):
-			px++
-			sx++
-		case starPx >= 0:
-			starSx++
-			px, sx = starPx+1, starSx
-		default:
-			return false
-		}
-	}
-	for px < len(pattern) && pattern[px] == '*' {
-		px++
-	}
-	return px == len(pattern)
-}
-
-// parseCTCP inspects an IRC message text for CTCP framing (\x01...\x01).
-// Non-CTCP messages return (text, false, true).
-// CTCP ACTION messages return (actionText, true, true).
-// All other CTCP messages return ("", false, false).
-func parseCTCP(text string) (string, bool, bool) {
-	if !strings.HasPrefix(text, "\x01") {
-		return text, false, true
-	}
-	inner := strings.TrimPrefix(text, "\x01")
-	inner = strings.TrimSuffix(inner, "\x01")
-	if len(inner) >= 7 && strings.EqualFold(inner[:7], "ACTION ") {
-		return inner[7:], true, true
-	}
-	if strings.EqualFold(inner, "ACTION") {
-		return "", true, true
-	}
-	return "", false, false
-}
-
-// stripIRCFormat removes common mIRC formatting control codes (bold, color,
-// italic, underline, reverse, reset) before rule matching.
-func stripIRCFormat(s string) string {
-	if !strings.ContainsAny(s, "\x02\x03\x0f\x16\x1d\x1e\x1f") {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case 0x02, 0x0f, 0x16, 0x1d, 0x1e, 0x1f:
-			continue
-		case 0x03:
-			j := i + 1
-			for digits := 0; digits < 2 && j < len(s) && s[j] >= '0' && s[j] <= '9'; digits++ {
-				j++
-			}
-			if j > i+1 && j < len(s) && s[j] == ',' {
-				k := j + 1
-				for digits := 0; digits < 2 && k < len(s) && s[k] >= '0' && s[k] <= '9'; digits++ {
-					k++
-				}
-				if k > j+1 {
-					j = k
-				}
-			}
-			i = j - 1
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String()
-}
-
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-}
-
-// containsWordFold reports whether word appears in text case-insensitively at
-// word boundaries.
-func containsWordFold(text, word string) bool {
-	if word == "" || text == "" {
-		return false
-	}
-	lowerText := strings.ToLower(text)
-	lowerWord := strings.ToLower(word)
-
-	offset := 0
-	for offset <= len(lowerText)-len(lowerWord) {
-		idx := strings.Index(lowerText[offset:], lowerWord)
-		if idx < 0 {
-			return false
-		}
-		start := offset + idx
-		end := start + len(lowerWord)
-
-		leftOK := true
-		if start > 0 {
-			r, _ := utf8.DecodeLastRuneInString(lowerText[:start])
-			leftOK = !isWordRune(r)
-		}
-		rightOK := true
-		if end < len(lowerText) {
-			r, _ := utf8.DecodeRuneInString(lowerText[end:])
-			rightOK = !isWordRune(r)
-		}
-		if leftOK && rightOK {
-			return true
-		}
-
-		_, size := utf8.DecodeRuneInString(lowerText[start:])
-		if size <= 0 {
-			size = 1
-		}
-		offset = start + size
-	}
-	return false
 }
