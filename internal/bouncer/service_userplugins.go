@@ -263,7 +263,7 @@ func pluginSettingDecl(srv *Server, name, key string) (plugin.Setting, error) {
 			continue
 		}
 		for _, st := range info.Settings {
-			if st.Key == key || st.StorageKey() == key {
+			if st.MatchesKey(key) {
 				return st, nil
 			}
 		}

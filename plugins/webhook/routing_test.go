@@ -260,3 +260,18 @@ func TestQuietHoursAndTimezone(t *testing.T) {
 	}
 	t.Fatalf("sent_total = %d, want 2", env.Backend.CounterValue(pluginName, "sent_total"))
 }
+
+func TestTimezoneCacheUsesConfiguredName(t *testing.T) {
+	stockholm, err := loadTimezone("Europe/Stockholm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := loadTimezone(" Europe/Stockholm ")
+	if err != nil || stockholm != again {
+		t.Fatalf("cached location = %v, %v", again, err)
+	}
+	london, err := loadTimezone("Europe/London")
+	if err != nil || london == stockholm || london.String() != "Europe/London" {
+		t.Fatalf("updated location = %v, %v", london, err)
+	}
+}

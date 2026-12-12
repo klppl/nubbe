@@ -61,6 +61,11 @@ func (s Setting) StorageKey() string {
 	return s.Key
 }
 
+// MatchesKey reports whether a public name or its legacy spelling matches.
+func (s Setting) MatchesKey(key string) bool {
+	return s.Key == key || s.StorageKey() == key
+}
+
 // SettingsProvider is implemented by plugins that declare user settings.
 type SettingsProvider interface {
 	Settings() []Setting
@@ -97,7 +102,7 @@ type Store interface {
 	// Update atomically changes a key with respect to other store writes.
 	// The callback receives the current value and existence flag. Return keep
 	// false to delete the key, or an error to leave it untouched. The callback
-	// must not write or update the same key.
+	// must not perform store writes.
 	Update(ctx context.Context, user, network, key string, edit func(value string, exists bool) (next string, keep bool, err error)) error
 	// List returns all keys with the given prefix for user and network.
 	List(user, network, prefix string) map[string]string
@@ -174,6 +179,9 @@ type Backend interface {
 	PluginValue(plugin, kind, user, network, key string) (string, bool)
 	SetPluginValue(ctx context.Context, plugin, kind, user, network, key, value string) error
 	DeletePluginValue(ctx context.Context, plugin, kind, user, network, key string) error
+	// UpdatePluginValue applies edit while holding the same write lock as Set
+	// and Delete, and propagates errors while loading the current value.
+	UpdatePluginValue(ctx context.Context, plugin, kind, user, network, key string, edit func(value string, exists bool) (next string, keep bool, err error)) error
 	ListPluginValues(plugin, kind, user, network, prefix string) map[string]string
 
 	// ClientCount returns the number of connected downstream clients of the

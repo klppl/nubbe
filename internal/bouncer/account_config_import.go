@@ -249,12 +249,10 @@ func configImportSettings(manager *plugin.Manager, infos []plugin.Info, network 
 	seen := make(map[[2]string]bool)
 	var result []database.PluginData
 	for _, setting := range input {
-		key := [2]string{setting.Plugin, setting.Key}
-		if seen[key] || setting.Plugin == "" || setting.Key == "" ||
+		if setting.Plugin == "" || setting.Key == "" ||
 			strings.ContainsFunc(setting.Plugin, unicode.IsControl) || strings.ContainsFunc(setting.Key, unicode.IsControl) {
 			return nil, adminapi.InvalidError("invalid or duplicate plugin setting")
 		}
-		seen[key] = true
 		if !secrets && configSettingMayBeSecret(infos, setting.Plugin, setting.Key) {
 			return nil, adminapi.InvalidError("secret import is required for secret or unclassified plugin settings")
 		}
@@ -267,7 +265,7 @@ func configImportSettings(manager *plugin.Manager, infos []plugin.Info, network 
 				return nil, adminapi.InvalidError("invalid plugin enabled setting")
 			}
 		} else if info >= 0 {
-			decl := slices.IndexFunc(infos[info].Settings, func(st plugin.Setting) bool { return st.Key == setting.Key })
+			decl := slices.IndexFunc(infos[info].Settings, func(st plugin.Setting) bool { return st.MatchesKey(setting.Key) })
 			if decl >= 0 {
 				scope := plugin.ScopeUser
 				if network != "" {
@@ -281,8 +279,14 @@ func configImportSettings(manager *plugin.Manager, infos []plugin.Info, network 
 					return nil, adminapi.InvalidError("invalid plugin setting value")
 				}
 				setting.Value = normalized
+				setting.Key = infos[info].Settings[decl].StorageKey()
 			}
 		}
+		key := [2]string{setting.Plugin, setting.Key}
+		if seen[key] {
+			return nil, adminapi.InvalidError("invalid or duplicate plugin setting")
+		}
+		seen[key] = true
 		result = append(result, database.PluginData{Plugin: setting.Plugin, Key: setting.Key, Value: setting.Value})
 	}
 	return result, nil

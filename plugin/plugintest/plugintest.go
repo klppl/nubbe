@@ -36,6 +36,7 @@ type valueKey struct {
 // Backend is an in-memory plugin.Backend. Every user and network is
 // accepted; configure ClientCounts and NetworkNames as needed.
 type Backend struct {
+	writeMu  sync.Mutex
 	mu       sync.Mutex
 	sent     []Sent
 	values   map[valueKey]string
@@ -126,6 +127,8 @@ func (b *Backend) PluginValue(p, kind, user, network, key string) (string, bool)
 }
 
 func (b *Backend) SetPluginValue(ctx context.Context, p, kind, user, network, key, value string) error {
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.values[valueKey{p, kind, user, network, key}] = value
@@ -133,9 +136,33 @@ func (b *Backend) SetPluginValue(ctx context.Context, p, kind, user, network, ke
 }
 
 func (b *Backend) DeletePluginValue(ctx context.Context, p, kind, user, network, key string) error {
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.values, valueKey{p, kind, user, network, key})
+	return nil
+}
+
+func (b *Backend) UpdatePluginValue(ctx context.Context, p, kind, user, network, key string, edit func(string, bool) (string, bool, error)) error {
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	old, exists := b.PluginValue(p, kind, user, network, key)
+	value, keep, err := edit(old, exists)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	addr := valueKey{p, kind, user, network, key}
+	if keep {
+		b.values[addr] = value
+	} else {
+		delete(b.values, addr)
+	}
 	return nil
 }
 

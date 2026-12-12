@@ -275,6 +275,16 @@ func (c *pluginDataCache) resolve(user, network string) (*pluginUserData, int64,
 }
 
 func (c *pluginDataCache) set(ctx context.Context, pluginName, kind, user, network, key, value string) error {
+	return c.write(ctx, pluginName, kind, user, network, key, value, true, nil)
+}
+
+func (c *pluginDataCache) delete(ctx context.Context, pluginName, kind, user, network, key string) error {
+	return c.write(ctx, pluginName, kind, user, network, key, "", false, nil)
+}
+
+type pluginDataEdit = func(value string, exists bool) (next string, keep bool, err error)
+
+func (c *pluginDataCache) write(ctx context.Context, pluginName, kind, user, network, key, value string, keep bool, edit pluginDataEdit) error {
 	if user == "" {
 		if kind != plugin.KindData {
 			return fmt.Errorf("server-wide plugin settings are not stored via PluginData")
@@ -284,85 +294,80 @@ func (c *pluginDataCache) set(ctx context.Context, pluginName, kind, user, netwo
 		}
 		unlock := c.lockServerWrite(pluginName)
 		defer unlock()
-		if _, err := c.loadServer(pluginName); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		data, err := c.loadServer(pluginName)
+		if err != nil {
+			return err
+		}
+		if edit != nil {
+			// Writers for this plugin are serialized, so data is stable during edit.
+			current, exists := data[key]
+			value, keep, err = edit(current, exists)
+			if err != nil || (keep == exists && (!keep || value == current)) {
+				return err
+			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
 		defer cancel()
-		if err := c.db.StoreServerPluginData(ctx, pluginName, key, value); err != nil {
+		if keep {
+			err = c.db.StoreServerPluginData(ctx, pluginName, key, value)
+		} else {
+			err = c.db.DeleteServerPluginData(ctx, pluginName, key)
+		}
+		if err != nil {
 			return err
 		}
 		c.mu.Lock()
-		if cur := c.serverData[pluginName]; cur != nil {
-			cur[key] = value
+		if keep {
+			data[key] = value
+		} else {
+			delete(data, key)
 		}
 		c.mu.Unlock()
 		return nil
 	}
+
 	u := c.userCache(user)
 	u.writeMu.Lock()
 	defer u.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
-	d, netID, err := c.resolve(user, network)
+	data, netID, err := c.resolve(user, network)
 	if err != nil {
 		return err
+	}
+	cacheKey := pluginDataKey{pluginName, kind, netID, key}
+	if edit != nil {
+		// The write lock also excludes account imports for this user.
+		current, exists := data.values[cacheKey]
+		value, keep, err = edit(current, exists)
+		if err != nil || (keep == exists && (!keep || value == current)) {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
 	defer cancel()
 	row := database.PluginData{Plugin: pluginName, NetworkID: netID, Kind: kind, Key: key, Value: value}
-	if err := c.db.StorePluginData(ctx, d.userID, &row); err != nil {
-		return err
+	if keep {
+		err = c.db.StorePluginData(ctx, data.userID, &row)
+	} else {
+		err = c.db.DeletePluginData(ctx, data.userID, &row)
 	}
-	u.mu.Lock()
-	if cur := u.data; cur != nil && cur.userID == d.userID {
-		cur.values[pluginDataKey{pluginName, kind, netID, key}] = value
-	}
-	u.mu.Unlock()
-	return nil
-}
-
-func (c *pluginDataCache) delete(ctx context.Context, pluginName, kind, user, network, key string) error {
-	if user == "" {
-		if kind != plugin.KindData {
-			return fmt.Errorf("server-wide plugin settings are not stored via PluginData")
-		}
-		if network != "" {
-			return fmt.Errorf("server-wide plugin data cannot specify a network")
-		}
-		unlock := c.lockServerWrite(pluginName)
-		defer unlock()
-		if _, err := c.loadServer(pluginName); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
-		defer cancel()
-		if err := c.db.DeleteServerPluginData(ctx, pluginName, key); err != nil {
-			return err
-		}
-		c.mu.Lock()
-		if cur := c.serverData[pluginName]; cur != nil {
-			delete(cur, key)
-		}
-		c.mu.Unlock()
-		return nil
-	}
-	u := c.userCache(user)
-	u.writeMu.Lock()
-	defer u.writeMu.Unlock()
-
-	d, netID, err := c.resolve(user, network)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, pluginDataTimeout)
-	defer cancel()
-	row := database.PluginData{Plugin: pluginName, NetworkID: netID, Kind: kind, Key: key}
-	if err := c.db.DeletePluginData(ctx, d.userID, &row); err != nil {
-		return err
-	}
+
 	u.mu.Lock()
-	if cur := u.data; cur != nil && cur.userID == d.userID {
-		delete(cur.values, pluginDataKey{pluginName, kind, netID, key})
+	if current := u.data; current != nil && current.userID == data.userID {
+		if keep {
+			current.values[cacheKey] = value
+		} else {
+			delete(current.values, cacheKey)
+		}
 	}
 	u.mu.Unlock()
 	return nil
@@ -395,6 +400,10 @@ func (h *serverPluginHost) SetPluginValue(ctx context.Context, plugin, kind, use
 
 func (h *serverPluginHost) DeletePluginValue(ctx context.Context, plugin, kind, user, network, key string) error {
 	return h.srv.pluginData.delete(ctx, plugin, kind, user, network, key)
+}
+
+func (h *serverPluginHost) UpdatePluginValue(ctx context.Context, pluginName, kind, user, network, key string, edit pluginDataEdit) error {
+	return h.srv.pluginData.write(ctx, pluginName, kind, user, network, key, "", false, edit)
 }
 
 func (h *serverPluginHost) ListPluginValues(plugin, kind, user, network, prefix string) map[string]string {

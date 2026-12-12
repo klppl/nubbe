@@ -184,7 +184,7 @@ func (s *adminService) SetUserPluginSettings(ctx context.Context, username strin
 	seen := make(map[string]bool, len(values))
 	for _, key := range slices.Sorted(maps.Keys(values)) {
 		i := slices.IndexFunc(info.Settings, func(st plugin.Setting) bool {
-			return st.Key == key || st.StorageKey() == key
+			return st.MatchesKey(key)
 		})
 		if i < 0 {
 			return adminapi.InvalidError(fmt.Sprintf("plugin %q has no setting %q", name, key))

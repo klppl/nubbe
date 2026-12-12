@@ -147,7 +147,6 @@ func (p *Plugin) Settings() []plugin.Setting {
 func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent) {
 	key := plugin.UserNetwork{User: ev.User, Network: ev.Network}
 	p.mu.Lock()
-
 	delete(p.silence, key)
 	p.mu.Unlock()
 }

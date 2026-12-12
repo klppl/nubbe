@@ -632,7 +632,7 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	if account == "" {
 		account = "(unknown)"
 	}
-	cc.Reply(fmt.Sprintf("nickserv on %s: password %s, account %s, service %s, desired nick %s, ghost %s, keepnick %s",
+	cc.Reply(fmt.Sprintf("nickserv on %s: password %s, account %s, service %s, desired nick %s, ghost %s, keep-nick %s",
 		network, pw, account, h.Setting(cc.User, network, KeyService), desired,
 		h.Setting(cc.User, network, KeyGhost), h.Setting(cc.User, network, KeyKeepNick)))
 	cc.Reply("state: " + state)

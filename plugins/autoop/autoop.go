@@ -136,7 +136,6 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 		return
 	}
 	p.mu.Lock()
-
 	for ck := range p.ops {
 		if ck.user == ev.User && ck.network == ev.Network {
 			delete(p.ops, ck)

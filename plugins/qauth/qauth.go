@@ -520,7 +520,7 @@ func (p *Plugin) cmdStatus(_ context.Context, cc *plugin.CommandContext, args []
 	if username == "" {
 		username = "(none)"
 	}
-	cc.Reply(fmt.Sprintf("qauth on %s: account %s, password %s, method %s, hidehost %s",
+	cc.Reply(fmt.Sprintf("qauth on %s: account %s, password %s, method %s, hide-host %s",
 		network, username, pw, h.Setting(cc.User, network, KeyMethod), h.Setting(cc.User, network, KeyHideHost)))
 
 	p.mu.Lock()

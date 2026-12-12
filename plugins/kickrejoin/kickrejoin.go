@@ -55,9 +55,8 @@ type Plugin struct {
 	nowFn       func() time.Time
 	delayUnitFn func(int) time.Duration
 
-	mu   sync.Mutex
-	ctx  context.Context
-	host plugin.Host
+	mu  sync.Mutex
+	ctx context.Context
 
 	states map[chanKey]*rejoinState
 }
@@ -159,7 +158,6 @@ func (p *Plugin) OnUpstreamDisconnected(_ context.Context, ev *plugin.ConnEvent)
 		return
 	}
 	p.mu.Lock()
-
 	for k, st := range p.states {
 		if k.user == ev.User && k.network == ev.Network {
 			if st.timer != nil {

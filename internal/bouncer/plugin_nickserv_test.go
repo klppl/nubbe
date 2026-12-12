@@ -6,6 +6,7 @@ import (
 
 	"gopkg.in/irc.v4"
 
+	"github.com/klppl/nubbe/adminapi"
 	"github.com/klppl/nubbe/database"
 	"github.com/klppl/nubbe/plugin"
 	"github.com/klppl/nubbe/plugins/nickserv"
@@ -59,6 +60,18 @@ func TestPluginRenamedSettings(t *testing.T) {
 			}
 			if host.SettingBool(user.Username, network.GetName(), tt.legacy) {
 				t.Fatal("legacy name failed to read update through canonical spelling")
+			}
+			infos := mgr.PluginInfos()
+			if configSettingMayBeSecret(infos, tt.name, tt.legacy) {
+				t.Fatal("legacy spelling incorrectly classified as secret on export")
+			}
+			for _, key := range []string{tt.key, tt.legacy} {
+				rows, err := configImportSettings(mgr, infos, network.GetName(), []adminapi.AccountConfigSetting{
+					{Plugin: tt.name, Key: key, Value: "false"},
+				}, false)
+				if err != nil || len(rows) != 1 || rows[0].Key != tt.legacy {
+					t.Fatalf("import of %q returned %+v, %v", key, rows, err)
+				}
 			}
 		})
 	}

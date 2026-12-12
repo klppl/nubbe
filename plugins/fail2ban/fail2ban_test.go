@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,31 @@ func TestTrackingCap(t *testing.T) {
 	g.OnConnectionAttempt(ctx, ev)
 	if len(g.tracked) != 0 {
 		t.Fatalf("%d expired entries remain", len(g.tracked))
+	}
+}
+
+func TestTrackingCapPreservesActiveBans(t *testing.T) {
+	p := New().(*Plugin)
+	now := time.Now()
+	var earliest netip.Addr
+	for i := range maxTracked {
+		ip := netip.AddrFrom4([4]byte{192, 0, byte(i >> 8), byte(i)})
+		until := now.Add(time.Hour)
+		if i == 0 {
+			earliest = ip
+			until = now.Add(time.Minute)
+		}
+		p.track(ip, attempt{bannedUntil: until})
+	}
+	incoming := netip.MustParseAddr("203.0.113.1")
+	if p.makeRoom(incoming, now) || len(p.tracked) != maxTracked {
+		t.Fatal("an active ban was evicted")
+	}
+	if !p.makeRoom(incoming, now.Add(time.Minute)) {
+		t.Fatal("the expired ban should be evictable")
+	}
+	if _, ok := p.tracked[earliest]; ok || len(p.tracked) != maxTracked-1 {
+		t.Fatal("the expired ban was not evicted")
 	}
 }
 

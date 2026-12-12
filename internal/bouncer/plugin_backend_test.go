@@ -2,6 +2,8 @@ package bouncer
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -166,5 +168,65 @@ func TestPluginDataCacheConcurrentWritesConsistent(t *testing.T) {
 	}
 	if cached != dbVal {
 		t.Fatalf("cache/DB divergence: cache=%q db=%q", cached, dbVal)
+	}
+}
+
+func TestPluginDataCacheConcurrentUpdate(t *testing.T) {
+	baseDB := createTempSqliteDB(t)
+	user := createTestUser(t, baseDB)
+	cache := newPluginDataCache(baseDB)
+	ctx := context.Background()
+	const workers, edits = 6, 12
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range edits {
+				err := cache.write(ctx, "watch", plugin.KindData, user.Username, "", "count", "", false, func(raw string, exists bool) (string, bool, error) {
+					count := 0
+					if exists {
+						var err error
+						count, err = strconv.Atoi(raw)
+						if err != nil {
+							return "", false, err
+						}
+					}
+					return strconv.Itoa(count + 1), true, nil
+				})
+				if err != nil {
+					t.Errorf("update failed: %v", err)
+					return
+				}
+				if i%4 == 0 {
+					cache.invalidate(user.Username)
+					cache.get("watch", plugin.KindData, user.Username, "", "count")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	cache.invalidate(user.Username)
+	if got, ok := cache.get("watch", plugin.KindData, user.Username, "", "count"); !ok || got != strconv.Itoa(workers*edits) {
+		t.Fatalf("stored count = %q, %t", got, ok)
+	}
+}
+
+func TestPluginDataCacheUpdatePropagatesLoadError(t *testing.T) {
+	baseDB := createTempSqliteDB(t)
+	createTestUser(t, baseDB)
+	unavailable := errors.New("temporarily unavailable")
+	cache := newPluginDataCache(&hookPluginDataDB{
+		Database: baseDB,
+		onGet: func(context.Context, string) (*database.User, error) {
+			return nil, unavailable
+		},
+	})
+	err := cache.write(context.Background(), "watch", plugin.KindData, testUsername, "", "k", "", false, func(string, bool) (string, bool, error) {
+		t.Fatal("an unsuccessful load must abort the edit")
+		return "", false, nil
+	})
+	if !errors.Is(err, unavailable) {
+		t.Fatalf("update error = %v, want %v", err, unavailable)
 	}
 }

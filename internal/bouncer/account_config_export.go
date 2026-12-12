@@ -77,7 +77,7 @@ func configSettingMayBeSecret(infos []plugin.Info, name, key string) bool {
 			continue
 		}
 		for _, declaration := range info.Settings {
-			if declaration.Key == key {
+			if declaration.MatchesKey(key) {
 				return declaration.Type == plugin.SettingSecret
 			}
 		}

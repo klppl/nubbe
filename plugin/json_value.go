@@ -46,7 +46,7 @@ func (k JSONValue[T]) Set(ctx context.Context, store Store, user, network string
 
 // Update atomically decodes, edits, and persists the value. A missing value
 // starts with the zero value of T. An edit or decode error leaves the stored
-// value untouched. The callback must not write or update the same key.
+// value untouched. The callback must not perform store writes.
 func (k JSONValue[T]) Update(ctx context.Context, store Store, user, network string, edit func(*T) error) error {
 	return store.Update(ctx, user, network, string(k), func(raw string, exists bool) (string, bool, error) {
 		var value T
