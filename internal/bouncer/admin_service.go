@@ -681,16 +681,8 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 		return nil, adminapi.InvalidError("network address is required")
 	}
 
-	u, err := s.runningUser(ctx, username)
-	if err != nil {
-		return nil, err
-	}
-	updated, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*database.Network, error) {
-		net := u.getNetworkByID(id)
-		if net == nil {
-			return nil, adminapi.ErrNotFound
-		}
-
+	return withNetwork(ctx, s, username, id, func(ctx context.Context, net *network) (*database.Network, error) {
+		u := net.user
 		record := net.Network // copy
 		wasEnabled := record.Enabled
 		if err := applyNetworkParams(&record, p); err != nil {
@@ -715,56 +707,30 @@ func (s *adminService) updateNetwork(ctx context.Context, username string, id in
 		rec := network.Network // copy, the user goroutine owns network
 		return &rec, nil
 	})
-	if errors.Is(err, errUserNotRunning) {
-		return nil, errUserNotLoaded
-	}
-	return updated, err
 }
 
 func (s *adminService) EditConnectCommands(ctx context.Context, username string, networkID int64, edit adminapi.ConnectCommandEdit) (_ []string, auditErr error) {
 	defer func() { s.recordAudit(ctx, "network.connect-commands", auditNetwork(username, networkID), auditErr) }()
-	u, err := s.runningUser(ctx, username)
-	if err != nil {
-		return nil, err
-	}
-	redacted, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]string, error) {
-		net := u.getNetworkByID(networkID)
-		if net == nil {
-			return nil, adminapi.ErrNotFound
-		}
+	return withNetwork(ctx, s, username, networkID, func(ctx context.Context, net *network) ([]string, error) {
 		updated, err := adminapi.ApplyConnectCommandEdit(net.ConnectCommands, edit)
 		if err != nil {
 			return nil, err
 		}
 		record := net.Network
 		record.ConnectCommands = updated
-		if err := u.srv.db.StoreNetwork(ctx, u.ID, &record); err != nil {
+		if err := net.user.srv.db.StoreNetwork(ctx, net.user.ID, &record); err != nil {
 			return nil, err
 		}
 		net.ConnectCommands = updated
 		return xirc.RedactLines(updated), nil
 	})
-	if errors.Is(err, errUserNotRunning) {
-		return nil, errUserNotLoaded
-	}
-	return redacted, err
 }
 
 func (s *adminService) DeleteNetwork(ctx context.Context, username string, id int64) (auditErr error) {
 	defer func() { s.recordAudit(ctx, "network.delete", auditNetwork(username, id), auditErr) }()
-	u, err := s.runningUser(ctx, username)
-	if err != nil {
-		return err
-	}
-	_, err = adminCall(ctx, s, u, func(ctx context.Context, u *user) (struct{}, error) {
-		if u.getNetworkByID(id) == nil {
-			return struct{}{}, adminapi.ErrNotFound
-		}
-		return struct{}{}, u.deleteNetwork(ctx, id)
+	_, err := withNetwork(ctx, s, username, id, func(ctx context.Context, net *network) (struct{}, error) {
+		return struct{}{}, net.user.deleteNetwork(ctx, id)
 	})
-	if errors.Is(err, errUserNotRunning) {
-		return errUserNotLoaded
-	}
 	return err
 }
 

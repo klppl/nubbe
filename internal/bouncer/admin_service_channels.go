@@ -139,26 +139,31 @@ func withNetwork[T any](ctx context.Context, s *adminService, username string, i
 	if err != nil {
 		return zero, err
 	}
-	v, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (T, error) {
-		net := u.getNetworkByID(id)
-		if net == nil {
-			return zero, adminapi.ErrNotFound
-		}
-		return fn(ctx, net)
-	})
+	v, err := callNetwork(ctx, s, u, id, fn)
 	if errors.Is(err, errUserNotRunning) {
 		return zero, errUserNotLoaded
 	}
 	return v, err
 }
 
+// callNetwork runs fn on u's goroutine with the network id, failing with
+// adminapi.ErrNotFound if u has no such network. Unlike withNetwork, it
+// returns errUserNotRunning and errUserBusy as they are, for callers that
+// fall back to the database.
+func callNetwork[T any](ctx context.Context, s *adminService, u *user, id int64, fn func(ctx context.Context, net *network) (T, error)) (T, error) {
+	return adminCall(ctx, s, u, func(ctx context.Context, u *user) (T, error) {
+		net := u.getNetworkByID(id)
+		if net == nil {
+			var zero T
+			return zero, adminapi.ErrNotFound
+		}
+		return fn(ctx, net)
+	})
+}
+
 func (s *adminService) ListChannels(ctx context.Context, username string, networkID int64) ([]adminapi.ChannelStatus, error) {
 	if u := s.lookupUser(username); u != nil {
-		l, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) ([]adminapi.ChannelStatus, error) {
-			net := u.getNetworkByID(networkID)
-			if net == nil {
-				return nil, adminapi.ErrNotFound
-			}
+		l, err := callNetwork(ctx, s, u, networkID, func(ctx context.Context, net *network) ([]adminapi.ChannelStatus, error) {
 			l := make([]adminapi.ChannelStatus, 0, net.channels.Len())
 			net.channels.ForEach(func(_ string, ch *database.Channel) {
 				l = append(l, liveChannelStatus(net, ch))
@@ -201,11 +206,7 @@ func (s *adminService) dbChannels(ctx context.Context, username string, networkI
 
 func (s *adminService) GetChannel(ctx context.Context, username string, networkID int64, name string) (*adminapi.ChannelStatus, error) {
 	if u := s.lookupUser(username); u != nil {
-		st, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*adminapi.ChannelStatus, error) {
-			net := u.getNetworkByID(networkID)
-			if net == nil {
-				return nil, adminapi.ErrNotFound
-			}
+		st, err := callNetwork(ctx, s, u, networkID, func(ctx context.Context, net *network) (*adminapi.ChannelStatus, error) {
 			ch := net.channels.Get(name)
 			if ch == nil {
 				return nil, &channelNotFoundError{name}

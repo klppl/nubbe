@@ -28,11 +28,7 @@ func (s *adminService) userPluginScope(ctx context.Context, username string, net
 		if networkID == 0 {
 			return "", nil
 		}
-		name, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (string, error) {
-			net := u.getNetworkByID(networkID)
-			if net == nil {
-				return "", adminapi.ErrNotFound
-			}
+		name, err := callNetwork(ctx, s, u, networkID, func(ctx context.Context, net *network) (string, error) {
 			return net.GetName(), nil
 		})
 		if !errors.Is(err, errUserNotRunning) && !errors.Is(err, errUserBusy) {
