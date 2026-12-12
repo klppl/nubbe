@@ -15,6 +15,7 @@ import (
 	"gopkg.in/irc.v4"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugin/plugintest"
 )
 
@@ -413,6 +414,12 @@ func TestFlushErrorPreservesDirtyAndDeleteDoesNotResurrect(t *testing.T) {
 	if err := host.SetSetting(ctx, user, network, KeyNicks, "bob"); err != nil {
 		t.Fatal(err)
 	}
+
+	// A recent write keeps the JOINs below from waking the background
+	// writer, so only the explicit flushes in this test write.
+	p.mu.Lock()
+	p.cache[cacheKey{user, network, ircutil.Fold("bob")}] = &entry{lastWrite: clk.Now()}
+	p.mu.Unlock()
 
 	// First flush fails -> dirty flag must be preserved and retried.
 	mgr.UpstreamMessage(ctx, &plugin.MessageEvent{
