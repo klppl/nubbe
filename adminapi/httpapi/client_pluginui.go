@@ -30,7 +30,8 @@ func (c *Client) GetPluginUI(ctx context.Context, username string, networkID int
 	if err := c.do(ctx, http.MethodGet, pluginUIPath(username, networkID, plugin, "ui"), nil, &dto); err != nil {
 		return nil, err
 	}
-	return dto.toAPI(), nil
+	ui := dto.toAPI()
+	return &ui, nil
 }
 
 func (c *Client) RunPluginAction(ctx context.Context, username string, networkID int64, plugin, action string, values map[string]string) (string, error) {

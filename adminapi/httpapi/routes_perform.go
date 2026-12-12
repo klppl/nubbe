@@ -21,15 +21,11 @@ type ConnectCommandsResponse struct {
 }
 
 func (h *handler) registerPerformRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/v1/users/{username}/networks/{id}/connect-commands", h.handleConnectCommands)
+	mux.HandleFunc("POST /v1/users/{username}/networks/{id}/connect-commands", h.handleConnectCommands)
 }
 
 func (h *handler) handleConnectCommands(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
-		return
-	}
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}

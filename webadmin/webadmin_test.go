@@ -838,4 +838,14 @@ func TestNetworkFormFields(t *testing.T) {
 			t.Errorf("edit page does not show host, port and connection")
 		}
 	}
+
+	// Non-positive network IDs are rejected with 400.
+	for _, badID := range []string{"0", "-1", "abc"} {
+		req := httptest.NewRequest(http.MethodGet, "/users/alice/networks/"+badID+"/edit", nil)
+		req.AddCookie(sess)
+		rec := env.do(req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET /users/alice/networks/%s/edit = %d, want 400", badID, rec.Code)
+		}
+	}
 }

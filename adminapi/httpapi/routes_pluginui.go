@@ -12,10 +12,10 @@ import "net/http"
 //
 // Actions respond with {"message": "..."}.
 func (h *handler) registerPluginUIRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/v1/plugins/{name}/ui", h.handlePluginUI)
-	mux.HandleFunc("/v1/plugins/{name}/actions/{action}", h.handlePluginAction)
-	mux.HandleFunc("/v1/users/{username}/plugins/{name}/ui", h.handlePluginUI)
-	mux.HandleFunc("/v1/users/{username}/plugins/{name}/actions/{action}", h.handlePluginAction)
+	mux.HandleFunc("GET /v1/plugins/{name}/ui", h.handlePluginUI)
+	mux.HandleFunc("POST /v1/plugins/{name}/actions/{action}", h.handlePluginAction)
+	mux.HandleFunc("GET /v1/users/{username}/plugins/{name}/ui", h.handlePluginUI)
+	mux.HandleFunc("POST /v1/users/{username}/plugins/{name}/actions/{action}", h.handlePluginAction)
 }
 
 // pluginUIScope returns the username ("" for the server scope) and network
@@ -34,10 +34,6 @@ func pluginUIScope(w http.ResponseWriter, r *http.Request) (string, int64, bool)
 }
 
 func (h *handler) handlePluginUI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	username, networkID, ok := pluginUIScope(w, r)
 	if !ok {
 		return
@@ -51,10 +47,6 @@ func (h *handler) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handlePluginAction(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
-		return
-	}
 	username, networkID, ok := pluginUIScope(w, r)
 	if !ok {
 		return

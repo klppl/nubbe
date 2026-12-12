@@ -159,7 +159,7 @@ func runAPIServerBroadcast(ctx context.Context, opts *apiOptions, args []string)
 
 func formatServerInfo(w io.Writer, format string, info *adminapi.ServerInfo) error {
 	if format == "json" {
-		return writeIndentedJSON(w, httpapi.FromServerInfo(info))
+		return writeIndentedJSON(w, httpapi.FromServerInfo(*info))
 	}
 	tw := newTabWriter(w)
 	fmt.Fprintf(tw, "Hostname:\t%s\n", info.Hostname)

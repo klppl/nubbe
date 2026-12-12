@@ -12,9 +12,9 @@ import (
 //	PATCH /v1/users/{username}/plugins/{name}/settings[?network=ID] {"key": "value", ...}
 func (h *handler) registerUserPluginRoutes(mux *http.ServeMux) {
 	plugins := "/v1/users/{username}/plugins"
-	mux.HandleFunc(plugins, h.handleUserPlugins)
-	mux.HandleFunc(plugins+"/{name}/enabled", h.handleUserPluginEnabled)
-	mux.HandleFunc(plugins+"/{name}/settings", h.handleUserPluginSettings)
+	mux.HandleFunc("GET "+plugins, h.handleUserPlugins)
+	mux.HandleFunc("PUT "+plugins+"/{name}/enabled", h.handleUserPluginEnabled)
+	mux.HandleFunc("PATCH "+plugins+"/{name}/settings", h.handleUserPluginSettings)
 }
 
 // pluginNetworkParam parses the optional network query parameter; 0 is the
@@ -33,10 +33,6 @@ func pluginNetworkParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func (h *handler) handleUserPlugins(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	networkID, ok := pluginNetworkParam(w, r)
 	if !ok {
 		return
@@ -54,10 +50,6 @@ func (h *handler) handleUserPlugins(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleUserPluginEnabled(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		writeMethodNotAllowed(w, http.MethodPut)
-		return
-	}
 	networkID, ok := pluginNetworkParam(w, r)
 	if !ok {
 		return
@@ -79,10 +71,6 @@ func (h *handler) handleUserPluginEnabled(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) handleUserPluginSettings(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPatch {
-		writeMethodNotAllowed(w, http.MethodPatch)
-		return
-	}
 	networkID, ok := pluginNetworkParam(w, r)
 	if !ok {
 		return

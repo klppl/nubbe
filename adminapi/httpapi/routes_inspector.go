@@ -25,7 +25,7 @@ func (h *handler) handleTraffic(w http.ResponseWriter, r *http.Request) {
 	var networkID int64
 	if s := r.URL.Query().Get("network"); s != "" {
 		id, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
+		if err != nil || id <= 0 {
 			writeError(w, http.StatusBadRequest, CodeInvalid, "invalid network id")
 			return
 		}

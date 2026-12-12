@@ -456,8 +456,16 @@ func TestRequestValidation(t *testing.T) {
 	})
 
 	t.Run("invalid_network_id", func(t *testing.T) {
-		rec := doReq(http.MethodGet, "/v1/users/bob/networks/notanumber", "", "")
-		assertErrResp(t, rec, http.StatusBadRequest, httpapi.CodeInvalid)
+		for _, path := range []string{
+			"/v1/users/bob/networks/notanumber",
+			"/v1/users/bob/networks/0",
+			"/v1/users/bob/networks/-1",
+			"/v1/users/bob/networks/0/channels",
+			"/v1/users/bob/networks/-3/channels",
+		} {
+			rec := doReq(http.MethodGet, path, "", "")
+			assertErrResp(t, rec, http.StatusBadRequest, httpapi.CodeInvalid)
+		}
 	})
 
 	t.Run("invalid_logs_query", func(t *testing.T) {
@@ -482,8 +490,16 @@ func TestRequestValidation(t *testing.T) {
 	t.Run("method_not_allowed_405_json", func(t *testing.T) {
 		rec := doReq(http.MethodDelete, "/v1/status", "", "")
 		assertErrResp(t, rec, http.StatusMethodNotAllowed, httpapi.CodeInvalid)
-		if allow := rec.Header().Get("Allow"); allow != http.MethodGet {
-			t.Errorf("Allow = %q, want GET", allow)
+		allow := rec.Header().Get("Allow")
+		if allow != "GET, HEAD" && allow != http.MethodGet {
+			t.Errorf("Allow = %q, want GET, HEAD", allow)
+		}
+
+		// Routes registered via method patterns also return 405 JSON (not 404).
+		rec = doReq(http.MethodPost, "/v1/users/bob/sessions", "{}", "application/json")
+		assertErrResp(t, rec, http.StatusMethodNotAllowed, httpapi.CodeInvalid)
+		if rec.Header().Get("Allow") == "" {
+			t.Errorf("expected Allow header on 405 for /v1/users/bob/sessions")
 		}
 	})
 }

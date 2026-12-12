@@ -17,11 +17,11 @@ func init() {
 
 func (s *server) registerNetAuthRoutes() {
 	network := "/users/{username}/networks/{id}"
-	s.mux.Handle("GET "+network+"/auth", s.requireAuth(http.HandlerFunc(s.handleNetAuthPage)))
-	s.mux.Handle("POST "+network+"/auth/{action}", s.requireAuth(http.HandlerFunc(s.handleNetAuthPost)))
-	s.mux.Handle("POST "+network+"/reconnect", s.requireAuth(http.HandlerFunc(s.handleReconnectPost)))
-	s.mux.Handle("GET /users/{username}/devices", s.requireAuth(http.HandlerFunc(s.handleDevicesPage)))
-	s.mux.Handle("POST /users/{username}/devices/{id}/delete", s.requireAuth(http.HandlerFunc(s.handleDeviceDeletePost)))
+	s.handleAuth("GET "+network+"/auth", s.handleNetAuthPage)
+	s.handleAuth("POST "+network+"/auth/{action}", s.handleNetAuthPost)
+	s.handleAuth("POST "+network+"/reconnect", s.handleReconnectPost)
+	s.handleAuth("GET /users/{username}/devices", s.handleDevicesPage)
+	s.handleAuth("POST /users/{username}/devices/{id}/delete", s.handleDeviceDeletePost)
 }
 
 type netAuthPageData struct {

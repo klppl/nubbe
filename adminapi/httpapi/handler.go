@@ -37,10 +37,13 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	h := &handler{svc: svc, logger: logger}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/status", h.handleStatus)
-	mux.HandleFunc("/v1/authenticate", h.handleAuthenticate)
-	mux.HandleFunc("/v1/users", h.handleUsers)
-	mux.HandleFunc("/v1/users/{username}", h.handleUser)
+	mux.HandleFunc("GET /v1/status", h.handleStatus)
+	mux.HandleFunc("POST /v1/authenticate", h.handleAuthenticate)
+	mux.HandleFunc("GET /v1/users", h.handleListUsers)
+	mux.HandleFunc("POST /v1/users", h.handleCreateUser)
+	mux.HandleFunc("GET /v1/users/{username}", h.handleGetUser)
+	mux.HandleFunc("PATCH /v1/users/{username}", h.handleUpdateUser)
+	mux.HandleFunc("DELETE /v1/users/{username}", h.handleDeleteUser)
 	mux.HandleFunc("GET /v1/users/{username}/sessions", h.handleSessions)
 	mux.HandleFunc("DELETE /v1/users/{username}/sessions/{session}", h.handleRevokeSessions)
 	mux.HandleFunc("GET /v1/users/{username}/config", h.handleExportAccountConfig)
@@ -55,9 +58,12 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /v1/server/uploads", h.handleUploads)
 	mux.HandleFunc("GET /v1/users/{username}/uploads", h.handleUploads)
 	mux.HandleFunc("DELETE /v1/users/{username}/uploads/{upload}", h.handleDeleteUpload)
-	mux.HandleFunc("/v1/users/{username}/networks", h.handleNetworks)
-	mux.HandleFunc("/v1/users/{username}/networks/{id}", h.handleNetwork)
-	mux.HandleFunc("/v1/logs", h.handleLogs)
+	mux.HandleFunc("GET /v1/users/{username}/networks", h.handleListNetworks)
+	mux.HandleFunc("POST /v1/users/{username}/networks", h.handleCreateNetwork)
+	mux.HandleFunc("GET /v1/users/{username}/networks/{id}", h.handleGetNetwork)
+	mux.HandleFunc("PATCH /v1/users/{username}/networks/{id}", h.handleUpdateNetwork)
+	mux.HandleFunc("DELETE /v1/users/{username}/networks/{id}", h.handleDeleteNetwork)
+	mux.HandleFunc("GET /v1/logs", h.handleLogs)
 	h.registerChannelRoutes(mux)
 	h.registerNetAuthRoutes(mux)
 	h.registerPerformRoutes(mux)
@@ -67,37 +73,59 @@ func NewHandler(svc adminapi.Service, logger *slog.Logger) http.Handler {
 	h.registerHistoryRoutes(mux)
 	h.registerInspectorRoutes(mux)
 	h.registerCertRotationRoutes(mux)
-	mux.HandleFunc("/", h.handleNotFound)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if adminapi.AuditActorFromContext(r.Context()).Surface == "" {
 			r = r.WithContext(adminapi.WithAuditActor(r.Context(), adminapi.AuditActor{Surface: "unix", Name: "operator"}))
+		}
+		if _, pattern := mux.Handler(r); pattern == "" {
+			probe := &muxErrorProbe{header: make(http.Header)}
+			mux.ServeHTTP(probe, r)
+			if probe.code == http.StatusMethodNotAllowed {
+				if allow := probe.header.Get("Allow"); allow != "" {
+					w.Header().Set("Allow", allow)
+				}
+				writeError(w, http.StatusMethodNotAllowed, CodeInvalid, "method not allowed")
+				return
+			}
+			writeError(w, http.StatusNotFound, CodeNotFound, "not found")
+			return
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-func (h *handler) handleNotFound(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, CodeNotFound, "not found")
+type muxErrorProbe struct {
+	header http.Header
+	code   int
+}
+
+func (p *muxErrorProbe) Header() http.Header         { return p.header }
+func (p *muxErrorProbe) Write(b []byte) (int, error) { return len(b), nil }
+func (p *muxErrorProbe) WriteHeader(code int)        { p.code = code }
+
+func parsePositiveID(w http.ResponseWriter, r *http.Request, msg string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, CodeInvalid, msg)
+		return 0, false
+	}
+	return id, true
+}
+
+func parseNetworkID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	return parsePositiveID(w, r, "invalid network id")
 }
 
 func (h *handler) handleStatus(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	st, err := h.svc.ServerStatus(r.Context())
 	if err != nil {
 		h.writeServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, FromServerStatus(st))
+	writeJSON(w, http.StatusOK, FromServerStatus(*st))
 }
 
 func (h *handler) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
-		return
-	}
 	var req AuthenticateRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -123,137 +151,129 @@ func (h *handler) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, FromUser(*u))
 }
 
-func (h *handler) handleUsers(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		users, err := h.svc.ListUsers(r.Context())
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		out := make([]UserStatus, len(users))
-		for i, u := range users {
-			out[i] = FromUserStatus(u)
-		}
-		writeJSON(w, http.StatusOK, out)
-	case http.MethodPost:
-		var req CreateUserRequest
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		u, err := h.svc.CreateUser(r.Context(), req.Username, req.Params.toAPI())
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, FromUser(*u))
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
-	}
-}
-
-func (h *handler) handleUser(w http.ResponseWriter, r *http.Request) {
-	username := r.PathValue("username")
-	switch r.Method {
-	case http.MethodGet:
-		st, err := h.svc.GetUser(r.Context(), username)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, FromUserStatus(*st))
-	case http.MethodPatch:
-		var req UserParams
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		if err := h.svc.UpdateUser(r.Context(), username, req.toAPI()); err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	case http.MethodDelete:
-		if err := h.svc.DeleteUser(r.Context(), username); err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPatch, http.MethodDelete)
-	}
-}
-
-func (h *handler) handleNetworks(w http.ResponseWriter, r *http.Request) {
-	username := r.PathValue("username")
-	switch r.Method {
-	case http.MethodGet:
-		nets, err := h.svc.ListNetworks(r.Context(), username)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		out := make([]NetworkStatus, len(nets))
-		for i, n := range nets {
-			out[i] = FromNetworkStatus(n)
-		}
-		writeJSON(w, http.StatusOK, out)
-	case http.MethodPost:
-		var req NetworkParams
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		net, err := h.svc.CreateNetwork(r.Context(), username, req.toAPI())
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, FromNetwork(*net))
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
-	}
-}
-
-func (h *handler) handleNetwork(w http.ResponseWriter, r *http.Request) {
-	username := r.PathValue("username")
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func (h *handler) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.svc.ListUsers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, CodeInvalid, "invalid network id")
+		h.writeServiceError(w, r, err)
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		net, err := h.svc.GetNetwork(r.Context(), username, id)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, FromNetworkStatus(*net))
-	case http.MethodPatch:
-		var req NetworkParams
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		if err := h.svc.UpdateNetwork(r.Context(), username, id, req.toAPI()); err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	case http.MethodDelete:
-		if err := h.svc.DeleteNetwork(r.Context(), username, id); err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPatch, http.MethodDelete)
+	out := make([]UserStatus, len(users))
+	for i, u := range users {
+		out[i] = FromUserStatus(u)
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req CreateUserRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	u, err := h.svc.CreateUser(r.Context(), req.Username, req.Params.toAPI())
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, FromUser(*u))
+}
+
+func (h *handler) handleGetUser(w http.ResponseWriter, r *http.Request) {
+	st, err := h.svc.GetUser(r.Context(), r.PathValue("username"))
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, FromUserStatus(*st))
+}
+
+func (h *handler) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	var req UserParams
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if err := h.svc.UpdateUser(r.Context(), r.PathValue("username"), req.toAPI()); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.DeleteUser(r.Context(), r.PathValue("username")); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) handleListNetworks(w http.ResponseWriter, r *http.Request) {
+	nets, err := h.svc.ListNetworks(r.Context(), r.PathValue("username"))
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	out := make([]NetworkStatus, len(nets))
+	for i, n := range nets {
+		out[i] = FromNetworkStatus(n)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) handleCreateNetwork(w http.ResponseWriter, r *http.Request) {
+	var req NetworkParams
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	net, err := h.svc.CreateNetwork(r.Context(), r.PathValue("username"), req.toAPI())
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, FromNetwork(*net))
+}
+
+func (h *handler) handleGetNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	net, err := h.svc.GetNetwork(r.Context(), r.PathValue("username"), id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, FromNetworkStatus(*net))
+}
+
+func (h *handler) handleUpdateNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	var req NetworkParams
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if err := h.svc.UpdateNetwork(r.Context(), r.PathValue("username"), id, req.toAPI()); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) handleDeleteNetwork(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteNetwork(r.Context(), r.PathValue("username"), id); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) handleLogs(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	q := r.URL.Query()
 
 	var limit int
@@ -337,28 +357,34 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func (h *handler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+// ServiceErrorStatus maps an adminapi service error to its HTTP status code
+// and machine-readable error code.
+func ServiceErrorStatus(err error) (status int, code string) {
 	switch {
 	case errors.Is(err, adminapi.ErrNotFound):
-		writeError(w, http.StatusNotFound, CodeNotFound, err.Error())
+		return http.StatusNotFound, CodeNotFound
 	case errors.Is(err, adminapi.ErrForbidden):
 		// Checked before ErrInvalid because policy errors may unwrap to both.
-		writeError(w, http.StatusForbidden, CodeForbidden, err.Error())
+		return http.StatusForbidden, CodeForbidden
 	case errors.Is(err, adminapi.ErrInvalid):
-		writeError(w, http.StatusBadRequest, CodeInvalid, err.Error())
+		return http.StatusBadRequest, CodeInvalid
 	case errors.Is(err, adminapi.ErrUnauthorized):
-		writeError(w, http.StatusUnauthorized, CodeUnauthorized, err.Error())
+		return http.StatusUnauthorized, CodeUnauthorized
 	case errors.Is(err, adminapi.ErrNotImplemented):
-		writeError(w, http.StatusNotImplemented, CodeNotImplemented, err.Error())
+		return http.StatusNotImplemented, CodeNotImplemented
 	default:
-		h.logger.Error("admin API request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		writeError(w, http.StatusInternalServerError, CodeInternal, "internal server error")
+		return http.StatusInternalServerError, CodeInternal
 	}
 }
 
-func writeMethodNotAllowed(w http.ResponseWriter, allowed ...string) {
-	w.Header().Set("Allow", strings.Join(allowed, ", "))
-	writeError(w, http.StatusMethodNotAllowed, CodeInvalid, "method not allowed")
+func (h *handler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	status, code := ServiceErrorStatus(err)
+	if status == http.StatusInternalServerError {
+		h.logger.Error("admin API request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		writeError(w, status, code, "internal server error")
+		return
+	}
+	writeError(w, status, code, err.Error())
 }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {

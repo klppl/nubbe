@@ -26,10 +26,10 @@ func init() {
 // registerPluginUIRoutes registers the web routes of the pluginui area.
 func (s *server) registerPluginUIRoutes() {
 	for _, base := range []string{"/users/{username}/plugins", "/users/{username}/networks/{id}/plugins"} {
-		s.mux.Handle("POST "+base+"/{plugin}/actions/{action}", s.requireAuth(http.HandlerFunc(s.handleUserPluginActionPost)))
+		s.handleAuth("POST "+base+"/{plugin}/actions/{action}", s.handleUserPluginActionPost)
 	}
-	s.mux.Handle("GET /server/plugins/{plugin}", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPluginPage))))
-	s.mux.Handle("POST /server/plugins/{plugin}/actions/{action}", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleServerPluginActionPost))))
+	s.handleAdmin("GET /server/plugins/{plugin}", s.handleServerPluginPage)
+	s.handleAdmin("POST /server/plugins/{plugin}/actions/{action}", s.handleServerPluginActionPost)
 }
 
 // flashStore keeps one message per session, shown by the next page load.

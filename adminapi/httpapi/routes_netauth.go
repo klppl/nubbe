@@ -1,100 +1,93 @@
 package httpapi
 
-import (
-	"net/http"
-	"strconv"
-)
+import "net/http"
 
 func (h *handler) registerNetAuthRoutes(mux *http.ServeMux) {
 	network := "/v1/users/{username}/networks/{id}"
-	mux.HandleFunc(network+"/sasl", h.handleSASL)
-	mux.HandleFunc(network+"/cert", h.handleCert)
-	mux.HandleFunc(network+"/reconnect", h.handleReconnect)
+	mux.HandleFunc("GET "+network+"/sasl", h.handleGetSASL)
+	mux.HandleFunc("PUT "+network+"/sasl", h.handleSetSASL)
+	mux.HandleFunc("DELETE "+network+"/sasl", h.handleResetSASL)
+	mux.HandleFunc("GET "+network+"/cert", h.handleGetCert)
+	mux.HandleFunc("POST "+network+"/cert", h.handleGenerateCert)
+	mux.HandleFunc("POST "+network+"/reconnect", h.handleReconnect)
 	devices := "/v1/users/{username}/device-certificates"
-	mux.HandleFunc(devices, h.handleDeviceCertificates)
-	mux.HandleFunc(devices+"/{id}", h.handleDeviceCertificate)
+	mux.HandleFunc("GET "+devices, h.handleDeviceCertificates)
+	mux.HandleFunc("DELETE "+devices+"/{id}", h.handleDeviceCertificate)
 }
 
-func netAuthID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, CodeInvalid, "invalid id")
-		return 0, false
-	}
-	return id, true
-}
-
-func (h *handler) handleSASL(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+func (h *handler) handleGetSASL(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
-	ctx, user := r.Context(), r.PathValue("username")
-	switch r.Method {
-	case http.MethodGet:
-		status, err := h.svc.GetNetworkSASL(ctx, user, id)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, (*SASLStatus)(status))
-	case http.MethodPut:
-		var req SetSASLPlainRequest
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		if req.Username == nil || req.Password == nil {
-			writeError(w, http.StatusBadRequest, CodeInvalid, "username and password are required")
-			return
-		}
-		mechanism := req.Mechanism
-		if mechanism == "" {
-			mechanism = "PLAIN"
-		}
-		h.writeNetAuthAction(w, r, h.svc.SetNetworkSASLPassword(ctx, user, id, mechanism, *req.Username, *req.Password))
-	case http.MethodDelete:
-		h.writeNetAuthAction(w, r, h.svc.ResetNetworkSASL(ctx, user, id))
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPut, http.MethodDelete)
+	status, err := h.svc.GetNetworkSASL(r.Context(), r.PathValue("username"), id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, (*SASLStatus)(status))
 }
 
-func (h *handler) handleCert(w http.ResponseWriter, r *http.Request) {
-	id, ok := netAuthID(w, r)
+func (h *handler) handleSetSASL(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
-	ctx, user := r.Context(), r.PathValue("username")
-	switch r.Method {
-	case http.MethodGet:
-		fp, err := h.svc.NetworkCertFingerprints(ctx, user, id)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, (*CertFingerprints)(fp))
-	case http.MethodPost:
-		var req GenerateCertRequest
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		fp, err := h.svc.GenerateNetworkCert(ctx, user, id, req.KeyType, req.Bits)
-		if err != nil {
-			h.writeServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, (*CertFingerprints)(fp))
-	default:
-		writeMethodNotAllowed(w, http.MethodGet, http.MethodPost)
+	var req SetSASLPlainRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
 	}
+	if req.Username == nil || req.Password == nil {
+		writeError(w, http.StatusBadRequest, CodeInvalid, "username and password are required")
+		return
+	}
+	mechanism := req.Mechanism
+	if mechanism == "" {
+		mechanism = "PLAIN"
+	}
+	h.writeNetAuthAction(w, r, h.svc.SetNetworkSASLPassword(r.Context(), r.PathValue("username"), id, mechanism, *req.Username, *req.Password))
+}
+
+func (h *handler) handleResetSASL(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	h.writeNetAuthAction(w, r, h.svc.ResetNetworkSASL(r.Context(), r.PathValue("username"), id))
+}
+
+func (h *handler) handleGetCert(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	fp, err := h.svc.NetworkCertFingerprints(r.Context(), r.PathValue("username"), id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, (*CertFingerprints)(fp))
+}
+
+func (h *handler) handleGenerateCert(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseNetworkID(w, r)
+	if !ok {
+		return
+	}
+	var req GenerateCertRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	fp, err := h.svc.GenerateNetworkCert(r.Context(), r.PathValue("username"), id, req.KeyType, req.Bits)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, (*CertFingerprints)(fp))
 }
 
 func (h *handler) handleReconnect(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, http.MethodPost)
-		return
-	}
-	id, ok := netAuthID(w, r)
+	id, ok := parseNetworkID(w, r)
 	if !ok {
 		return
 	}
@@ -102,10 +95,6 @@ func (h *handler) handleReconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleDeviceCertificates(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	certs, err := h.svc.ListDeviceCertificates(r.Context(), r.PathValue("username"))
 	if err != nil {
 		h.writeServiceError(w, r, err)
@@ -119,11 +108,7 @@ func (h *handler) handleDeviceCertificates(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *handler) handleDeviceCertificate(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodDelete {
-		writeMethodNotAllowed(w, http.MethodDelete)
-		return
-	}
-	id, ok := netAuthID(w, r)
+	id, ok := parsePositiveID(w, r, "invalid id")
 	if !ok {
 		return
 	}

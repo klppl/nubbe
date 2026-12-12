@@ -33,7 +33,7 @@ func formatActionResult(w io.Writer, format, text string, jsonObj any) error {
 
 func formatServerStatus(w io.Writer, format string, st *adminapi.ServerStatus) error {
 	if format == "json" {
-		return writeIndentedJSON(w, httpapi.FromServerStatus(st))
+		return writeIndentedJSON(w, httpapi.FromServerStatus(*st))
 	}
 	tw := newTabWriter(w)
 	fmt.Fprintf(tw, "Hostname:\t%s\n", st.Hostname)

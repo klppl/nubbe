@@ -10,10 +10,6 @@ type serverPluginLoadRequest struct {
 }
 
 func (h *handler) handleServerPluginCatalog(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, http.MethodGet)
-		return
-	}
 	out, err := h.svc.ListServerPlugins(r.Context())
 	if err != nil {
 		h.writeServiceError(w, r, err)
@@ -34,23 +30,20 @@ func (h *handler) handleServerPluginLoad(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handler) handleServerPluginChange(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	var err error
-	switch r.Method {
-	case http.MethodPut:
-		var cfg map[string][]string
-		if !decodeJSONBody(w, r, &cfg) {
-			return
-		}
-		err = h.svc.UpdateServerPluginConfig(r.Context(), name, cfg)
-	case http.MethodDelete:
-		err = h.svc.UnloadServerPlugin(r.Context(), name)
-	default:
-		writeMethodNotAllowed(w, http.MethodPut+", "+http.MethodDelete)
+func (h *handler) handleServerPluginUpdate(w http.ResponseWriter, r *http.Request) {
+	var cfg map[string][]string
+	if !decodeJSONBody(w, r, &cfg) {
 		return
 	}
-	if err != nil {
+	if err := h.svc.UpdateServerPluginConfig(r.Context(), r.PathValue("name"), cfg); err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) handleServerPluginUnload(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.UnloadServerPlugin(r.Context(), r.PathValue("name")); err != nil {
 		h.writeServiceError(w, r, err)
 		return
 	}

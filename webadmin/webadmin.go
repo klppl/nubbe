@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/klppl/nubbe/adminapi"
+	"github.com/klppl/nubbe/adminapi/httpapi"
 )
 
 const (
@@ -142,6 +144,14 @@ func (s *server) url(p string) string {
 	return s.prefix + p
 }
 
+func (s *server) handleAuth(pattern string, fn http.HandlerFunc) {
+	s.mux.Handle(pattern, s.requireAuth(fn))
+}
+
+func (s *server) handleAdmin(pattern string, fn http.HandlerFunc) {
+	s.mux.Handle(pattern, s.requireAuth(s.requireAdmin(fn)))
+}
+
 func (s *server) registerRoutes(staticHandler http.Handler) {
 	// Static assets (no auth required so login page can load CSS and htmx).
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler))
@@ -149,54 +159,54 @@ func (s *server) registerRoutes(staticHandler http.Handler) {
 	// Authentication.
 	s.mux.HandleFunc("GET /login", s.handleLoginGet)
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
-	s.mux.Handle("POST /logout", s.requireAuth(http.HandlerFunc(s.handleLogoutPost)))
+	s.handleAuth("POST /logout", s.handleLogoutPost)
 
 	// Dashboard and htmx live status polling.
-	s.mux.Handle("GET /{$}", s.requireAuth(http.HandlerFunc(s.handleDashboard)))
-	s.mux.Handle("GET /fragments/status", s.requireAuth(http.HandlerFunc(s.handleStatusFragment)))
+	s.handleAuth("GET /{$}", s.handleDashboard)
+	s.handleAuth("GET /fragments/status", s.handleStatusFragment)
 
 	// Users (admin only for list/create/delete; admin or self for edit).
-	s.mux.Handle("GET /users", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUsersList))))
-	s.mux.Handle("GET /users/new", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUserNewGet))))
-	s.mux.Handle("POST /users", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUserCreatePost))))
-	s.mux.Handle("GET /users/{username}/edit", s.requireAuth(http.HandlerFunc(s.handleUserEditGet)))
-	s.mux.Handle("POST /users/{username}/edit", s.requireAuth(http.HandlerFunc(s.handleUserEditPost)))
-	s.mux.Handle("POST /users/{username}/delete", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUserDeletePost))))
+	s.handleAdmin("GET /users", s.handleUsersList)
+	s.handleAdmin("GET /users/new", s.handleUserNewGet)
+	s.handleAdmin("POST /users", s.handleUserCreatePost)
+	s.handleAuth("GET /users/{username}/edit", s.handleUserEditGet)
+	s.handleAuth("POST /users/{username}/edit", s.handleUserEditPost)
+	s.handleAdmin("POST /users/{username}/delete", s.handleUserDeletePost)
 
 	if _, ok := s.svc.(adminapi.BrowserTwoFactor); ok {
-		s.mux.Handle("GET /users/{username}/two-factor", s.requireAuth(http.HandlerFunc(s.handleTwoFactor)))
-		s.mux.Handle("POST /users/{username}/two-factor/enroll", s.requireAuth(http.HandlerFunc(s.handleTOTPEnroll)))
-		s.mux.Handle("POST /users/{username}/two-factor/confirm", s.requireAuth(http.HandlerFunc(s.handleTOTPConfirm)))
-		s.mux.Handle("POST /users/{username}/two-factor/reset", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleTOTPReset))))
+		s.handleAuth("GET /users/{username}/two-factor", s.handleTwoFactor)
+		s.handleAuth("POST /users/{username}/two-factor/enroll", s.handleTOTPEnroll)
+		s.handleAuth("POST /users/{username}/two-factor/confirm", s.handleTOTPConfirm)
+		s.handleAdmin("POST /users/{username}/two-factor/reset", s.handleTOTPReset)
 	}
-	s.mux.Handle("GET /users/{username}/config", s.requireAuth(http.HandlerFunc(s.handleAccountConfig)))
-	s.mux.Handle("GET /users/{username}/config/export", s.requireAuth(http.HandlerFunc(s.handleExportAccountConfig)))
-	s.mux.Handle("POST /users/{username}/config/{stage}", s.requireAuth(http.HandlerFunc(s.handleImportAccountConfig)))
-	s.mux.Handle("GET /users/{username}/app-passwords", s.requireAuth(http.HandlerFunc(s.handleAppPasswords)))
-	s.mux.Handle("POST /users/{username}/app-passwords", s.requireAuth(http.HandlerFunc(s.handleCreateAppPassword)))
-	s.mux.Handle("POST /users/{username}/app-passwords/{id}/revoke", s.requireAuth(http.HandlerFunc(s.handleRevokeAppPassword)))
-	s.mux.Handle("GET /users/{username}/sessions", s.requireAuth(http.HandlerFunc(s.handleSessions)))
-	s.mux.Handle("POST /users/{username}/sessions/{session}", s.requireAuth(http.HandlerFunc(s.handleRevokeSession)))
+	s.handleAuth("GET /users/{username}/config", s.handleAccountConfig)
+	s.handleAuth("GET /users/{username}/config/export", s.handleExportAccountConfig)
+	s.handleAuth("POST /users/{username}/config/{stage}", s.handleImportAccountConfig)
+	s.handleAuth("GET /users/{username}/app-passwords", s.handleAppPasswords)
+	s.handleAuth("POST /users/{username}/app-passwords", s.handleCreateAppPassword)
+	s.handleAuth("POST /users/{username}/app-passwords/{id}/revoke", s.handleRevokeAppPassword)
+	s.handleAuth("GET /users/{username}/sessions", s.handleSessions)
+	s.handleAuth("POST /users/{username}/sessions/{session}", s.handleRevokeSession)
 
-	s.mux.Handle("GET /users/{username}/uploads", s.requireAuth(http.HandlerFunc(s.handleUploads)))
-	s.mux.Handle("POST /users/{username}/uploads/{upload}", s.requireAuth(http.HandlerFunc(s.handleDeleteUpload)))
-	s.mux.Handle("GET /server/audit", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleAudit))))
-	s.mux.Handle("GET /server/history-usage", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleHistoryUsage))))
-	s.mux.Handle("GET /users/{username}/history-usage", s.requireAuth(http.HandlerFunc(s.handleHistoryUsage)))
-	s.mux.Handle("GET /server/uploads", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleUploads))))
+	s.handleAuth("GET /users/{username}/uploads", s.handleUploads)
+	s.handleAuth("POST /users/{username}/uploads/{upload}", s.handleDeleteUpload)
+	s.handleAdmin("GET /server/audit", s.handleAudit)
+	s.handleAdmin("GET /server/history-usage", s.handleHistoryUsage)
+	s.handleAuth("GET /users/{username}/history-usage", s.handleHistoryUsage)
+	s.handleAdmin("GET /server/uploads", s.handleUploads)
 
 	// Networks (admin or self).
-	s.mux.Handle("GET /users/{username}/networks", s.requireAuth(http.HandlerFunc(s.handleNetworksList)))
-	s.mux.Handle("GET /users/{username}/networks/new", s.requireAuth(http.HandlerFunc(s.handleNetworkNewGet)))
-	s.mux.Handle("POST /users/{username}/networks", s.requireAuth(http.HandlerFunc(s.handleNetworkCreatePost)))
-	s.mux.Handle("GET /users/{username}/networks/{id}/edit", s.requireAuth(http.HandlerFunc(s.handleNetworkEditGet)))
-	s.mux.Handle("POST /users/{username}/networks/{id}/edit", s.requireAuth(http.HandlerFunc(s.handleNetworkEditPost)))
-	s.mux.Handle("POST /users/{username}/networks/{id}/perform", s.requireAuth(http.HandlerFunc(s.handleNetworkPerformPost)))
-	s.mux.Handle("POST /users/{username}/networks/{id}/delete", s.requireAuth(http.HandlerFunc(s.handleNetworkDeletePost)))
+	s.handleAuth("GET /users/{username}/networks", s.handleNetworksList)
+	s.handleAuth("GET /users/{username}/networks/new", s.handleNetworkNewGet)
+	s.handleAuth("POST /users/{username}/networks", s.handleNetworkCreatePost)
+	s.handleAuth("GET /users/{username}/networks/{id}/edit", s.handleNetworkEditGet)
+	s.handleAuth("POST /users/{username}/networks/{id}/edit", s.handleNetworkEditPost)
+	s.handleAuth("POST /users/{username}/networks/{id}/perform", s.handleNetworkPerformPost)
+	s.handleAuth("POST /users/{username}/networks/{id}/delete", s.handleNetworkDeletePost)
 
 	// Logs (admin only).
-	s.mux.Handle("GET /logs", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleLogs))))
-	s.mux.Handle("GET /fragments/logs", s.requireAuth(s.requireAdmin(http.HandlerFunc(s.handleLogsFragment))))
+	s.handleAdmin("GET /logs", s.handleLogs)
+	s.handleAdmin("GET /fragments/logs", s.handleLogsFragment)
 
 	// Feature areas (each in its own file).
 	s.registerChannelRoutes()
@@ -363,6 +373,23 @@ func canAccessUser(current *adminapi.User, targetUsername string) bool {
 	return current.Admin || current.Username == targetUsername
 }
 
+// parseNetworkTarget authorizes access to the route's {username} and parses its
+// positive {id} path parameter. On failure it renders the appropriate error page.
+func (s *server) parseNetworkTarget(w http.ResponseWriter, r *http.Request, forbiddenMsg string) (string, int64, bool) {
+	ac := getAuthContext(r)
+	target := r.PathValue("username")
+	if !canAccessUser(ac.user, target) {
+		s.renderError(w, r, http.StatusForbidden, forbiddenMsg)
+		return "", 0, false
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.renderError(w, r, http.StatusBadRequest, "Invalid network ID.")
+		return "", 0, false
+	}
+	return target, id, true
+}
+
 func (s *server) sessionFromRequest(r *http.Request) (*session, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil || c.Value == "" {
@@ -450,18 +477,24 @@ func remoteIP(r *http.Request) string {
 }
 
 func mapServiceError(err error) (status int, msg string) {
-	switch {
-	case errors.Is(err, adminapi.ErrUnauthorized):
-		return http.StatusUnauthorized, "Authentication failed."
-	case errors.Is(err, adminapi.ErrForbidden):
-		return http.StatusForbidden, "You do not have permission to perform this action."
-	case errors.Is(err, adminapi.ErrNotFound):
-		return http.StatusNotFound, "The requested resource was not found."
-	case errors.Is(err, adminapi.ErrInvalid):
+	status, _ = httpapi.ServiceErrorStatus(err)
+	switch status {
+	case http.StatusUnauthorized:
+		return status, "Authentication failed."
+	case http.StatusForbidden:
+		return status, "You do not have permission to perform this action."
+	case http.StatusNotFound:
+		return status, "The requested resource was not found."
+	case http.StatusBadRequest:
 		if err == adminapi.ErrInvalid || err.Error() == "" {
-			return http.StatusBadRequest, "Invalid request."
+			return status, "Invalid request."
 		}
-		return http.StatusBadRequest, err.Error()
+		return status, err.Error()
+	case http.StatusNotImplemented:
+		if err == adminapi.ErrNotImplemented || err.Error() == "" {
+			return status, "This feature is not available."
+		}
+		return status, err.Error()
 	default:
 		return http.StatusInternalServerError, "An internal server error occurred."
 	}
