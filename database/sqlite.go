@@ -1508,8 +1508,12 @@ func (db *SqliteDB) ListMessages(ctx context.Context, networkID int64, name stri
 }
 
 func (db *SqliteDB) DeleteMessagesBefore(ctx context.Context, before time.Time) error {
-	_, err := db.db.ExecContext(ctx, "DELETE FROM Message WHERE time < ?", sqliteTime{before})
-	return err
+	return db.deleteMessagesBefore(ctx, before, deleteMessagesBatchSize)
+}
+
+func (db *SqliteDB) deleteMessagesBefore(ctx context.Context, before time.Time, batchSize int) error {
+	const query = `DELETE FROM Message WHERE id IN (SELECT id FROM Message WHERE time < ? LIMIT ?)`
+	return deleteMessagesBeforeBatched(ctx, db.db, query, sqliteTime{before}, batchSize)
 }
 
 var ftsQueryTokenEscaper = strings.NewReplacer(`"`, `""`)

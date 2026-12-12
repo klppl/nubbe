@@ -171,6 +171,7 @@ CREATE TABLE "Message" (
 );
 CREATE INDEX MessageMsgIDIndex ON "Message"(target, md5(msgid)) WHERE msgid IS NOT NULL;
 CREATE INDEX "MessageIndex" ON "Message" (target, time);
+CREATE INDEX MessageTimeIndex ON "Message" (time);
 CREATE INDEX "Message_target_index" ON "MessageTarget" (target);
 CREATE INDEX "MessageSearchIndex" ON "Message" USING GIN (text_search);
 

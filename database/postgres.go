@@ -1240,8 +1240,12 @@ func (db *PostgresDB) ListMessages(ctx context.Context, networkID int64, name st
 }
 
 func (db *PostgresDB) DeleteMessagesBefore(ctx context.Context, before time.Time) error {
-	_, err := db.db.ExecContext(ctx, `DELETE FROM "Message" WHERE time < $1`, before)
-	return err
+	return db.deleteMessagesBefore(ctx, before, deleteMessagesBatchSize)
+}
+
+func (db *PostgresDB) deleteMessagesBefore(ctx context.Context, before time.Time, batchSize int) error {
+	const query = `DELETE FROM "Message" WHERE id IN (SELECT id FROM "Message" WHERE time < $1 LIMIT $2)`
+	return deleteMessagesBeforeBatched(ctx, db.db, query, before, batchSize)
 }
 
 var postgresNetworksTotalDesc = prometheus.NewDesc("nubbe_networks_total", "Number of networks", []string{"hostname"}, nil)

@@ -162,7 +162,7 @@ CREATE TABLE Message (
 
 CREATE INDEX MessageMsgIDIndex ON Message(target, msgid) WHERE msgid IS NOT NULL;
 CREATE INDEX MessageIndex ON Message(target, time);
-CREATE INDEX Message_target_index ON Message(target);
+CREATE INDEX MessageTimeIndex ON Message(time);
 
 CREATE TABLE MessageTarget (
 	id INTEGER PRIMARY KEY,

@@ -1,6 +1,34 @@
 package database
 
-import "strings"
+import (
+	"context"
+	"database/sql"
+	"strings"
+)
+
+const deleteMessagesBatchSize = 5000
+
+func deleteMessagesBeforeBatched(ctx context.Context, db *sql.DB, query string, before any, batchSize int) error {
+	if batchSize <= 0 {
+		batchSize = deleteMessagesBatchSize
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		res, err := db.ExecContext(ctx, query, before, batchSize)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n < int64(batchSize) {
+			return nil
+		}
+	}
+}
 
 func startsHexColor(s string) bool {
 	if len(s) < 6 {

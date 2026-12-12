@@ -75,6 +75,7 @@ func TestSqliteMigrations(t *testing.T) {
 	testBuffextrasRoundTrip(t, db)
 	testPendingNetworkCertRoundTrip(t, db)
 	testNetworkSTSRoundTrip(t, db)
+	assertSqliteMessageIndexes(t, db.db)
 }
 
 func TestSqliteMessageIDsAfterRetention(t *testing.T) {
@@ -322,9 +323,158 @@ func undoMigration(t *testing.T, migration string) []string {
 			undo = append(undo, "DROP INDEX "+f[2])
 		case len(f) >= 4 && strings.EqualFold(f[0]+" "+f[1]+" "+f[2], "CREATE UNIQUE INDEX"):
 			undo = append(undo, "DROP INDEX "+f[3])
+		case len(f) >= 3 && strings.EqualFold(f[0]+" "+f[1], "DROP INDEX"):
+			// Recreated by earlier migrations when re-upgrading.
 		default:
 			t.Fatalf("cannot undo migration statement %q", stmts[i])
 		}
 	}
 	return undo
+}
+
+func assertSqliteMessageIndexes(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	hasIndex := func(name string) bool {
+		var count int
+		if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&count); err != nil {
+			t.Fatalf("query sqlite_master for %s: %v", name, err)
+		}
+		return count == 1
+	}
+	if !hasIndex("MessageTimeIndex") {
+		t.Fatalf("expected MessageTimeIndex to exist")
+	}
+	if hasIndex("Message_target_index") {
+		t.Fatalf("expected redundant Message_target_index to be dropped")
+	}
+	if !hasIndex("MessageIndex") {
+		t.Fatalf("expected MessageIndex to exist")
+	}
+
+	// Verify the retention query plan uses MessageTimeIndex.
+	rows, err := sqlDB.Query(`EXPLAIN QUERY PLAN SELECT id FROM Message WHERE time < ? LIMIT ?`, "2026-01-01T00:00:00.000Z", 5000)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan query plan: %v", err)
+		}
+		plan.WriteString(detail)
+		plan.WriteByte('\n')
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("query plan rows: %v", err)
+	}
+	if !strings.Contains(plan.String(), "MessageTimeIndex") {
+		t.Fatalf("expected query plan to use MessageTimeIndex, got:\n%s", plan.String())
+	}
+}
+
+func TestSqliteMessageIndexesFreshAndUpgraded(t *testing.T) {
+	t.Run("fresh", func(t *testing.T) {
+		db, err := OpenTempSqliteDB()
+		if err != nil {
+			t.Fatalf("OpenTempSqliteDB: %v", err)
+		}
+		defer db.Close()
+		assertSqliteMessageIndexes(t, db.(*SqliteDB).db)
+	})
+
+	t.Run("upgraded_from_previous", func(t *testing.T) {
+		sqlDB, err := sql.Open(sqliteDriver, ":memory:?"+sqliteOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		db := &SqliteDB{db: sqlDB}
+		defer db.Close()
+
+		// Simulate a DB at the version just before adding MessageTimeIndex / dropping Message_target_index.
+		prevSchema := strings.Replace(sqliteSchema, "CREATE INDEX MessageTimeIndex ON Message(time);", "CREATE INDEX Message_target_index ON Message(target);", 1)
+		if _, err := sqlDB.Exec(prevSchema); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sqlDB.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(sqliteMigrations)-1)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.upgrade(); err != nil {
+			t.Fatalf("upgrade: %v", err)
+		}
+		assertSqliteMessageIndexes(t, sqlDB)
+	})
+}
+
+func TestSqliteDeleteMessagesBeforeBatched(t *testing.T) {
+	db, err := OpenTempSqliteDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sdb := db.(*SqliteDB)
+
+	ctx := context.Background()
+	user := &User{Username: "alice"}
+	if err := db.StoreUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	network := NewNetwork("irc+insecure://localhost")
+	if err := db.StoreNetwork(ctx, user.ID, network); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	msgs := make([]*irc.Message, 25)
+	for i := range msgs {
+		msgs[i] = &irc.Message{
+			Tags:    irc.Tags{"time": base.Add(time.Duration(i) * time.Minute).Format(sqliteTimeLayout)},
+			Prefix:  &irc.Prefix{Name: "bob"},
+			Command: "PRIVMSG",
+			Params:  []string{"#c", fmt.Sprintf("msg-%02d needle", i)},
+		}
+	}
+	if _, err := db.StoreMessages(ctx, network.ID, "#c", msgs); err != nil {
+		t.Fatal(err)
+	}
+
+	// Delete first 20 messages in batches of 7 (3 batches: 7, 7, 6).
+	cutoff := base.Add(20 * time.Minute)
+	if err := sdb.deleteMessagesBefore(ctx, cutoff, 7); err != nil {
+		t.Fatalf("deleteMessagesBefore: %v", err)
+	}
+
+	got, err := db.ListMessages(ctx, network.ID, "#c", &MessageOptions{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 {
+		t.Fatalf("remaining messages = %d, want 5", len(got))
+	}
+	if got[0].Params[1] != "msg-20 needle" || got[4].Params[1] != "msg-24 needle" {
+		t.Fatalf("unexpected remaining messages: first=%q last=%q", got[0].Params[1], got[4].Params[1])
+	}
+
+	// FTS index must also reflect the batched deletes.
+	found, err := db.ListMessages(ctx, network.ID, "#c", &MessageOptions{Text: "needle", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 5 {
+		t.Fatalf("FTS remaining messages = %d, want 5", len(found))
+	}
+
+	// Canceled context returns error without deleting remaining rows.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := sdb.deleteMessagesBefore(cancelCtx, base.Add(time.Hour), 7); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	got, err = db.ListMessages(ctx, network.ID, "#c", &MessageOptions{Limit: 100})
+	if err != nil || len(got) != 5 {
+		t.Fatalf("after canceled delete: len=%d err=%v, want 5", len(got), err)
+	}
 }
