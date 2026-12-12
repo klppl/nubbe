@@ -1067,16 +1067,7 @@ func printPerformList(ctx *serviceContext, netName string, redacted []string) {
 }
 
 func handleServiceNetworkPerformList(ctx *serviceContext, params []string) error {
-	var netName string
-	fs := newFlagSet()
-	fs.StringVar(&netName, "network", "", "")
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-	net, err := getNetworkFromFlag(ctx, netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -1085,18 +1076,16 @@ func handleServiceNetworkPerformList(ctx *serviceContext, params []string) error
 }
 
 func handleServiceNetworkPerformAdd(ctx *serviceContext, params []string) error {
-	var netName string
 	var index int
-	fs := newFlagSet()
-	fs.StringVar(&netName, "network", "", "")
+	fs := newSelectNetworkFlagSet()
 	fs.IntVar(&index, "index", 0, "")
-	if err := fs.Parse(params); err != nil {
+	if err := fs.parse(params, anyArgs); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
 		return fmt.Errorf("usage: network perform add [-network name] [-index N] <command>")
 	}
-	net, err := getNetworkFromFlag(ctx, netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}
@@ -1121,10 +1110,8 @@ func handleServiceNetworkPerformAdd(ctx *serviceContext, params []string) error 
 }
 
 func handleServiceNetworkPerformRemove(ctx *serviceContext, params []string) error {
-	var netName string
-	fs := newFlagSet()
-	fs.StringVar(&netName, "network", "", "")
-	if err := fs.Parse(params); err != nil {
+	fs := newSelectNetworkFlagSet()
+	if err := fs.parse(params, anyArgs); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -1134,7 +1121,7 @@ func handleServiceNetworkPerformRemove(ctx *serviceContext, params []string) err
 	if err != nil || n < 1 {
 		return fmt.Errorf("invalid index %q (expected 1-based number)", fs.Arg(0))
 	}
-	net, err := getNetworkFromFlag(ctx, netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}
@@ -1151,10 +1138,8 @@ func handleServiceNetworkPerformRemove(ctx *serviceContext, params []string) err
 }
 
 func handleServiceNetworkPerformMove(ctx *serviceContext, params []string) error {
-	var netName string
-	fs := newFlagSet()
-	fs.StringVar(&netName, "network", "", "")
-	if err := fs.Parse(params); err != nil {
+	fs := newSelectNetworkFlagSet()
+	if err := fs.parse(params, anyArgs); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {
@@ -1168,7 +1153,7 @@ func handleServiceNetworkPerformMove(ctx *serviceContext, params []string) error
 	if err != nil || to < 1 {
 		return fmt.Errorf("invalid destination index %q (expected 1-based number)", fs.Arg(1))
 	}
-	net, err := getNetworkFromFlag(ctx, netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}
@@ -1186,16 +1171,7 @@ func handleServiceNetworkPerformMove(ctx *serviceContext, params []string) error
 }
 
 func handleServiceNetworkPerformClear(ctx *serviceContext, params []string) error {
-	var netName string
-	fs := newFlagSet()
-	fs.StringVar(&netName, "network", "", "")
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-	net, err := getNetworkFromFlag(ctx, netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -1214,6 +1190,83 @@ func sendCertfpFingerprints(ctx *serviceContext, fp *adminapi.CertFingerprints) 
 	ctx.print("SHA-512 fingerprint: " + fp.SHA512)
 }
 
+// selectNetworkFlagSet is the flag set of a BouncerServ command that acts on one
+// network: the one named with -network, or else the client's network.
+type selectNetworkFlagSet struct {
+	*flag.FlagSet
+	networkName *string
+}
+
+func newSelectNetworkFlagSet() *selectNetworkFlagSet {
+	fs := newFlagSet()
+	return &selectNetworkFlagSet{
+		FlagSet:     fs,
+		networkName: fs.String("network", "", "select a network"),
+	}
+}
+
+// anyArgs makes selectNetworkFlagSet.parse accept any number of arguments.
+const anyArgs = -1
+
+// parse parses params and checks that exactly nargs positional arguments
+// remain (any number with anyArgs). names, if given, describe the
+// arguments in the error message.
+func (fs *selectNetworkFlagSet) parse(params []string, nargs int, names ...string) error {
+	if err := fs.Parse(params); err != nil {
+		return err
+	}
+	if nargs != anyArgs {
+		return checkArgCount(fs.Args(), nargs, names...)
+	}
+	return nil
+}
+
+// network returns the selected network.
+func (fs *selectNetworkFlagSet) network(ctx *serviceContext) (*network, error) {
+	return getNetworkFromFlag(ctx, *fs.networkName)
+}
+
+// parseNetwork is parse followed by network.
+func (fs *selectNetworkFlagSet) parseNetwork(ctx *serviceContext, params []string, nargs int, names ...string) (*network, error) {
+	if err := fs.parse(params, nargs, names...); err != nil {
+		return nil, err
+	}
+	return fs.network(ctx)
+}
+
+var numberWords = []string{"no", "one", "two", "three", "four"}
+
+// checkArgCount checks that args holds exactly n arguments, with the
+// wording BouncerServ uses for argument-count errors.
+func checkArgCount(args []string, n int, names ...string) error {
+	if len(args) == n {
+		return nil
+	}
+	if n == 0 {
+		return fmt.Errorf("unexpected argument: %v", args[0])
+	}
+	count := fmt.Sprint(n)
+	if n < len(numberWords) {
+		count = numberWords[n]
+	}
+	msg := "expected exactly " + count + " argument"
+	if n != 1 {
+		msg += "s"
+	}
+	if len(names) > 0 {
+		msg += ": " + joinWords(names)
+	}
+	return errors.New(msg)
+}
+
+// joinWords joins "a", "b" and "c" as "a, b and c".
+func joinWords(l []string) string {
+	if len(l) == 1 {
+		return l[0]
+	}
+	return strings.Join(l[:len(l)-1], ", ") + " and " + l[len(l)-1]
+}
+
 func getNetworkFromFlag(ctx *serviceContext, name string) (*network, error) {
 	if name == "" {
 		if ctx.network == nil {
@@ -1230,23 +1283,17 @@ func getNetworkFromFlag(ctx *serviceContext, name string) (*network, error) {
 }
 
 func handleServiceCertFPGenerate(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
+	fs := newSelectNetworkFlagSet()
 	keyType := fs.String("key-type", "rsa", "key type to generate (rsa, ecdsa, ed25519)")
 	bits := fs.Int("bits", 3072, "size of key to generate, meaningful only for RSA")
-
-	if err := fs.Parse(params); err != nil {
+	if err := fs.parse(params, 0); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-
 	if *bits <= 0 || *bits > certfp.MaxRSABits {
 		return fmt.Errorf("invalid value for -bits")
 	}
 
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}
@@ -1261,17 +1308,7 @@ func handleServiceCertFPGenerate(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceCertFPFingerprints(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
-
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -1288,17 +1325,7 @@ func handleServiceCertFPFingerprints(ctx *serviceContext, params []string) error
 }
 
 func handleServiceSASLStatus(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
-
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -1330,18 +1357,8 @@ func handleServiceSASLStatus(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceSASLSetPlain(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
-
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-
-	if fs.NArg() != 2 {
-		return fmt.Errorf("expected exactly 2 arguments")
-	}
-
-	net, err := getNetworkFromFlag(ctx, *netName)
+	fs := newSelectNetworkFlagSet()
+	net, err := fs.parseNetwork(ctx, params, 2, "the username", "the password")
 	if err != nil {
 		return err
 	}
@@ -1355,19 +1372,9 @@ func handleServiceSASLSetPlain(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceSASLSetSCRAM(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
+	fs := newSelectNetworkFlagSet()
 	sha512 := fs.Bool("sha512", false, "use SCRAM-SHA-512 instead of SCRAM-SHA-256")
-
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-
-	if fs.NArg() != 2 {
-		return fmt.Errorf("expected exactly 2 arguments")
-	}
-
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := fs.parseNetwork(ctx, params, 2, "the username", "the password")
 	if err != nil {
 		return err
 	}
@@ -1385,17 +1392,7 @@ func handleServiceSASLSetSCRAM(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceSASLReset(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
-
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -1419,7 +1416,7 @@ func serviceUserError(err error, username string) error {
 
 func handleUserStatus(ctx *serviceContext, params []string) error {
 	if len(params) > 1 {
-		return fmt.Errorf("expected 0 or 1 argument")
+		return fmt.Errorf("expected zero or one argument")
 	}
 
 	svc := ctx.adminService()

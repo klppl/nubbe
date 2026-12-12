@@ -12,7 +12,7 @@ func handleUserUploads(ctx *serviceContext, args []string) error {
 
 func handleServerUploads(ctx *serviceContext, args []string) error {
 	if len(args) != 0 {
-		return fmt.Errorf("unexpected argument %q", args[0])
+		return fmt.Errorf("unexpected argument: %v", args[0])
 	}
 	return printUploadUsage(ctx, "")
 }

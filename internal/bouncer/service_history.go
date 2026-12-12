@@ -21,15 +21,7 @@ const (
 )
 
 func handleServiceHistoryTargets(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "")
-	if err := fs.Parse(params); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := newSelectNetworkFlagSet().parseNetwork(ctx, params, 0)
 	if err != nil {
 		return err
 	}
@@ -48,12 +40,11 @@ func handleServiceHistoryTargets(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceHistorySearch(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "")
+	fs := newSelectNetworkFlagSet()
 	in := fs.String("in", "", "")
 	from := fs.String("from", "", "")
 	limit := fs.Int("limit", serviceHistorySearchLimit, "")
-	if err := fs.Parse(params); err != nil {
+	if err := fs.parse(params, anyArgs); err != nil {
 		return err
 	}
 	if *limit <= 0 || *limit > serviceHistorySearchMaxLimit {
@@ -63,7 +54,7 @@ func handleServiceHistorySearch(ctx *serviceContext, params []string) error {
 	if text == "" && *from == "" {
 		return fmt.Errorf("search text or -from is required")
 	}
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}
@@ -88,11 +79,10 @@ func handleServiceHistorySearch(ctx *serviceContext, params []string) error {
 }
 
 func handleServiceHistoryExport(ctx *serviceContext, params []string) error {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "")
+	fs := newSelectNetworkFlagSet()
 	format := fs.String("format", "text", "")
 	limit := fs.Int("limit", 0, "")
-	if err := fs.Parse(params); err != nil {
+	if err := fs.parse(params, anyArgs); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -102,7 +92,7 @@ func handleServiceHistoryExport(ctx *serviceContext, params []string) error {
 		return fmt.Errorf("-limit must be between 1 and %d", adminapi.MaxHistoryExport)
 	}
 	target := fs.Arg(0)
-	net, err := getNetworkFromFlag(ctx, *netName)
+	net, err := fs.network(ctx)
 	if err != nil {
 		return err
 	}

@@ -12,18 +12,11 @@ import (
 // IRC lines are too short for one.
 
 func certFPNetwork(ctx *serviceContext, params []string, extra func(fs flagSet)) (*network, error) {
-	fs := newFlagSet()
-	netName := fs.String("network", "", "select a network")
+	fs := newSelectNetworkFlagSet()
 	if extra != nil {
-		extra(fs)
+		extra(fs.FlagSet)
 	}
-	if err := fs.Parse(params); err != nil {
-		return nil, err
-	}
-	if fs.NArg() > 0 {
-		return nil, fmt.Errorf("unexpected argument: %v", fs.Arg(0))
-	}
-	return getNetworkFromFlag(ctx, *netName)
+	return fs.parseNetwork(ctx, params, 0)
 }
 
 func printCertInfo(ctx *serviceContext, label string, info *adminapi.CertInfo) {

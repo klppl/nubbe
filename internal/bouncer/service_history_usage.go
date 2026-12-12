@@ -13,7 +13,7 @@ func handleUserHistoryUsage(ctx *serviceContext, args []string) error {
 func handleServerHistoryUsage(ctx *serviceContext, args []string) error {
 	var expiry string
 	if len(args) > 1 {
-		return fmt.Errorf("unexpected argument %q", args[1])
+		return fmt.Errorf("unexpected argument: %v", args[1])
 	}
 	if len(args) == 1 {
 		expiry = args[0]
