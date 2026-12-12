@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/klppl/nubbe/plugin"
+	"github.com/klppl/nubbe/plugin/ircutil"
 	"github.com/klppl/nubbe/plugins/internal/lru"
 	"github.com/klppl/nubbe/xirc"
 	"golang.org/x/crypto/blowfish"
@@ -93,13 +94,9 @@ func (f *fish) getHost() plugin.Host {
 
 func targetKey(target string) string { return "key:" + xirc.CaseMappingRFC1459(target) }
 
-const defaultChannelTypes = "#&+!"
-
 func isChannel(target, channelTypes string) bool {
-	if channelTypes == "" {
-		channelTypes = defaultChannelTypes
-	}
-	return len(target) > 0 && strings.ContainsRune(channelTypes, rune(target[0]))
+	_, ok := ircutil.ChannelTarget(target, channelTypes, "")
+	return ok
 }
 
 func messageTarget(ev *plugin.MessageEvent, index int) string {
@@ -381,7 +378,7 @@ func (f *fish) startKeyExchange(user, network, nick string) (string, error) {
 	if !validTarget(nick) {
 		return "", fmt.Errorf("invalid nick %q", nick)
 	}
-	if isChannel(nick, defaultChannelTypes) {
+	if isChannel(nick, ircutil.DefaultChannelTypes) {
 		return "", fmt.Errorf("FiSH key exchange requires a nick")
 	}
 	if !f.queue(exchange{user: user, network: network, peer: nick, command: "start"}) {
