@@ -104,8 +104,9 @@ docker compose up -d --no-deps nubbe
 The new `nubbe` container attaches to every existing session and replays any
 lines buffered during the restart.
 
-The engine responds to session queries with its build version. Engines
-from 0.6 or earlier omit this information.
+The web admin **Server** page, `nubbectl api server info`, and
+`nubbectl engine list` show the running engine version. Engines from 0.6 or
+earlier appear as `unknown (0.6 or older)`.
 
 ## Engine flags
 

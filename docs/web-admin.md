@@ -41,7 +41,7 @@ accepts usernames of up to 256 bytes.
 | **Account** | Nick, real name, auto-away message/delay/nick, `*buffextras` event replay, password and login certificates |
 | **Users** *(admin)* | Create, edit, disable and delete users |
 | **Logs** *(admin)* | Recent daemon logs, filtered by level |
-| **Server** *(admin)* | Title, MOTD and network limit; [`nubbe-engine`](engine) status and sessions; load and unload plugins; traffic; broadcast |
+| **Server** *(admin)* | Title, MOTD and network limit; [`nubbe-engine`](engine) status, version alongside nubbed, and sessions; load and unload plugins; traffic; broadcast |
 
 Changes take effect right away and are stored in the database.
 

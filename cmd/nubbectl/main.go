@@ -169,11 +169,19 @@ func main() {
 
 	ctx := context.Background()
 	args := flag.Args()
+	discoverSocket := func() (string, error) {
+		cfg, err := loadConfigFile(configPath)
+		if err != nil {
+			return "", err
+		}
+		return discoverAdminAPISocket(cfg)
+	}
 	if len(args) > 0 && args[0] == "engine" {
 		opts := &engineOptions{
-			output: outputFmt,
-			stdout: os.Stdout,
-			stderr: os.Stderr,
+			output:   outputFmt,
+			stdout:   os.Stdout,
+			stderr:   os.Stderr,
+			adminAPI: apiOptions{socket: socketPath, discoverSocket: discoverSocket},
 			configSocket: func() (string, error) {
 				if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
 					return "", nil // use the default socket
@@ -206,13 +214,7 @@ func main() {
 			readPassword: func() ([]byte, error) {
 				return term.ReadPassword(int(os.Stdin.Fd()))
 			},
-			discoverSocket: func() (string, error) {
-				cfg, err := loadConfigFile(configPath)
-				if err != nil {
-					return "", err
-				}
-				return discoverAdminAPISocket(cfg)
-			},
+			discoverSocket: discoverSocket,
 		}
 		if err := runAPI(ctx, opts, args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {

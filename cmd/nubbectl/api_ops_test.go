@@ -85,9 +85,12 @@ func TestAPIServerOpsCommands(t *testing.T) {
 	detachSince := time.Date(2026, 6, 1, 9, 45, 0, 0, time.UTC)
 	svc.SetServerInfo(adminapi.ServerInfo{
 		Hostname: "irc.example.org",
+		Version:  "0.7.0",
 		Engine: &adminapi.EngineInfo{
-			Socket:    "/run/nubbe-engine/engine.sock",
-			Reachable: true,
+			Version:     "0.6.1",
+			VersionNote: "Update it at your next planned engine restart.",
+			Socket:      "/run/nubbe-engine/engine.sock",
+			Reachable:   true,
 			Sessions: []adminapi.EngineSession{
 				{
 					Session:        "u1/n1",
@@ -123,6 +126,7 @@ func TestAPIServerOpsCommands(t *testing.T) {
 		t.Fatalf("server info with engine text: %v", err)
 	}
 	for _, want := range []string{
+		"nubbed version:", "0.7.0", "nubbe-engine version:", "0.6.1", "Update it at your next planned engine restart.",
 		"Engine:", "/run/nubbe-engine/engine.sock", "reachable, 2 sessions",
 		"alice/Libera (#1)", "attached", "alice/OFTC (#2)", "detached", "25 (gap)",
 	} {
@@ -139,7 +143,7 @@ func TestAPIServerOpsCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &engDTO); err != nil {
 		t.Fatalf("unmarshal engine info json: %v\n%s", err, out)
 	}
-	if engDTO.Engine == nil || !engDTO.Engine.Reachable || len(engDTO.Engine.Sessions) != 2 || !engDTO.Engine.Sessions[1].Gap {
+	if engDTO.Version != "0.7.0" || engDTO.Engine == nil || engDTO.Engine.Version != "0.6.1" || engDTO.Engine.VersionNote == "" || !engDTO.Engine.Reachable || len(engDTO.Engine.Sessions) != 2 || !engDTO.Engine.Sessions[1].Gap {
 		t.Fatalf("unexpected engine info json: %+v", engDTO.Engine)
 	}
 

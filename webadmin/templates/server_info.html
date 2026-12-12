@@ -36,6 +36,12 @@
 	<p class="help">Read-only summary of the active daemon configuration. Secrets and database credentials are never shown.</p>
 
 	<dl class="kv-grid">
+		{{if .Info.Version}}
+		<div class="kv-item">
+			<dt>nubbed version</dt>
+			<dd class="mono">{{.Info.Version}}</dd>
+		</div>
+		{{end}}
 		<div class="kv-item">
 			<dt>Hostname</dt>
 			<dd class="mono">{{if .Info.Hostname}}{{.Info.Hostname}}{{else}}—{{end}}</dd>
@@ -94,6 +100,12 @@
 		<span class="muted">· {{len .Info.Engine.Sessions}} {{if eq (len .Info.Engine.Sessions) 1}}session{{else}}sessions{{end}}</span>
 		{{end}}
 	</p>
+	{{if .Info.Engine.Version}}
+	<p>nubbe-engine <span class="mono">{{.Info.Engine.Version}}</span>{{if .Info.Version}} · nubbed <span class="mono">{{.Info.Version}}</span>{{end}}</p>
+	{{end}}
+	{{if .Info.Engine.VersionNote}}
+	<p class="help">{{.Info.Engine.VersionNote}}</p>
+	{{end}}
 	{{if not .Info.Engine.Reachable}}
 	{{if .Info.Engine.Error}}
 	<p class="err-text">{{.Info.Engine.Error}}</p>
