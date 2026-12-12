@@ -45,6 +45,13 @@ ping-interval 0
 	if got := s.engineOptions(nil).PingInterval; got != -1 {
 		t.Fatalf("ping-interval 0 = %v, want disabled", got)
 	}
+	if got := s.options.BufferTotalBytes; got != engine.DefaultBufferTotalBytes {
+		t.Fatalf("buffer-total-bytes = %d, want the default", got)
+	}
+	s.options.BufferTotalBytes = 0
+	if got := s.engineOptions(nil).BufferTotalBytes; got != -1 {
+		t.Fatalf("buffer-total-bytes 0 = %v, want no limit", got)
+	}
 
 	// Without a file, the command line applies
 	if s, err := loadSettings(base, ""); err != nil || !reflect.DeepEqual(s.options, base.options) {
@@ -58,6 +65,7 @@ func TestLoadSettings_errors(t *testing.T) {
 		"buffer-lines",
 		"buffer-lines many",
 		"buffer-lines -1",
+		"buffer-total-bytes -1",
 		"allow-uid x",
 		"metrics-listen 0.0.0.0:9101",
 		"version true",

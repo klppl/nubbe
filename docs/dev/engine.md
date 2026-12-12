@@ -96,7 +96,8 @@ reply unless the uid is the engine's (`Engine.uid`, `os.Getuid()`) or in
    `OpClose` on timeout so it doesn't resume the dead session. Detached sessions older than
    `-max-detach` are closed; `SIGTERM` sends `QUIT` to every session.
 6. **Failures.** Each server line is parsed once with `xirc.ParseMessage`
-   on the session's reader goroutine, outside the session lock. Locked
+   on the session's reader goroutine, outside the session lock (a buffered
+   frame is parsed again on replay, see [buffer memory](#buffer-memory)). Locked
    sections release the lock with `defer`, and the reader, the stream writer
    and the request handler recover from panics: a panic closes only that
    session's IRC connection, which tears the session down.
@@ -115,6 +116,30 @@ gap into a new detach is not counted again.
 
 `nubbectl engine list|close` (`cmd/nubbectl/engine.go`) uses
 `engineproto.Client` directly.
+
+## Buffer memory
+
+A live `frame` has `raw` and the parsed `msg`. `bufferFrame` keeps only
+`replay` (the line with a `time` tag; `tagged` says whether the engine added
+it) and clears `raw` and `msg`: `frame.line()` strips the added tag to get the
+server's line back and `frame.message()` parses it again when `delivered` or
+a second `bufferFrame` needs it. Recovered frames keep `raw` and no `msg`.
+
+`frame.cost()` (`len(wire())` plus `frameOverhead`, 72 bytes) is what buffer
+limits, `bufferBytes`, `stream.bytes` and `Stats.BufferedBytes` count.
+`BenchmarkBufferedLineMemory` measures the heap kept per buffered line
+against it, and `TestBufferedLineMemory` keeps the two within a factor of
+two. Measured with 20,000 100-byte lines: 516 B/line kept before (raw,
+replay and the parsed message), 196 B/line after; for lines that already
+carry a `time` tag, 773 before and 221 after.
+
+`Engine.buffered` is the sum of detached `bufferBytes`, kept by
+`session.addBufferBytes` and `session.dropBuffer` (on overflow, attach and
+when the IRC connection ends). `receive`, the end of `writeClient` and
+`Reconfigure` call `Engine.enforceBufferTotal` without a session lock: while
+the sum exceeds `BufferTotalBytes`, it overflows the session with the most
+`bufferBytes` (`trimMu` serializes it; session locks are taken one at a
+time).
 
 ## Reconfiguration
 

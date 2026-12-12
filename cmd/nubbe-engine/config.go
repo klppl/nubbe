@@ -29,12 +29,13 @@ func defaultSettings() settings {
 	return settings{
 		listen: "/run/nubbe-engine/engine.sock",
 		options: engine.Options{
-			BufferLines:  engine.DefaultBufferLines,
-			BufferBytes:  engine.DefaultBufferBytes,
-			BufferSync:   time.Second,
-			MaxDetach:    engine.DefaultMaxDetach,
-			PingInterval: engine.DefaultPingInterval,
-			PingTimeout:  engine.DefaultPingTimeout,
+			BufferLines:      engine.DefaultBufferLines,
+			BufferBytes:      engine.DefaultBufferBytes,
+			BufferTotalBytes: engine.DefaultBufferTotalBytes,
+			BufferSync:       time.Second,
+			MaxDetach:        engine.DefaultMaxDetach,
+			PingInterval:     engine.DefaultPingInterval,
+			PingTimeout:      engine.DefaultPingTimeout,
 		},
 	}
 }
@@ -49,6 +50,7 @@ func defineFlags(fs *flag.FlagSet, s *settings) {
 	fs.BoolVar(&s.metricsInsecure, "metrics-insecure", s.metricsInsecure, "allow a non-loopback -metrics-listen address")
 	fs.IntVar(&o.BufferLines, "buffer-lines", o.BufferLines, "maximum buffered lines per detached session")
 	fs.IntVar(&o.BufferBytes, "buffer-bytes", o.BufferBytes, "maximum buffered bytes per detached session")
+	fs.IntVar(&o.BufferTotalBytes, "buffer-total-bytes", o.BufferTotalBytes, "maximum buffered bytes of all detached sessions together; past it the largest buffer is dropped (0 for no limit)")
 	fs.StringVar(&o.BufferDir, "buffer-dir", o.BufferDir, "save detached-session buffers in this directory so they survive an engine restart (off if empty)")
 	fs.DurationVar(&o.BufferSync, "buffer-sync", o.BufferSync, "with -buffer-dir, sync buffer files to disk this often (0 syncs every line)")
 	fs.DurationVar(&o.MaxDetach, "max-detach", o.MaxDetach, "maximum detach duration (0 keeps sessions indefinitely)")
@@ -66,7 +68,7 @@ func defineFlags(fs *flag.FlagSet, s *settings) {
 
 func (s *settings) validate() error {
 	o := s.options
-	if o.BufferLines < 0 || o.BufferBytes < 0 || o.MaxDetach < 0 || o.PingInterval < 0 || o.PingTimeout < 0 || o.BufferSync < 0 {
+	if o.BufferLines < 0 || o.BufferBytes < 0 || o.BufferTotalBytes < 0 || o.MaxDetach < 0 || o.PingInterval < 0 || o.PingTimeout < 0 || o.BufferSync < 0 {
 		return errors.New("buffer limits and durations must be non-negative")
 	}
 	if s.metricsListen != "" {
@@ -82,6 +84,9 @@ func (s *settings) engineOptions(logger *slog.Logger) engine.Options {
 	o := s.options
 	if o.PingInterval == 0 {
 		o.PingInterval = -1 // disabled
+	}
+	if o.BufferTotalBytes == 0 {
+		o.BufferTotalBytes = -1 // no limit
 	}
 	o.Logger = logger
 	return o

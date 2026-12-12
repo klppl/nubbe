@@ -26,7 +26,10 @@ import (
 const (
 	DefaultBufferLines = 20000
 	DefaultBufferBytes = 8 << 20
-	DefaultMaxDetach   = 24 * time.Hour
+	// DefaultBufferTotalBytes is the engine-wide budget for the buffers of
+	// all detached sessions.
+	DefaultBufferTotalBytes = 64 << 20
+	DefaultMaxDetach        = 24 * time.Hour
 	// DefaultPingInterval and DefaultPingTimeout configure the liveness
 	// check: a PING after this long without a line from the server, and
 	// the connection is closed if nothing arrives within the timeout.
@@ -44,7 +47,10 @@ const (
 type Options struct {
 	BufferLines int
 	BufferBytes int
-	MaxDetach   time.Duration
+	// BufferTotalBytes caps the buffers of all detached sessions together:
+	// past it, the largest buffer overflows. Negative means no cap.
+	BufferTotalBytes int
+	MaxDetach        time.Duration
 	// PingInterval and PingTimeout configure the upstream liveness check.
 	// Zero means the defaults; a negative PingInterval disables it.
 	PingInterval time.Duration
@@ -107,6 +113,10 @@ type Engine struct {
 	sessions   map[string]*session
 	operations map[string]*operation
 	counters   counters
+	// buffered is the sum of the detached sessions' bufferBytes.
+	buffered atomic.Int64
+	// trimMu serializes enforceBufferTotal.
+	trimMu sync.Mutex
 	// persist is set by Serve when Options.BufferDir is set.
 	persist *persister
 }
@@ -153,6 +163,9 @@ func newConfig(options Options) *config {
 	if options.BufferBytes <= 0 {
 		options.BufferBytes = DefaultBufferBytes
 	}
+	if options.BufferTotalBytes == 0 {
+		options.BufferTotalBytes = DefaultBufferTotalBytes
+	}
 	if options.PingInterval == 0 {
 		options.PingInterval = DefaultPingInterval
 	}
@@ -183,8 +196,9 @@ func (e *Engine) Reconfigure(options Options) {
 	for _, s := range e.allSessions() {
 		s.trimBuffer()
 	}
+	e.enforceBufferTotal()
 	next.Logger.Info("engine reconfigured",
-		"buffer_lines", next.BufferLines, "buffer_bytes", next.BufferBytes,
+		"buffer_lines", next.BufferLines, "buffer_bytes", next.BufferBytes, "buffer_total_bytes", next.BufferTotalBytes,
 		"max_detach", next.MaxDetach, "ping_interval", next.PingInterval, "ping_timeout", next.PingTimeout,
 		"buffer_sync", next.BufferSync, "allow_uids", next.AllowedUIDs)
 }
@@ -576,4 +590,39 @@ func (e *Engine) expireDetached(maxDetach time.Duration) {
 		})
 	}
 	expiring.Wait()
+}
+
+// enforceBufferTotal keeps the detached buffers within BufferTotalBytes: while
+// they hold more, the session with the largest buffer overflows to a gap.
+// Call it without a session lock held.
+func (e *Engine) enforceBufferTotal() {
+	over := func() bool {
+		limit := e.opts().BufferTotalBytes
+		return limit > 0 && e.buffered.Load() > int64(limit)
+	}
+	if !over() {
+		return
+	}
+	e.trimMu.Lock()
+	defer e.trimMu.Unlock()
+	for over() {
+		var largest *session
+		var size int
+		for _, s := range e.allSessions() {
+			s.mu.Lock()
+			if s.bufferBytes > size {
+				largest, size = s, s.bufferBytes
+			}
+			s.mu.Unlock()
+		}
+		if largest == nil {
+			return
+		}
+		largest.mu.Lock()
+		if largest.bufferBytes > 0 {
+			e.opts().Logger.Info("engine buffers exceed the total limit, dropping the largest", "session", largest.id, "bytes", largest.bufferBytes)
+			largest.overflow()
+		}
+		largest.mu.Unlock()
+	}
 }

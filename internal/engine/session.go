@@ -19,23 +19,63 @@ import (
 	"gopkg.in/irc.v4"
 )
 
+// frame is a server line. A live frame has raw and msg. A buffered frame
+// keeps only replay, the line with a time tag, to save memory: line and
+// message derive the rest from it when needed.
 type frame struct {
 	raw    string
 	replay string
 	at     time.Time
 	// msg is raw parsed once by readServer, outside the session lock.
 	msg *irc.Message
+	// tagged is set when replay is raw with a time tag added by the engine.
+	tagged bool
 	// recovered is set for a line recovered from buffer persistence: it
 	// belongs to an earlier connection, so it is not tracked, and it is
 	// not buffered again.
 	recovered bool
 }
 
+// frameOverhead estimates the memory a buffered frame keeps besides its
+// line: the frame in the buffer slice, with the slice's spare capacity, and
+// the rounding of the line's allocation. BenchmarkBufferedLineMemory
+// measures it.
+const frameOverhead = 72
+
 func (f frame) wire() string {
 	if f.replay != "" {
 		return f.replay
 	}
 	return f.raw
+}
+
+// cost is what a frame counts against the buffer limits.
+func (f frame) cost() int {
+	return len(f.wire()) + frameOverhead
+}
+
+// line returns the line as the server sent it.
+func (f frame) line() string {
+	switch {
+	case f.raw != "":
+		return f.raw
+	case !f.tagged:
+		return f.replay
+	}
+	// Strip the "@time=…" tag that withTimeTag added
+	i := strings.IndexAny(f.replay, "; ")
+	if f.replay[i] == ';' {
+		return "@" + f.replay[i+1:]
+	}
+	return f.replay[i+1:]
+}
+
+// message returns the parsed line, parsing a buffered frame again.
+func (f frame) message() *irc.Message {
+	if f.msg != nil {
+		return f.msg
+	}
+	return parseMessage(f.line())
 }
 
 type stream struct {
@@ -142,7 +182,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		s.recovered = nil
 		st.queue = append(rec.frames, st.queue...)
 		for _, f := range rec.frames {
-			st.bytes += len(f.raw)
+			st.bytes += f.cost()
 		}
 		reply.Recovered = len(rec.frames)
 		reply.RecoveredGap = rec.gap
@@ -163,8 +203,7 @@ func (s *session) attach(conn net.Conn, version int) *stream {
 		s.engine.counters.resumes.Add(1)
 	}
 	s.snapshot = tracker{}
-	s.buffer = nil
-	s.bufferBytes = 0
+	s.dropBuffer()
 	s.gap = false
 	s.detachedAt = time.Time{}
 	s.attached = st
@@ -233,6 +272,7 @@ func (s *session) writeClient(st *stream, reply *engineproto.Reply) {
 	defer s.recoverPanic("writing to nubbed")
 	defer func() {
 		s.sendPongs(s.endStream(st))
+		s.engine.enforceBufferTotal()
 	}()
 
 	st.conn.SetWriteDeadline(time.Now().Add(streamTimeout))
@@ -291,9 +331,9 @@ func (s *session) delivered(st *stream, f frame) {
 	defer s.mu.Unlock()
 	if s.attached == st {
 		if !f.recovered {
-			s.state.track(rawMessage(f.raw), f.msg)
+			s.state.track(rawMessage(f.line()), f.message())
 		}
-		st.bytes -= len(f.wire())
+		st.bytes -= f.cost()
 		st.queue[0] = frame{}
 		st.queue = st.queue[1:]
 	}
@@ -333,34 +373,51 @@ func (s *session) bufferFrame(f frame) string {
 	if f.recovered {
 		return "" // not delivered to the stream that ended: dropped
 	}
-	msg := f.msg
+	msg := f.message()
 	if msg != nil && msg.Command == "PING" {
 		pong := irc.Message{Command: "PONG", Params: msg.Params}
 		return pong.String() + "\r\n"
 	}
-	s.state.track(rawMessage(f.raw), msg)
+	s.state.track(rawMessage(f.line()), msg)
 	if s.gap {
 		return ""
 	}
 	if f.replay == "" {
 		f.replay = withTimeTag(f, msg)
+		f.tagged = f.replay != f.raw
 	}
+	// Keep only the replay line: line and message derive the rest
+	f.raw = ""
+	f.msg = nil
 	opts := s.engine.opts()
-	if len(s.buffer) >= opts.BufferLines || s.bufferBytes+len(f.replay) > opts.BufferBytes {
+	if len(s.buffer) >= opts.BufferLines || s.bufferBytes+f.cost() > opts.BufferBytes {
 		s.overflow()
 		return ""
 	}
 	s.buffer = append(s.buffer, f)
-	s.bufferBytes += len(f.replay)
+	s.addBufferBytes(f.cost())
 	s.persistWrite(f.replay)
 	return ""
+}
+
+// addBufferBytes counts bytes added to the detached buffer, for the session
+// and the engine-wide total.
+func (s *session) addBufferBytes(n int) {
+	s.bufferBytes += n
+	s.engine.buffered.Add(int64(n))
+}
+
+// dropBuffer empties the detached buffer.
+func (s *session) dropBuffer() {
+	s.engine.buffered.Add(-int64(s.bufferBytes))
+	s.buffer = nil
+	s.bufferBytes = 0
 }
 
 // overflow drops the buffer of a detached session and marks a gap, with
 // the session lock held. State tracking continues.
 func (s *session) overflow() {
-	s.buffer = nil
-	s.bufferBytes = 0
+	s.dropBuffer()
 	s.snapshot = tracker{}
 	s.gap = true
 	s.engine.counters.bufferGaps.Add(1)
@@ -400,6 +457,7 @@ func (s *session) readServer() {
 	s.abortUpstream()
 	s.mu.Lock()
 	s.dead = true
+	s.dropBuffer()
 	s.persistClose() // kept for a later connect to recover
 	st := s.attached
 	if st != nil {
@@ -528,6 +586,7 @@ func (s *session) sendPing() bool {
 
 func (s *session) receive(f frame) {
 	s.sendPongs(s.queueFrame(f))
+	s.engine.enforceBufferTotal()
 }
 
 // queueFrame queues a server line for the attached stream, or buffers it
@@ -543,7 +602,7 @@ func (s *session) queueFrame(f frame) []string {
 		// Bound the live queue independently of small detach-buffer settings.
 		// If the consumer falls this far behind, detach with a gap.
 		if len(st.queue) >= max(DefaultBufferLines, s.engine.opts().BufferLines) ||
-			st.bytes+len(f.raw) > max(DefaultBufferBytes, s.engine.opts().BufferBytes) {
+			st.bytes+f.cost() > max(DefaultBufferBytes, s.engine.opts().BufferBytes) {
 			st.stop()
 			s.attached = nil
 			s.engine.counters.bufferGaps.Add(1)
@@ -553,7 +612,7 @@ func (s *session) queueFrame(f frame) []string {
 			}
 		} else {
 			st.queue = append(st.queue, f)
-			st.bytes += len(f.raw)
+			st.bytes += f.cost()
 			st.signal()
 		}
 	} else if pong := s.bufferFrame(f); pong != "" {

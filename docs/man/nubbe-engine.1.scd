@@ -42,8 +42,15 @@ connects through the proxy, which resolves the server's host name.
 	resume, *nubbed* notifies the user that messages may have been missed.
 
 *-buffer-bytes* <bytes>
-	Maximum number of bytes to buffer per detached session. Defaults to
-	8388608 (8 MiB).
+	Maximum memory to buffer per detached session. Each line counts its
+	replayed length (with its time tag) plus an estimated 72 bytes of
+	bookkeeping. Defaults to 8388608 (8 MiB).
+
+*-buffer-total-bytes* <bytes>
+	Maximum memory of the buffers of all detached sessions together,
+	counted as for *-buffer-bytes*. When a line makes the total exceed it,
+	the session with the largest buffer overflows, as if it had reached
+	*-buffer-bytes*. _0_ means no limit. Defaults to 67108864 (64 MiB).
 
 *-buffer-dir* <path>
 	Save the buffers of detached sessions in this directory, one file per
@@ -104,7 +111,7 @@ allow-uid 1001
 ```
 
 On SIGHUP the file is read again and *-buffer-lines*, *-buffer-bytes*,
-*-max-detach*, *-ping-interval*, *-ping-timeout*, *-buffer-sync*,
+*-buffer-total-bytes*, *-max-detach*, *-ping-interval*, *-ping-timeout*, *-buffer-sync*,
 *-allow-uid* and *-debug* change without dropping any connection. New
 buffer limits apply from the next buffered line; a detached session that
 holds more than a lowered limit overflows, as if it had reached the limit.
@@ -142,7 +149,8 @@ With *-metrics-listen*, nubbe-engine exports:
 	Gauge: IRC sessions held, by state.
 
 *nubbe_engine_buffered_lines*, *nubbe_engine_buffered_bytes*
-	Gauges: lines and bytes detached sessions hold for replay.
+	Gauges: lines detached sessions hold for replay, and their memory,
+	counted as for *-buffer-bytes*.
 
 *nubbe_engine_sessions_with_gap*
 	Gauge: detached sessions whose buffer overflowed.

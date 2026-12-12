@@ -114,7 +114,8 @@ Pass flags as the container `command:` or on the command line when running
 | `-config <path>` | — | Read settings from this file and re-read it on `SIGHUP` ([live reconfiguration](#live-reconfiguration)) |
 | `-listen <path>` | `/run/nubbe-engine/engine.sock` | Unix socket path (created with mode `0600`) |
 | `-buffer-lines <n>` | `20000` | Maximum IRC lines buffered per detached session |
-| `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum bytes buffered per detached session |
+| `-buffer-bytes <n>` | `8388608` (8 MiB) | Maximum memory buffered per detached session, in bytes ([how it is counted](#buffer-memory)) |
+| `-buffer-total-bytes <n>` | `67108864` (64 MiB) | Maximum memory of all detached sessions' buffers together; past it the largest buffer is dropped (`0` for no limit) |
 | `-buffer-dir <path>` | — | Save detached-session buffers there so they survive an engine restart or crash ([persistence](#buffer-persistence)) |
 | `-buffer-sync <duration>` | `1s` | With `-buffer-dir`, sync buffer files to disk this often (`0` after every line) |
 | `-max-detach <duration>` | `24h` | Close a detached session after this long (`0` keeps it forever) |
@@ -149,7 +150,7 @@ debug true
 - Flags on the command line are the defaults; the file overrides them. An
   `allow-uid` line replaces all `-allow-uid` flags. `#` starts a comment
   only at the beginning of a line. A boolean flag alone means `true`.
-- Reloaded live: `buffer-lines`, `buffer-bytes`, `max-detach`,
+- Reloaded live: `buffer-lines`, `buffer-bytes`, `buffer-total-bytes`, `max-detach`,
   `ping-interval`, `ping-timeout`, `buffer-sync`, `allow-uid` and `debug`.
 - New buffer limits apply from the next buffered line. A detached session
   already holding more than a lowered limit overflows to a gap, as if the
@@ -234,7 +235,7 @@ private network). The endpoint has no authentication.
 |---|---|---|
 | `nubbe_engine_sessions{state="attached"\|"detached"}` | gauge | IRC sessions held, by state |
 | `nubbe_engine_buffered_lines` | gauge | Lines detached sessions hold for replay |
-| `nubbe_engine_buffered_bytes` | gauge | Bytes detached sessions hold for replay |
+| `nubbe_engine_buffered_bytes` | gauge | Memory detached sessions hold for replay, counted as for `-buffer-bytes` |
 | `nubbe_engine_sessions_with_gap` | gauge | Detached sessions whose buffer overflowed |
 | `nubbe_engine_connects_total` | counter | IRC connections dialed |
 | `nubbe_engine_dial_errors_total` | counter | Failed dials |
@@ -274,7 +275,21 @@ user and network names.
   `-buffer-bytes`, the engine drops the buffered lines while continuing to
   track IRC state. When `nubbed` resumes the session, users receive a
   *"may have missed messages"* notice and the session is marked with a gap
-  in admin status.
+  in admin status. When all detached sessions together exceed
+  `-buffer-total-bytes`, the session with the largest buffer is the one
+  that overflows, whichever session received the line.
+
+## Buffer memory
+
+`-buffer-bytes`, `-buffer-total-bytes`, the `buffered_bytes` of
+`nubbectl engine list` and the `nubbe_engine_buffered_bytes` metric count
+what a buffered line keeps in memory: the line as it will be replayed (with
+its `time` tag) plus an estimated 72 bytes of bookkeeping. A typical
+100-byte chat line counts about 200 bytes, so the default 8 MiB holds
+around 40,000 such lines and `-buffer-lines` (20,000) is usually reached
+first. The 64 MiB total covers about 330,000 lines across all sessions.
+Engines before 0.7 counted only the line itself, while keeping several
+times more memory per line.
 - **Auto-away waits after a restart.** A resumed `nubbed` gives clients two
   minutes to reconnect before marking you away, so a restart doesn't show up
   as away and back. If you were auto-away when `nubbed` restarted, the first

@@ -163,16 +163,16 @@ func (p *persister) take(session string, maxLines, maxBytes int) (*recovered, er
 			rec.gap = true
 			break
 		}
-		msg := parseMessage(line)
-		if msg == nil {
+		if parseMessage(line) == nil {
 			continue
 		}
-		if len(rec.frames) >= maxLines || bytes+len(line) > maxBytes {
+		f := frame{raw: line, recovered: true}
+		if len(rec.frames) >= maxLines || bytes+f.cost() > maxBytes {
 			rec.gap = true
 			break
 		}
-		bytes += len(line)
-		rec.frames = append(rec.frames, frame{raw: line, msg: msg, recovered: true})
+		bytes += f.cost()
+		rec.frames = append(rec.frames, f)
 	}
 	return rec, nil
 }
