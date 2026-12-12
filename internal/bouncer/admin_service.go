@@ -49,6 +49,9 @@ func callUser[T any](ctx context.Context, u *user, fn func(ctx context.Context, 
 	res := make(chan callResult[T], 1)
 	ev := eventUserCall{fn: func(ctx context.Context, u *user) {
 		v, err := fn(ctx, u)
+		// Publish before replying, so that a status read afterwards sees
+		// the change.
+		u.publishStatus(false)
 		res <- callResult[T]{v, err} // buffered, never blocks
 	}}
 
@@ -212,29 +215,30 @@ func (s *adminService) ServerStatus(ctx context.Context) (*adminapi.ServerStatus
 // registration. The upstreams metric also counts connections that are
 // still being set up, which is misleading on a status page.
 func (s *adminService) connectedUpstreams(ctx context.Context) (int, error) {
-	var users []*user
-	s.srv.forEachUser(func(u *user) {
-		users = append(users, u)
-	})
-	total := 0
-	for _, u := range users {
-		n, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (int, error) {
-			n := 0
-			for _, net := range u.networks {
-				if net.conn != nil {
-					n++
-				}
-			}
-			return n, nil
-		})
-		if errors.Is(err, errUserNotRunning) || errors.Is(err, errUserBusy) {
-			continue
-		} else if err != nil {
-			return 0, err
-		}
-		total += n
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
+	total := 0
+	s.srv.forEachUser(func(u *user) {
+		if u == s.self {
+			total += countUpstreams(u)
+		} else if _, n, ok := u.loadStatus(); ok {
+			total += n
+		}
+	})
 	return total, nil
+}
+
+// countUpstreams counts networks with an upstream connection. It must run
+// on u's goroutine.
+func countUpstreams(u *user) int {
+	n := 0
+	for _, net := range u.networks {
+		if net.conn != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *adminService) ListUsers(ctx context.Context) ([]adminapi.UserStatus, error) {
@@ -270,15 +274,18 @@ func (s *adminService) GetUser(ctx context.Context, username string) (*adminapi.
 }
 
 // userStatus returns the live status of a user if it is running, or its
-// status from the DB otherwise. record is used for the latter.
+// status from the DB otherwise. record is used for the latter. It doesn't
+// wait for the user goroutine: see user_status.go.
 func (s *adminService) userStatus(ctx context.Context, record *database.User) (*adminapi.UserStatus, error) {
 	if u := s.lookupUser(record.Username); u != nil {
-		st, err := adminCall(ctx, s, u, func(ctx context.Context, u *user) (*adminapi.UserStatus, error) {
+		if u == s.self {
 			return liveUserStatus(u), nil
-		})
-		// A busy user can't report its live status: fall back to the DB
-		if !errors.Is(err, errUserNotRunning) && !errors.Is(err, errUserBusy) {
-			return st, err
+		}
+		// The user goroutine publishes its status, so a busy user doesn't
+		// hold up the status pages. A user that is not running has none:
+		// fall back to the DB.
+		if st, _, ok := u.loadStatus(); ok {
+			return st, nil
 		}
 	}
 

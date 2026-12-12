@@ -717,6 +717,12 @@ type user struct {
 	done   chan struct{}
 
 	numDownstreamConns atomic.Int64
+	// statusSnapshot is the user's live status for the admin service, set
+	// by the user goroutine while it runs (see user_status.go).
+	statusSnapshot atomic.Pointer[userStatusSnapshot]
+	// channelCounts holds the per-network channel counts of the last
+	// snapshot. Only used on the user goroutine.
+	channelCounts []int
 	// pluginClientCounts maps network names ("" for all) to client counts.
 	pluginClientCounts atomic.Pointer[map[string]int]
 	// pluginUpstreamNicks maps connected, registered network names to their current nick.
@@ -795,6 +801,7 @@ func (u *user) run() {
 				u.logger.Error("failed to close message store", "err", err)
 			}
 		}
+		u.statusSnapshot.Store(nil)
 		close(u.done)
 	}()
 
@@ -840,9 +847,11 @@ func (u *user) run() {
 		go network.run()
 	}
 
+	u.publishStatus(false)
 	for e := range u.events {
 		// TODO: set a timeout for event handling
 
+		_, upstreamMessage := e.(eventUpstreamMessage)
 		switch e := e.(type) {
 		case eventUpstreamConnected:
 			uc := e.uc
@@ -938,7 +947,7 @@ func (u *user) run() {
 			uc, name := e.uc, e.name
 			c := uc.network.channels.Get(name)
 			if c == nil || c.Detached {
-				continue
+				break
 			}
 			uc.network.detach(ctx, c)
 			if err := uc.srv.db.StoreChannel(ctx, uc.network.ID, c); err != nil {
@@ -1088,6 +1097,9 @@ func (u *user) run() {
 					}
 				},
 			}, e.params)
+			// Publish before reporting the result, so that a status read
+			// afterwards sees the change.
+			u.publishStatus(false)
 			select {
 			case <-ctx.Done():
 			case e.ch <- userRunMsg{err: err}:
@@ -1111,6 +1123,7 @@ func (u *user) run() {
 		default:
 			panic(fmt.Sprintf("received unknown event type: %T", e))
 		}
+		u.publishStatus(upstreamMessage)
 	}
 }
 
